@@ -109,13 +109,34 @@ fn java_natural_order_compare(
     left: &JavaNaturalOrderReceiver,
     right: Option<&JavaErasedValue>,
 ) -> Result<std::cmp::Ordering, JavaException> {
+    java_invoke_prepared_comparable(left, right).map(|result| result.cmp(&0))
+}
+
+fn java_invoke_prepared_comparable(
+    left: &JavaNaturalOrderReceiver,
+    right: Option<&JavaErasedValue>,
+) -> Result<i32, JavaException> {
     match left {
         JavaNaturalOrderReceiver::Null => Err(JavaException::new(
             "NullPointerException",
             "Comparable receiver is null",
         )),
-        JavaNaturalOrderReceiver::Comparable(operation) => operation
-            .java_compare_to_object(right)
-            .map(|result| result.cmp(&0)),
+        JavaNaturalOrderReceiver::Comparable(operation) => operation.java_compare_to_object(right),
+    }
+}
+
+fn java_check_retained_comparable_argument(argument: Option<&JavaErasedValue>) -> Result<(), JavaException> {
+    let Some(argument) = argument else { return Ok(()); };
+    if java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(argument).is_some() {
+        return Ok(());
+    }
+    let class = java_erased_any_class_known(argument)
+        .expect("unsupported Java Comparable argument: missing original runtime class");
+    if JavaClass::<()>::literal("java.lang.Comparable").is_assignable_from(&class)
+        .expect("unsupported Java Comparable argument: missing original class relation")
+    {
+        Ok(())
+    } else {
+        Err(JavaException::new("ClassCastException", format!("{} cannot be cast to java.lang.Comparable", class.get_name())))
     }
 }

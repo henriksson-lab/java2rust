@@ -162,7 +162,7 @@ fn captured_field_demands<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'_>) -> BTreeMa
     demanded
 }
 
-fn physical_field_name(
+pub(super) fn physical_field_name(
     owner: &TypeDecl,
     field: &FieldDecl,
     emitted: &TypeDecl,
@@ -181,7 +181,7 @@ fn physical_field_name(
     ))
 }
 
-fn capture_field_read(
+pub(super) fn capture_field_read(
     placement: crate::storage_strategy::StoragePlacement,
     handle: &str,
     rust_field: &str,

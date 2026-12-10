@@ -44,6 +44,7 @@ pub struct RepresentationPlan {
     canonical_primitive_arrays: crate::native_primitive_array_policy::NativePrimitiveArrayPolicy,
     world_native_representations: HashMap<String,ObjectRepresentation>,
     source_class_views: BTreeMap<String, crate::source_class_views::ClassViewLayout>,
+    pub(crate) native_generic_field_comparable: crate::native_generic_field_comparable::Catalog,
     /// Exact canonical/binary source aliases name the emitted declaration.
     /// Ambiguous aliases never justify a representation or storage choice.
     source_type_aliases: HashMap<String, Option<String>>,
@@ -570,6 +571,7 @@ fn plan_representations_with_covariant_views(
     source: Option<&crate::resolve::CurrentPreparedSourceAliases<'_>>,
 ) -> RepresentationPlan {
     let mut plan = RepresentationPlan::default();
+    plan.native_generic_field_comparable = facts.native_generic_field_comparable.clone();
     plan.covariant_parent_view_roots = demand.roots.clone();
     plan.construction_headers = demand.construction.clone();
     for ty in all_types(program) {

@@ -3,6 +3,90 @@ use super::*;
 use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
 use crate::original_java_authority::{OriginalHierarchyRelation, OriginalHierarchySelectedOwner};
 
+pub(super) fn lower_inherited_field_call(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if ctx.representations.world_plan().is_jvm() { return None; }
+    let call = ctx.facts.native_generic_field_comparable.call(expr, ctx.facts)?;
+    Some(lower_selected_field_call(expr, call, env, ctx, refinements).unwrap_or_else(|| {
+        crate::unsupported::compile_error_expr("selected Comparable call requires its retained inherited field references")
+    }))
+}
+
+fn lower_selected_field_call(
+    expr: &Expr,
+    selected: &crate::native_generic_field_comparable::Call,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Call { args, .. } = expr else { return None; };
+    let [Expr::FieldAccess(qualifier, _, _)] = args.as_slice() else { return None; };
+    let current = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let program = ctx.support_local_type_program;
+    let owner = crate::original_java_authority::source_declaration_sites(program).into_iter()
+        .map(|site| site.owner()).find(|owner| owner.source_names.as_ref() == Some(&selected.parent))?;
+    let field = owner.members.iter().find_map(|member| {
+        let Member::Field(field) = member else { return None; };
+        (field.original_type_use.as_ref()?.declaration() == &selected.field).then_some(field)
+    })?;
+    if ctx.signatures.field_shape_for_declared_field(owner, field)?.optional_element_type().is_none() {
+        return None;
+    }
+    let field = source_class_views::physical_field_name(owner, field, current, ctx)?;
+    let placement = source_shared_storage_placement(&current.name, ctx);
+    if placement.sync() { return None; }
+    let left = match ctx.current_self_handle {
+        Some(handle) => source_class_views::capture_field_read(placement, handle, &field),
+        None => format!("self.{field}.as_ref().map(|value| java_retain_source_capture_field(value))"),
+    };
+    let qualifier_shape = physical_call_value_shape(qualifier, env, ctx);
+    let qualifier_value = lower_expr_with_refinements(qualifier, env, ctx, refinements);
+    let qualifier_value = apply_result_propagation_policy_from_ctx(qualifier_value, qualifier, env, ctx);
+    let receiver = env.fresh_local_name("__java_comparable_receiver");
+    let original_owner = env.fresh_local_name("__java_comparable_argument_owner");
+    let argument = env.fresh_local_name("__java_comparable_argument");
+    let qualifier = RustExpr::Var(original_owner.clone());
+    let qualifier = if qualifier_shape.optional_element_type().is_some() {
+        unwrap_required_java_value(receiver_method_call_projection_exact(qualifier, "as_ref", vec![]), ctx)
+    } else {
+        qualifier
+    };
+    let field_loan = if placement.interior_mutable() {
+        receiver_method_call_projection_exact(qualifier, "borrow", vec![])
+    } else {
+        qualifier
+    };
+    let read = receiver_method_call_projection_exact(field_projection(field_loan, &field), "as_ref", vec![]);
+    let right = receiver_method_call_projection_exact(read, "map", vec![RustExpr::raw_leaf("|value| java_retain_source_capture_field(value)")]);
+    let argument_ref = receiver_method_call_projection_exact(RustExpr::Var(argument.clone()), "as_ref", vec![]);
+    let prepare = apply_result_value_policy_from_ctx(function_call_projection(
+        RustExpr::path(["java_prepare_natural_order_receiver"]),
+        vec![receiver_method_call_projection_exact(RustExpr::Raw(left), "as_ref", vec![])],
+    ), ctx);
+    let validate = apply_result_value_policy_from_ctx(function_call_projection(
+        RustExpr::path(["java_check_retained_comparable_argument"]), vec![argument_ref.clone()],
+    ), ctx);
+    let invoke = apply_result_value_policy_from_ctx(function_call_projection(
+        RustExpr::path(["java_invoke_prepared_comparable"]),
+        vec![force_shared_borrow_projection(RustExpr::Var(receiver.clone())), argument_ref],
+    ), ctx);
+    let block = RustExpr::Block {
+        stmts: vec![
+            ordered_assignment_let_stmt(&receiver, prepare),
+            ordered_assignment_let_stmt(&original_owner, force_shared_borrow_projection(qualifier_value)),
+            ordered_assignment_let_stmt(&argument, right),
+            expr_stmt(validate),
+        ],
+        tail: Some(Box::new(invoke)),
+    };
+    Some(crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedComparable)
+        .preserve(RustExpr::shaped(RustExprShape::ResultPropagated, block)))
+}
+
 fn direct_original_comparison<'a>(ty: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<&'a MethodDecl> {
     const COMPARABLE: &str = "java.lang.Comparable";
     let object = JavaType::Named {

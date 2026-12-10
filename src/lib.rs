@@ -85,6 +85,7 @@ mod native_operation_backend;
 mod native_monitor_call;
 mod native_hash_map_parent_layout;
 mod native_generic_field_object;
+mod native_generic_field_comparable;
 mod native_output_stream_call;
 mod native_map_object_query;
 mod native_checked_hash_map_field;
@@ -1842,6 +1843,10 @@ fn build_batch_translation_context_with_world(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
     );
+    resolved_context.facts.native_generic_field_comparable = native_generic_field_comparable::collect(
+        &resolved_context.program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &world,
+    );
     // Charset constructor validation has a String identity fast path even
     // when the application contains no explicit String == expression.
     if resolved_context.facts.native_charset_base_layouts.has_layouts() {
@@ -2476,6 +2481,10 @@ fn translate_parsed_source_with_context(
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );
     semantic_resolved_facts.native_generic_field_object = native_generic_field_object::collect(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &execution_world::WorldPlan::default(),
+    );
+    semantic_resolved_facts.native_generic_field_comparable = native_generic_field_comparable::collect(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );

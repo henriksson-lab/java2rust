@@ -2771,6 +2771,7 @@ fn block_has_unhandled_virtual_object_dispatch(
             // checked-throws list on Object.toString itself.
             found |= crate::resolve::resolved_native_object_super_text_call(expr, facts);
             found |= crate::lower::native_objects_hash::has_checked_effect(expr, facts, prepared);
+            found |= facts.native_generic_field_comparable.call(expr, facts).is_some();
             if crate::java_append_plan::plan_object_append(expr, env.type_env(), facts).is_some() {
                 found = true;
             }

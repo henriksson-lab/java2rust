@@ -419,6 +419,18 @@ owners share one payload, `equals(null)` on a present payload, and virtual
 `hashCode`. The same producer preserves all thirteen compiled-payload KV
 rows.
 
+A later frozen build compiles both exact ComparableTuple files. Its
+authenticated inherited field calls dispatch through the retained
+Comparable operation and return the original signed `int`. The shared
+class ABI no longer requires Rust ordering for those binders.
+
+A two-file Native regression matches the four Java 17 rows at
+`824e47db08482c7672c20c255d9a15cedfc7c007f682dc836c92ab9972cab344`
+with empty stderr. The comparisons return 17 and -19 in opposite
+directions. The callback receives a null argument and returns the minimum
+signed integer. A null receiver throws before any callback runs. The
+standalone Native observer also checks a null containing operand.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with

@@ -1879,6 +1879,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort)
         || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree)
+        || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedComparable)
     {
         file.items.push(RustItem::Raw(include_str!("java_natural_reference_order.rs").into()));
     }
@@ -42771,6 +42772,9 @@ fn lower_expr_with_refinements_impl(
         return lower_expr_with_refinements_impl(&bound, env, ctx, refinements);
     }
     if let Some(value) = lower_current_self_copy_field_read(expr, env, ctx) {
+        return value;
+    }
+    if let Some(value) = source_comparable::lower_inherited_field_call(expr, env, ctx, refinements) {
         return value;
     }
     if let Some(value) = lower_checked_java_hash_call(expr, env, ctx, refinements) {
@@ -99869,7 +99873,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return display;
     }
-    if let Some(value) = lower_checked_java_hash_call(expr, env, ctx, refinements) {
+    if let Some(value) = source_comparable::lower_inherited_field_call(expr, env, ctx, refinements)
+        .or_else(|| lower_checked_java_hash_call(expr, env, ctx, refinements))
+    {
         let actual = LoweredType::from_java(JavaType::Primitive(PrimitiveType::Int));
         let plan = plan_lowered_slot_conversion(&actual, slot, ctx.facts);
         return apply_lowered_slot_expr_conversion(

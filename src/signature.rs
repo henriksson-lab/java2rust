@@ -2994,6 +2994,7 @@ fn solve_signature_round_with_protocol_items(
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
+        seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3548,6 +3549,33 @@ fn seed_checked_hash_map_returns(
             {
                 constraints.checked_map_collector_keys.insert(key, name);
             }
+        }
+    }
+}
+
+fn seed_checked_comparable_owner_presence(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                if facts.native_generic_field_comparable.call(expr, facts).is_none() {
+                    return;
+                }
+                let Expr::Call { args, .. } = expr else { return; };
+                let [Expr::FieldAccess(qualifier, _, _)] = args.as_slice() else { return; };
+                let Expr::Var(name, _) = qualifier.as_ref() else { return; };
+                if let Some(parameter) = method.params.iter().find(|parameter| parameter.name == *name) {
+                    add_method_param_constraint(constraints, &key, &parameter.name,
+                        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+                }
+            });
         }
     }
 }

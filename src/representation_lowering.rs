@@ -6069,7 +6069,7 @@ pub(crate) fn source_class_bound_trait_impl_emissions_for_type(
                 impl_type_name
             };
             let impl_params =
-                crate::item_assembly::rust_impl_params_for_source_type(ty, program, None);
+                crate::item_assembly::rust_impl_params_for_source_type(ty, program, Some(representations));
             let impl_prefix = if impl_params.is_empty() {
                 "impl".to_string()
             } else {

@@ -1,0 +1,222 @@
+//! Selected erased Comparable operations on inherited generic fields.
+
+use crate::{
+    execution_world::WorldPlan,
+    facts::FactSet,
+    instantiated_native_ancestry::{BinderId, BinderOwner, BoundHierarchy, BoundOwner, BoundType},
+    java_ir::{Expr, JavaType, Member, Modifier, Program, SourceTypeNames, TypeDecl},
+    original_java_authority::{FieldReceiverRole, InvocationMode, OriginalCallSiteId,
+        OriginalDeclarationId, OriginalHierarchySelectedOwner, OriginalJavaTypeSelection,
+        OriginalSelectedTypeOrigin, ReceiverRole, source_declaration_sites},
+    original_string_type_binding::{PreparedConstructorBodyScope, PreparedOriginalTypeReplay},
+};
+
+const COMPARABLE: &str = "java.lang.Comparable";
+const COMPARABLE_ERASURE: &str = "Ljava/lang/Comparable;";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Catalog(Vec<Call>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    site: OriginalCallSiteId,
+    owner: SourceTypeNames,
+    binder: String,
+    pub(crate) parent: SourceTypeNames,
+    pub(crate) field: OriginalDeclarationId,
+}
+
+fn operands(expr: &Expr) -> Option<(&Expr, &Expr, &OriginalCallSiteId)> {
+    let Expr::Call { receiver: Some(left), name, args, origin, type_args, .. } = expr else { return None; };
+    let [right] = args.as_slice() else { return None; };
+    if !matches!(name.as_str(), "compareTo" | "compare_to") || !type_args.is_empty() {
+        return None;
+    }
+    Some((left, right, origin.original_site()?))
+}
+
+fn backend_current(facts: &FactSet) -> bool {
+    crate::native_operation_backend::default_owner(COMPARABLE, facts)
+        && crate::native_operation_backend::default_member(COMPARABLE, "compareTo", 1, &[], facts)
+}
+
+impl Catalog {
+    pub(crate) fn extend_from(&mut self, other: Self) {
+        for call in other.0 {
+            if !self.0.contains(&call) { self.0.push(call); }
+        }
+    }
+
+    pub(crate) fn call(&self, expr: &Expr, facts: &FactSet) -> Option<&Call> {
+        let (_, _, site) = operands(expr)?;
+        if !backend_current(facts) { return None; }
+        let mut matches = self.0.iter().filter(|call| &call.site == site);
+        let call = matches.next()?;
+        matches.next().is_none().then_some(call)
+    }
+
+    pub(crate) fn retains_binder(&self, owner: &TypeDecl, binder: &str) -> bool {
+        owner.source_names.as_ref().is_some_and(|names| self.0.iter().any(|call| {
+            call.owner == *names && call.binder == binder
+        }))
+    }
+}
+
+fn proved_self_bound(owner: &TypeDecl, index: usize, binder: &str) -> bool {
+    let Some(Some(JavaType::Named { name, args })) = owner.type_param_bounds.get(index) else { return false; };
+    matches!(name.as_str(), "Comparable" | COMPARABLE)
+        && matches!(args.as_slice(), [JavaType::Named { name, args }] if name == binder && args.is_empty())
+}
+
+fn proved_original_binder(
+    prepared: &PreparedOriginalTypeReplay,
+    hierarchy: &mut BoundHierarchy,
+    call: &Call,
+) -> bool {
+    let mut matching = prepared.units().iter().flat_map(|unit| {
+        source_declaration_sites(unit).into_iter().map(move |site| (unit, site.owner()))
+    }).filter(|(_, owner)| owner.source_names.as_ref() == Some(&call.owner));
+    let Some((unit, owner)) = matching.next() else { return false; };
+    if matching.next().is_some() { return false; }
+    let Some(index) = owner.type_params.iter().position(|name| name == &call.binder) else { return false; };
+    let Some(Some(bound)) = owner.type_param_bounds.get(index) else { return false; };
+    let Ok(BoundType::Named { owner: BoundOwner::External(name), args }) =
+        hierarchy.bind_original_type(unit, &call.owner.canonical, bound) else { return false; };
+    // The raw unique Java binding leaves some implicit java.lang imports
+    // in simple form. The selected interface call and field use erasure
+    // independently authenticate the bootstrap owner at this exact site.
+    matches!(name.as_str(), "Comparable" | COMPARABLE)
+        && matches!(args.as_slice(), [BoundType::Binder(BinderId { owner: BinderOwner::Type(declaration), index: ordinal })]
+            if declaration == &call.owner.canonical && *ordinal == index)
+}
+
+fn observe(
+    owner: &TypeDecl,
+    parent: &TypeDecl,
+    parent_arguments: &[BoundType],
+    expr: &Expr,
+    scope: &PreparedConstructorBodyScope<'_>,
+) -> Option<Call> {
+    let (left, right, site) = operands(expr)?;
+    let Expr::FieldAccess(_, _, _) = right else { return None; };
+    let names = owner.source_names.as_ref()?;
+    let parent_names = parent.source_names.as_ref()?;
+    let method = scope.method_selection(owner, expr).ok().flatten()?;
+    let selected = method.original_selection();
+    if selected.target_binary_owner() != COMPARABLE || selected.target_module() != "java.base"
+        || selected.target_origin() != "CLASS" || selected.invocation_mode() != InvocationMode::Interface
+        || selected.receiver_role() != ReceiverRole::Expression || selected.java_name() != "compareTo"
+        || selected.declared_erasure_descriptor() != "(Ljava/lang/Object;)I"
+        || selected.instantiated_descriptor() != "(Ljava/lang/Comparable;)I"
+        || selected.invocation_result_descriptor() != "I" || selected.argument_descriptors() != [COMPARABLE_ERASURE]
+        || selected.declared_varargs()
+    {
+        return None;
+    }
+    let left = scope.field_selection_in_context(owner, selected.context(), left).ok().flatten()?;
+    let right = scope.field_selection_in_context(owner, selected.context(), right).ok().flatten()?;
+    let left = left.original_selection();
+    let right = right.original_selection();
+    let field_proved = |field: &crate::original_java_authority::PreparedOriginalFieldSelection| {
+        field.target_origin() == "SOURCE_DECLARED"
+            && field.target_source_owner() == parent_names.original_declaration.as_ref()
+            && field.declared_erasure_descriptor() == "Ljava/lang/Object;"
+            && field.use_erasure_descriptor() == COMPARABLE_ERASURE
+            && !field.can_view_as_declared_storage() && !field.is_static() && !field.is_volatile()
+            && ["PUBLIC", "FINAL"].iter().all(|wanted| field.modifiers().iter().any(|flag| flag == wanted))
+    };
+    if !field_proved(left) || !field_proved(right) || left.receiver_role() != FieldReceiverRole::Implicit
+        || right.receiver_role() != FieldReceiverRole::Value
+        || left.target_source_declaration() != right.target_source_declaration()
+        || left.declared_type() != right.declared_type() || left.use_type() != right.use_type()
+    {
+        return None;
+    }
+    let field = left.target_source_declaration()?;
+    let declared = parent.members.iter().find_map(|member| {
+        let Member::Field(declared) = member else { return None; };
+        (declared.original_type_use.as_ref()?.declaration() == field).then_some(declared)
+    })?;
+    let JavaType::Named { name: field_binder, args } = &declared.ty else { return None; };
+    if !args.is_empty() || !declared.modifiers.contains(&Modifier::Public)
+        || !declared.modifiers.contains(&Modifier::Final)
+        || !matches!(left.declared_type(), OriginalJavaTypeSelection::TypeVariable { identity }
+            if identity == &format!("{}:{field_binder}", parent_names.binary))
+    {
+        return None;
+    }
+    let parent_index = parent.type_params.iter().position(|name| name == field_binder)?;
+    let BoundType::Binder(BinderId { owner: BinderOwner::Type(declaration), index }) = parent_arguments.get(parent_index)?
+    else { return None; };
+    let binder = owner.type_params.get(*index)?;
+    if declaration != &names.canonical || !proved_self_bound(owner, *index, binder)
+        || !matches!(left.use_type(), OriginalJavaTypeSelection::TypeVariable { identity }
+            if identity == &format!("{}:{binder}", names.binary))
+    {
+        return None;
+    }
+    let Some(OriginalJavaTypeSelection::Declared { binary_name, origin: OriginalSelectedTypeOrigin::Source,
+        arguments, .. }) = right.receiver_type() else { return None; };
+    if binary_name != &names.binary || arguments.len() != owner.type_params.len()
+        || !arguments.iter().zip(&owner.type_params).all(|(argument, binder)| {
+            matches!(argument, OriginalJavaTypeSelection::TypeVariable { identity }
+                if identity == &format!("{}:{binder}", names.binary))
+        })
+    {
+        return None;
+    }
+    Some(Call { site: site.clone(), owner: names.clone(), binder: binder.clone(),
+        parent: parent_names.clone(), field: field.clone() })
+}
+
+pub(crate) fn collect(
+    program: &Program,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    facts: &FactSet,
+    world: &WorldPlan,
+) -> Catalog {
+    if world.is_jvm() || !backend_current(facts) { return Catalog::default(); }
+    let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
+    else { return Catalog::default(); };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return Catalog::default(); };
+    let Some(owner_scope) = prepared.hierarchy_owner_scope() else { return Catalog::default(); };
+    let units: Vec<_> = prepared.units().iter().collect();
+    let (mut original_hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&owner_scope));
+    let declarations = source_declaration_sites(program);
+    let mut admitted = Vec::new();
+    for site in &declarations {
+        let owner = site.owner();
+        let Some(names) = owner.source_names.as_ref() else { continue; };
+        if owner.type_params.is_empty() || owner.extends.is_none() { continue; }
+        let count = 1 + owner.implements.len();
+        let Some(OriginalHierarchySelectedOwner::Source { canonical, declaration, .. }) =
+            prepared.original_selected_superclass_owner(names, count) else { continue; };
+        let Some((BoundOwner::Source(parent_name), arguments)) = prepared.original_bound_parent(names, 0, count)
+        else { continue; };
+        if parent_name != canonical { continue; }
+        let Some(parent) = declarations.iter().map(|site| site.owner()).find(|parent| {
+            parent.source_names.as_ref().is_some_and(|names| names.original_declaration.as_ref() == Some(&declaration))
+        }) else { continue; };
+        let mut calls = Vec::new();
+        let mut opaque_comparison = false;
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if let Some(body) = &method.body {
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                    if operands(expr).is_none() { return; }
+                    if let Some(call) = observe(owner, parent, arguments, expr, &scope)
+                        && proved_original_binder(prepared, &mut original_hierarchy, &call)
+                    {
+                        calls.push(call);
+                    } else {
+                        opaque_comparison = true;
+                    }
+                });
+            }
+        }
+        // Keep the existing generic contract when a comparison in the same
+        // owner still requires its legacy lowering route.
+        if !opaque_comparison { admitted.extend(calls); }
+    }
+    Catalog(admitted)
+}

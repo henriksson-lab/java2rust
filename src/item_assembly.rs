@@ -635,13 +635,16 @@ pub(crate) fn rust_impl_params_for_source_type(
             let mut bounds = Vec::new();
             if let Some(Some(bound)) = ty.type_param_bounds.get(index) {
                 if !unexpressible_existential_bound_is_unused(ty, name, bound, support_program) {
+                    let retained_comparable = representations.is_some_and(|plan| {
+                        plan.native_generic_field_comparable.retains_binder(ty, name)
+                    });
                     bounds.extend(rust_bounds_for_java_type_param_in_scope(
                         bound,
                         &[support_program],
                         Some(ty),
                         &[],
                         &[],
-                    ));
+                    ).into_iter().filter(|bound| !retained_comparable || bound != "Ord"));
                 }
             }
             // Java type arguments are heap objects with runtime class identity.
