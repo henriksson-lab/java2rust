@@ -151,6 +151,22 @@ data distinguishes Egyptian Arabic digits from the ASCII digits in the
 Algerian and Emirati Arabic profiles. Use that exact locale data for
 decimal output and preserve literal text and hexadecimal digits.
 
+An independent JDK probe confirmed the sign, digits, and unchanged
+literal and hexadecimal output for those profiles. It also confirmed
+that a null explicit Locale uses ASCII with an Arabic FORMAT default,
+and that `setDefault` checks the category before the locale. The bundled
+data reproduces the four base profile digits. The probe's
+`ar-EG-u-nu-latn` locale uses ASCII on Java and has no exact bundled key.
+Numbering-system extensions therefore need their own profile resolution.
+
+The authenticated default javac protocol already records both
+`String.format` descriptors and expanded Object varargs at the two
+production call sites. It also records the exact category setter and
+language-tag factory descriptors in the caller. A separate Java ordering
+probe confirms that argument evaluation can change the FORMAT snapshot
+for the current call, while a display callback changes only later
+calls. This is preparation for lowering and runtime verification.
+
 ## GATK LRUCache
 
 The checked Native baseline emitted the subclass but failed on the
@@ -158,6 +174,13 @@ The checked Native baseline emitted the subclass but failed on the
 and inherited `size()`. The generated struct stores the capacity without its
 map state. The current superclass-to-`Map` conversion would create a second
 map with its own entries.
+
+The pinned JDK classes `Map`, `AbstractMap`, `HashMap`, and `LinkedHashMap`
+have no class initializer. `Map` provides default methods, while
+`Cloneable` and `Serializable` do not. The frozen candidate verifies
+these dependencies for the default Native backend and removes the
+LRUCache initialization diagnostic. The `super(...)` and `size()`
+diagnostics remain.
 
 The source subclass and its superclass and interface views need to retain
 one map allocation with a live access-order chain. The existing ordered
@@ -593,12 +616,27 @@ panic stub for the abstract `advance()` slot. Packet acceptance still
 requires an inheritance proof covering generic base state and virtual
 dispatch, and an explicit disposition for the raw abstract entry.
 
+The existing construction-only path can retain base fields and
+constructor templates while materializing inherited methods on compiled
+children. Generic admission needs a verified binding at each child edge
+and proof that the specialized owner retains the nullable element and
+the original initialization order. A raw `extends Base` can erase the
+type argument to `Object` and must have separate evidence. A reachable
+base-typed receiver needs a dispatch carrier. The production-only
+packet lacks a concrete subclass and needs a template disposition
+that describes the executable code required from future subclasses.
+
 ### HTSJDK ListMap
 
 The frozen crate omits the HashMap state, rejects the superclass
 initialization dependency and emits unresolved `get` and `put` calls.
 Both Java reference runs agree across five rows at
 `5bacdeb78fcd6210fcd9bb1fa39ff8f19328d05ffc33a7db6c34ac713a426a60`.
+
+The same frozen candidate used for LRUCache removes the HashMap
+initialization diagnostic. Cargo check still reports unresolved
+`get` and `put` and a missing `V: Clone` bound. Both producer
+hashes and the pinned inputs matched before and after the runs.
 
 Establish the instantiated external superclass `HashMap<K, List<V>>`
 and retain one shared map through the source owner and its HashMap and

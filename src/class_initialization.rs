@@ -122,7 +122,7 @@ pub(crate) fn native_external_interface_descriptor_with_facts(
     // Closeable and its immediate parent AutoCloseable only declare abstract
     // close (db0d3dd80820d5ac8c24fc1637055122aa8226a6e31d9d730acc51b5c1d1d849
     // and ade72a42ad58adf08e36eb182bb30c881105ba60a02bc7580955e398e0254fe4).
-    if matches!(owner, "java.util.Iterator" | "java.lang.Iterable"
+    if matches!(owner, "java.util.Iterator" | "java.lang.Iterable" | "java.util.Map"
         | "java.io.Closeable" | "java.lang.AutoCloseable")
     {
         if !crate::native_operation_backend::default_owner(owner, facts) {
@@ -134,7 +134,7 @@ pub(crate) fn native_external_interface_descriptor_with_facts(
             } else {
                 Vec::new()
             },
-            declares_default_methods: matches!(owner, "java.util.Iterator" | "java.lang.Iterable"),
+            declares_default_methods: matches!(owner, "java.util.Iterator" | "java.lang.Iterable" | "java.util.Map"),
         });
     }
     // Complete JDK19 java.base surfaces, not a rule for arbitrary interfaces:
@@ -210,8 +210,31 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
         || owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
         || matches!(owner, "java.util.Iterator" | "java.lang.Iterable")
             && crate::native_operation_backend::default_owner(owner, facts)
+        || native_map_initialization_is_empty(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
+}
+
+/// Pinned JDK19 Map and the AbstractMap/HashMap/LinkedHashMap chain have no
+/// class initializers. Map supplies defaults; Cloneable and Serializable
+/// do not. This proves initialization only, independently of construction
+/// and storage for a subclass.
+fn native_map_initialization_is_empty(owner: &str, facts: &crate::facts::FactSet) -> bool {
+    let parents: &[&str] = match owner {
+        "java.util.Map" => &[],
+        "java.util.AbstractMap" => &["java.lang.Object", "java.util.Map"],
+        "java.util.HashMap" => &["java.util.AbstractMap", "java.lang.Cloneable", "java.io.Serializable"],
+        "java.util.LinkedHashMap" => &["java.util.HashMap"],
+        _ => return false,
+    };
+    crate::native_operation_backend::default_owner(owner, facts)
+        && parents.iter().all(|parent| {
+            if matches!(*parent, "java.lang.Object" | "java.lang.Cloneable" | "java.io.Serializable") {
+                crate::native_operation_backend::default_owner(parent, facts)
+            } else {
+                native_map_initialization_is_empty(parent, facts)
+            }
+        })
 }
 
 pub(crate) fn is_initializer(method: &MethodDecl) -> bool {
@@ -790,6 +813,29 @@ fn append_initializer(ty: &mut TypeDecl, statements: Vec<Stmt>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_map_initializer_checks_the_exact_default_owner_chain() {
+        use crate::facts::{ExternalCrateTypeMappingFact, FactProvenance};
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let map = native_external_interface_descriptor_with_facts("java.util.Map", &facts).unwrap();
+        assert!(map.declares_default_methods && map.superinterfaces.is_empty());
+        for owner in ["java.util.Map", "java.util.AbstractMap", "java.util.HashMap", "java.util.LinkedHashMap"] {
+            assert!(native_prerequisite_has_empty_initializer_with_facts(owner, &facts), "{owner}");
+            assert!(!native_prerequisite_is_ready(owner));
+        }
+        assert!(!native_prerequisite_has_empty_initializer_with_facts("other.HashMap", &facts));
+        for dependency in ["java.util.Map", "java.util.AbstractMap", "java.util.HashMap", "java.util.LinkedHashMap"] {
+            let mut changed = facts.clone();
+            changed.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
+                type_name: dependency.into(),
+                rust_type_name: "CustomMap".into(),
+                reference_identity_method: None,
+                provenance: FactProvenance::UserOverride,
+            });
+            assert!(!native_prerequisite_has_empty_initializer_with_facts("java.util.LinkedHashMap", &changed), "{dependency}");
+        }
+    }
 
     #[test]
     fn native_icne_empty_initializer_is_facts_aware_and_not_startup_readiness() {
