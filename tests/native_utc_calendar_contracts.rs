@@ -82,7 +82,7 @@ fn main() {
     );
 }
 "#;
-    let (observed, _) = common::cargo_observe_translated_batch_sources(
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
         "native_utc_calendar_boundary",
         &[new_java2rust::BatchSource::new(
             "CalendarBoundary.java",
