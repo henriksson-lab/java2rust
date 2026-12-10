@@ -97,6 +97,25 @@ class Use {
 }
 
 #[test]
+fn java_format_integral_radices_keep_the_boxed_width() {
+    run_generated(
+        r#"
+class FormatRadices {
+    static String run() {
+        return String.format("%1$x/%1$d|%2$X|%3$o|%4$x|%5$s",
+                (byte) -1, (short) -2, -1, Long.MIN_VALUE, 42L);
+    }
+}
+"#,
+        r#"#[test] fn negative_radices_use_the_original_type_width() {
+    let output = FormatRadices::run().unwrap();
+    assert_eq!(String::from_utf16(output.payload().units()).unwrap(),
+               "ff/-1|FFFE|37777777777|8000000000000000|42");
+}"#,
+    );
+}
+
+#[test]
 fn source_print_stream_definition_keeps_its_printf_body() {
     run_generated(
         r#"

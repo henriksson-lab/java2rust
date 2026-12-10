@@ -81446,9 +81446,29 @@ fn lower_string_format_varargs_call(
         };
         let name = local_env.fresh_local_name("__java_format_argument");
         statements.push(ordered_assignment_let_stmt(&name, lowered));
+        local_env.insert_local_shape(name.clone(), shape.clone());
+        let integral_variant = match &shape.java_ty {
+            JavaType::Primitive(PrimitiveType::Byte) => Some("Byte"),
+            JavaType::Primitive(PrimitiveType::Short) => Some("Short"),
+            JavaType::Primitive(PrimitiveType::Int) => Some("Int"),
+            JavaType::Primitive(PrimitiveType::Long) => Some("Long"),
+            _ => None,
+        };
+        if let Some(variant) = integral_variant {
+            arms.push(crate::rust_ir::RustMatchArm {
+                pattern: index.to_string(),
+                body: function_call_projection(
+                    RustExpr::path(["Ok"]),
+                    vec![function_call_projection(
+                        RustExpr::path(["JavaFormatArgument", variant]),
+                        vec![RustExpr::Var(name)],
+                    )],
+                ),
+            });
+            continue;
+        }
         let numeric_header = crate::effective_facts::EffectiveFacts::new(ctx.facts)
             .native_boxed_number_primitive(&shape.java_ty).is_some();
-        local_env.insert_local_shape(name.clone(), shape.clone());
         let displayed_name = if numeric_header {
             let copied = local_env.fresh_local_name("__java_format_numeric_reference");
             local_env.insert_local_shape(copied.clone(), shape);
@@ -81478,7 +81498,7 @@ fn lower_string_format_varargs_call(
             body: function_call_projection(
                 RustExpr::path(["Ok"]),
                 vec![function_call_projection(
-                    RustExpr::path(["java_format_finish_text"]),
+                    RustExpr::path(["JavaFormatArgument", "Text"]),
                     vec![text],
                 )],
             ),
@@ -81500,19 +81520,19 @@ fn lower_string_format_varargs_call(
         stmts: statements,
         tail: Some(Box::new(apply_result_value_policy_from_ctx(
             function_call_projection(
-                RustExpr::path(["java_string_format_with_counted_arguments"]),
+                RustExpr::path(["java_string_format_with_counted_arguments_typed"]),
                 vec![
                     force_shared_borrow_projection(RustExpr::Var(checked_template_name)),
-                    option_some_projection(RustExpr::Literal(format!("{}usize", args.len() - 1))),
+                    RustExpr::Literal(format!("{}usize", args.len() - 1)),
                     RustExpr::Closure {
                         is_move: false,
                         params: vec![RustClosureParam {
                             pattern: index_name.clone(),
                             ty: Some("i32".into()),
                         }],
-                        return_type: Some(exception_result_type(
-                            rust_type_for_java_type_with_facts(&JavaType::String, ctx.facts),
-                        )),
+                        return_type: Some(exception_result_type(RustType::Named(
+                            "JavaFormatArgument".into(),
+                        ))),
                         body: RustClosureBody::Expr(Box::new(RustExpr::Match {
                             expr: Box::new(RustExpr::Var(index_name)),
                             arms,

@@ -99,6 +99,33 @@ fn java_format_text_argument(value: &JavaUtf16, directive: &str, conversion: cha
     value.clone()
 }
 
+pub enum JavaFormatArgument {
+    Text(JavaUtf16),
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+}
+
+impl JavaFormatArgument {
+    fn render(self, directive: &str, conversion: char) -> JavaUtf16 {
+        let (signed, unsigned) = match self {
+            Self::Text(text) => return java_format_text_argument(&text, directive, conversion),
+            Self::Byte(value) => (i64::from(value), u64::from(value as u8)),
+            Self::Short(value) => (i64::from(value), u64::from(value as u16)),
+            Self::Int(value) => (i64::from(value), u64::from(value as u32)),
+            Self::Long(value) => (value, value as u64),
+        };
+        let converted = match conversion {
+            'x' => format!("{unsigned:x}"),
+            'X' => format!("{unsigned:X}"),
+            'o' => format!("{unsigned:o}"),
+            _ => java_format_argument(&signed.to_string(), directive, conversion),
+        };
+        JavaUtf16::from_scalar(&converted)
+    }
+}
+
 pub fn java_string_format<S: JavaTextView, A: JavaTextView>(
     template: S,
     args: Vec<A>,
@@ -117,7 +144,8 @@ pub fn java_string_format_with_arguments<S: JavaTextView, A: JavaTextView, E>(
 where
     E: From<JavaException>,
 {
-    java_string_format_kernel(template, |index, _directive| argument(index))
+    java_string_format_kernel(template, |index, _directive| argument(index),
+        |value, directive, conversion| java_format_text_argument(&value.java_text_view(), directive, conversion))
 }
 
 pub fn java_string_format_with_counted_arguments<S: JavaTextView, A: JavaTextView>(
@@ -130,7 +158,20 @@ pub fn java_string_format_with_counted_arguments<S: JavaTextView, A: JavaTextVie
             return Err(java_format_missing_argument(directive));
         }
         argument(index)
-    })
+    }, |value, directive, conversion| java_format_text_argument(&value.java_text_view(), directive, conversion))
+}
+
+pub fn java_string_format_with_counted_arguments_typed<S: JavaTextView>(
+    template: S,
+    count: usize,
+    mut argument: impl FnMut(i32) -> Result<JavaFormatArgument, JavaException>,
+) -> Result<JavaFormatString, JavaException> {
+    java_string_format_kernel(template, |index, directive| {
+        if index as usize >= count {
+            return Err(java_format_missing_argument(directive));
+        }
+        argument(index)
+    }, JavaFormatArgument::render)
 }
 
 fn java_format_missing_argument(directive: &[u16]) -> JavaException {
@@ -243,9 +284,10 @@ fn java_format_select_argument(
     Ok(selected)
 }
 
-fn java_string_format_kernel<S: JavaTextView, A: JavaTextView, E>(
+fn java_string_format_kernel<S: JavaTextView, A, E>(
     template: S,
     mut argument: impl std::ops::FnMut(i32, &[u16]) -> Result<A, E>,
+    mut render: impl FnMut(A, &str, char) -> JavaUtf16,
 ) -> Result<JavaFormatString, E>
 where
     E: From<JavaException>,
@@ -296,10 +338,7 @@ where
                         .iter()
                         .map(|unit| char::from_u32(*unit as u32).unwrap_or('\u{fffd}'))
                         .collect();
-                    out.extend(
-                        java_format_text_argument(&value.java_text_view(), &directive, conversion)
-                            .units(),
-                    );
+                    out.extend(render(value, &directive, conversion).units());
                 } else {
                     out.push(b'%' as u16);
                     out.extend(&directive);
