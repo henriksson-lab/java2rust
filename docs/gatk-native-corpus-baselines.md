@@ -136,8 +136,20 @@ The SHA-256 of their common text is
 The four formatter array preservation fixtures had identical outcomes
 against the frozen producer and the candidate. One passed and three had
 existing compile errors involving array display, erasure or retention.
-Full packet parity still requires the locale path and a replay on the final
-authenticated producer.
+The authenticated `40edd48` production build and standalone Native probe
+matched the first 13 oracle rows, covering packing, signed comparisons,
+full-width hexadecimal output, shifts, and validation exceptions. The
+common output SHA-256 is
+`ab159d244a37f0ae5ac6bbec9584dd8ce241f5c1676178d6a198e464608f2359`.
+
+The full co-translation reaches the Locale calls but fails to compile
+at `Locale.setDefault` and `Locale.forLanguageTag`. Formatter lowering
+also drops the explicit Locale at the call boundary. Capture the selected
+FORMAT default or explicit locale after evaluating the arguments and
+before checking the template or displaying an argument. Pinned locale
+data distinguishes Egyptian Arabic digits from the ASCII digits in the
+Algerian and Emirati Arabic profiles. Use that exact locale data for
+decimal output and preserve literal text and hexadecimal digits.
 
 ## GATK LRUCache
 
@@ -559,10 +571,9 @@ initialization dependency. The generated owner already has methods for
 the base algorithm. The new platform initialization contract has a
 focused passing test.
 
-The current Native Iterator adapter selects methods declared directly on
-the concrete class. The Java probe's child declares only `advance()`,
-so the adapter must select the inherited `hasNext()`, `next()` and
-`remove()` virtual slots and invoke them on the same retained receiver.
+The Java probe's child declares only `advance()`. The Native Iterator
+adapter selects the inherited `hasNext()`, `next()` and `remove()`
+virtual slots and invokes them on the same retained receiver.
 The base `next()` also calls virtual `hasNext()` and retains the current
 element before advancing. The base commits its state writes after a
 successful `advance()`. Mutations inside the override still take effect
@@ -572,15 +583,15 @@ The original calls and exception paths are covered by the matching Java
 oracle runs at
 `797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7`.
 
-The diagnostic candidate generated a live Iterator adapter over the
-compiled child and authorized the inherited no-argument exception
-constructor at its original source site. The generated crate passed
-Cargo check. Its standalone Native execution reproduced all eight
-Java rows at the digest above with empty stderr. The pipeline still
-reports `observable_alias` on the Iterator view and
-`unsupported_inheritance` on the child. Those diagnostics need to
-account for the retained adapter and the verified inheritance routes
-before the packet can pass the full translation gate.
+The alias audit shares the Native emitter's retained-owner and
+inherited-method eligibility checks. The generated crate passed Cargo
+check without `observable_alias`. Its standalone Native execution
+reproduced all eight Java rows at the digest above with empty stderr.
+The pipeline still reports `unsupported_inheritance` on the child.
+The separate production-only crate passed Cargo check and retains a
+panic stub for the abstract `advance()` slot. Packet acceptance still
+requires an inheritance proof covering generic base state and virtual
+dispatch, and an explicit disposition for the raw abstract entry.
 
 ### HTSJDK ListMap
 

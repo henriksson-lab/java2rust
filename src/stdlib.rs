@@ -44817,25 +44817,6 @@ pub(crate) fn source_type_directly_implements_jdk_map_entry(ty: &crate::java_ir:
         .any(|name| name.split('<').next().map(str::trim) == Some("java.util.Map.Entry"))
 }
 
-pub(crate) fn source_iterator_live_methods(
-    ty: &TypeDecl,
-) -> Option<(&MethodDecl, &MethodDecl, Option<&MethodDecl>)> {
-    let method = |name: &str| {
-        ty.members.iter().find_map(|member| match member {
-            Member::Method(method)
-                if method.params.is_empty()
-                    && (method.name == name
-                        || crate::java_signature::source_method_rust_name(method)
-                            == crate::parser::to_snake_case(name)) =>
-            {
-                Some(method)
-            }
-            _ => None,
-        })
-    };
-    Some((method("hasNext")?, method("next")?, method("remove")))
-}
-
 pub(crate) fn program_uses_java_platform_facades(program: &Program) -> bool {
     if program_declares_java_platform_facade_support_type(program) {
         return false;

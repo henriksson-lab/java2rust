@@ -197,9 +197,10 @@ pub(crate) fn report_observable_aliases(
             || source_same_type_reference_copy_is_represented(&alias, representations)
             || source_iterator_alias_mutation_is_represented(
                 &alias,
-                program,
+                support_program,
                 facts,
                 representations,
+                signatures,
             )
         {
             continue;
@@ -298,6 +299,7 @@ fn source_iterator_alias_mutation_is_represented(
     program: &Program,
     facts: &FactSet,
     representations: &RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
 ) -> bool {
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     let target = crate::types::optional_element_type(alias.aliased_ty())
@@ -344,10 +346,21 @@ fn source_iterator_alias_mutation_is_represented(
     let Some(decl) = program.types.iter().find_map(|ty| find(ty, name)) else {
         return false;
     };
-    // The live source adapter retains this implemented canonical owner and
-    // calls its actual methods. Do not grant this proof to payload copies or
-    // inherited-only protocols that the adapter cannot currently construct.
-    crate::stdlib::source_iterator_live_methods(decl).is_some()
+    let Some((actual, target)) = &alias.source_transfer_shapes else { return false; };
+    if actual.dispatch != crate::slot_shape::DispatchShape::Concrete
+        || !matches!(&actual.java_ty, JavaType::Named { name, .. } if name == &decl.name)
+    {
+        return false;
+    }
+    if alias.mutated_through() == alias.alias()
+        && !matches!(alias.mutation(), MutationKind::MutatingCall { method }
+            if matches!(method.as_str(), "hasNext" | "has_next" | "next" | "remove"))
+    {
+        return false;
+    }
+    crate::java_iterator_plan::source_view(
+        decl, target, program, facts, representations, signatures,
+    ).is_some()
 }
 
 fn source_same_type_reference_copy_is_represented(

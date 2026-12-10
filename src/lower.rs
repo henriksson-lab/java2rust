@@ -104495,62 +104495,26 @@ fn lower_source_iterator_implementor_adapter(
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
 
-    if !matches!(
-        crate::stdlib::canonical_external_receiver_type_key(target_name).as_str(),
-        "Iterator" | "java.util.Iterator"
-    ) || !source_or_jdk_subtype_reaches_in_lower_ctx(actual_name, target_name, ctx)
-    {
-        return None;
-    }
-    let RustType::Generic { base, .. } =
-        rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations)
-    else {
-        return None;
-    };
-    if base.rsplit("::").next() != Some("JavaIterator") {
+    if !matches!(crate::stdlib::canonical_external_receiver_type_key(target_name).as_str(),
+        "Iterator" | "java.util.Iterator")
+        || !source_or_jdk_subtype_reaches_in_lower_ctx(actual_name, target_name, ctx) {
         return None;
     }
     let actual_decl = find_context_type_decl_by_erased_name(ctx, actual_name)?;
-    let find_operation = |java_name| {
-        source_current_instance_method_for_companion_call(
-            actual_decl, java_name, None, None, 0, ctx,
-        )
-        .filter(|operation| operation.method.modifiers.contains(&Modifier::Public))
-    };
-    let has_next = find_operation("hasNext")?;
-    let next = find_operation("next")?;
-    let remove = find_operation("remove");
-    if !std::ptr::eq(next.declaring_owner, next.emitted_owner) {
-        // The adapter and its consumer must agree about the stored item,
-        // including a Java null returned by the inherited implementation.
-        let signature = source_implementation_signature_in_frame(
-            next.emitted_owner, next.declaring_owner, next.method, ctx,
-        )?;
-        let result = representation_aware_return_shape_for_body_lowering(signature.return_shape()?, ctx);
-        let item = crate::shape_projection::native_collection_stored_child_shape(
-            target, 0, ctx.facts, ctx.representations,
-        )?;
-        let physical = |shape| rust_type_for_slot_with_facts_and_representations(
-            shape, ctx.facts, ctx.representations,
-        );
-        if physical(&result) != physical(&item) {
-            return None;
-        }
-    }
-    let placement = ctx.representations.storage_placement_for(actual_name);
-    if !placement.shared() || !placement.is_implemented() {
-        return None;
-    }
+    let plan = crate::java_iterator_plan::source_view(
+        actual_decl, target, ctx.support_local_type_program, ctx.facts,
+        ctx.representations, ctx.signatures,
+    )?;
     let owner = crate::java_naming::rust_name_for_java_named_type(actual_name);
-    let result_call = |binding: &str, operation: &SourceCompanionMethod<'_>| {
-        let rust_name = &operation.rust_name;
-        let rendered = if placement.interior_mutable() {
+    let result_call = |binding: &str, operation: &crate::inherited_members::InheritedInstanceMethodRef<'_>| {
+        let rust_name = operation.rust_name();
+        let rendered = if plan.placement.interior_mutable() {
             format!("{owner}::{rust_name}_with_outer(std::clone::Clone::clone(&{binding}))")
         } else {
             format!("{binding}.{rust_name}()")
         };
         let exceptions = ctx.callable_analysis.method_exception_plan(
-            operation.declaring_owner, operation.method,
+            operation.declaring_ty(), operation.method(),
         );
         if exceptions.wrap_returns_in_result() {
             rendered
@@ -104558,13 +104522,13 @@ fn lower_source_iterator_implementor_adapter(
             format!("Ok({rendered})")
         }
     };
-    let has_next_call = result_call("__java_iterator_has_source", &has_next);
-    let next_call = result_call("__java_iterator_next_source", &next);
-    let remove_call = remove.map_or_else(
+    let has_next_call = result_call("__java_iterator_has_source", &plan.has_next);
+    let next_call = result_call("__java_iterator_next_source", &plan.next);
+    let remove_call = plan.remove.as_ref().map_or_else(
         || {
             "Err(JavaException::new(\"UnsupportedOperationException\", \"Java Iterator.remove is not supported\".to_string()))".to_string()
         },
-        |operation| result_call("__java_iterator_remove_source", &operation),
+        |operation| result_call("__java_iterator_remove_source", operation),
     );
     let source = runtime_fragments.render_expr(&apply_clone_projection(lowered_expr.clone()));
     // Constructor effects belong to the captured source expression. The live
