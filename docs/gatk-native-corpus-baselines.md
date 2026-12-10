@@ -379,6 +379,17 @@ can already have committed a value when the outer callback throws, so the
 outer error path must leave that state intact. The default LazyInitializer
 bridge needs to carry the same checked nullable result into Supplier.
 
+A standalone diagnostic built against the frozen emitted Supplier,
+monitor, and `LazyInitializer` default method matched all twelve Java
+rows with empty stderr at
+`2f9327aba4de3ff8944c5f3d717a5f461667bc4844318ee53e3a0d6d657f78e2`.
+It held the monitor across the callback and released the payload loan
+before invocation. The initialized flag and cache form one commit after
+success, which preserves a nested success on outer failure and permits
+an outer success to replace the nested result. The translation still
+needs to emit the retained receiver, the two nullable Supplier slots,
+and the original interface upcast through that receiver.
+
 ### Picard GraphUtils
 
 The authenticated crate fails to compile. A Rust Range reaches the checked
@@ -441,6 +452,13 @@ that header and its original virtual dispatch. Rust ordering and a
 structural clone cannot supply either. Keep the two original Node
 searches independent so each can observe mutations and throw at its
 original point.
+
+A supplemental Java observer compiles against the pinned GraphUtils
+and verifies null keys, reentrant reads during `equals`, the visible
+list length after exceptions from each of the two searches, and
+the operation order through a duplicate-key exception. Both Java
+references matched all five rows with empty stderr at
+`55d7fdda5b772c9899c5abc1c7ca8e7a7ed166010ed07ff94f7297e232bad94a`.
 
 The focused range fixture now passes Java and Native execution after the
 translator keeps fused IntStream ranges as Rust traversals and groups a
