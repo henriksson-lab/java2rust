@@ -77,6 +77,17 @@ Two Java oracle outputs match at
 The probe checks nullable arguments, aliases, erased generic equality,
 key-before-value callbacks and key inequality short-circuiting.
 
+A diagnostic producer now compiles the exact production packet with the
+owning wildcard local and checked expanded hash arguments. Co-translating
+the Java caller produces six compile errors. Its nullable calls propagate
+through both factory formals into the private constructor, while the
+production-only translation still narrows those formals to present values.
+The wildcard caller needs dependent getters that return retained erased
+values and a transport that can pass the view to the original Object
+entry point. Explicit `Object` instantiations need cloneable canonical
+reference storage that retains the original hash, equality and display
+operations. The caller currently uses noncloneable legacy erased boxes.
+
 ## HTSJDK BlockCompressedFilePointerUtil
 
 The production-only Rust crate compiled. Inspection against the original
@@ -210,8 +221,12 @@ Java runs and the standalone Native caller matched 65,810 rows with empty
 stderr at SHA-256
 `bcf9cc4c72ca036737d1a379262fb36eeda3d779795c160e6581420bccd0c8df`.
 The raw floating-point checks include signed zero, finite values, infinities
-and quiet NaN bit patterns. The original constructor and inherited Object
-behavior still need reference-ingress verification.
+and quiet NaN bit patterns. A separate diagnostic Native build verifies the
+original constructor through erased Object ingress. Its five rows agree
+with both Java runs for alias equality, distinct births, binary class name,
+hash identity and inherited display. The output SHA-256 is
+`5157fdcc9b7abebe5fc9aa5a52a2a4ec53589a65eaa3939d07aaaba9d9e34832`,
+with empty stderr. Authentication on the final queue producer is pending.
 
 ## Next original Java references
 
@@ -473,3 +488,25 @@ and Bin equality casts to their erased objects and dispatch the original
 key, map and bin operations. Static Math imports and `Optional.ifPresent`
 are separate lowering failures. The key view's explicit `toArray()` in
 `trimByTailLimit` needs a retained Java reference-array snapshot.
+
+### Picard CircularByteBuffer
+
+The authenticated production packet generated and compiled. A standalone
+Native observer matched the six serial Java rows with empty stderr through
+capacity and count reads, wrap-around, draining after close and the
+closed-write exception. The serial output digest is
+`e48d92302bf3423b687aaa4d592cad1520cbb6736c968e3526562946f188ca5f`.
+The original oracle also checks a waiting writer and an interrupted
+reader. Its two eight-row runs match at
+`166484f7702a2b36b504cc6bc2b97dfc866bf54bea659e7a1c630106e2ccf40a`.
+
+The emitted receiver uses a local array and exclusive methods, so a peer
+cannot enter the same instance while an operation waits. The Native
+translation needs one shared instance with both its monitor and buffer
+state. End payload loans before waiting and reacquire state after the
+monitor is reacquired. The monitor needs separate entry and Java wait
+sets, interruption tied to the registered thread, and checked delivery of
+`InterruptedException` to the translated `PicardException` handler.
+The eventual Native caller must observe actual wait registration before
+releasing or interrupting the worker. Array access also needs checked
+Java null and bounds behavior at the original call sites.
