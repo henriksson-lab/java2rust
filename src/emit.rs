@@ -304,7 +304,7 @@ fn emit_stmt(stmt: &RustStmt, indent: usize) -> String {
                 .as_ref()
                 .map(|l| format!("'{}: ", rust_label_ident(l)))
                 .unwrap_or_default();
-            let mut out = format!("{pad}{label}for {pattern} in {} {{\n", emit_expr(iterable));
+            let mut out = format!("{pad}{label}for {pattern} in {} {{\n", emit_for_iterable(iterable));
             out.push_str(&emit_statements(body, indent + 1));
             out.push_str(&format!("{pad}}}\n"));
             out
@@ -827,13 +827,24 @@ fn emit_stmt_as_block_part(stmt: &RustStmt) -> String {
                 .join(" ");
             format!(
                 "{label}for {pattern} in {} {{ {body} }}",
-                emit_expr(iterable)
+                emit_for_iterable(iterable)
             )
         }
         other => emit_stmt(other, 0).trim().to_string(),
     }
 }
 
+fn emit_for_iterable(iterable: &RustExpr) -> String {
+    let emitted = emit_expr(iterable);
+    if matches!(iterable.unshaped(), RustExpr::Range { end, .. }
+        if matches!(end.unshaped(), RustExpr::Block { .. }))
+    {
+        // Otherwise Rust can parse the upper bound block as the loop body.
+        format!("({emitted})")
+    } else {
+        emitted
+    }
+}
 fn rust_ident(name: &str) -> String {
     if name.starts_with("r#")
         || name.contains("::")
@@ -1666,6 +1677,25 @@ mod tests {
             ),
             "    'items: for mut item in values.iter() {\n        item.touch();\n    }\n"
         );
+    }
+
+    #[test]
+    fn for_statement_groups_a_range_with_a_block_valued_bound() {
+        let statement = RustStmt::For {
+            label: None,
+            pattern: "index".into(),
+            iterable: RustExpr::Range {
+                start: Box::new(RustExpr::Literal("0".into())),
+                end: Box::new(RustExpr::Block {
+                    stmts: Vec::new(),
+                    tail: Some(Box::new(RustExpr::Literal("3".into()))),
+                }),
+                inclusive: false,
+            },
+            body: Vec::new(),
+        };
+        assert!(emit_stmt(&statement, 0).starts_with("for index in (0..{ 3 })"));
+        assert!(emit_stmt_as_block_part(&statement).starts_with("for index in (0..{ 3 })"));
     }
 
     #[test]

@@ -2,6 +2,30 @@
 mod common;
 
 #[test]
+fn fused_int_range_terminals_keep_the_iterator_and_its_block_bound() {
+    let source = include_str!("fixtures/PrimitiveRangeProbe.java");
+    common::verify_java_sources_zero_contract(
+        "PrimitiveRangeProbe",
+        &[("tests/fixtures/PrimitiveRangeProbe.java", source)],
+    );
+    common::cargo_run_translated_batch_sources(
+        "fused_primitive_range_terminals",
+        &[new_java2rust::BatchSource::new("PrimitiveRangeProbe.java", source)],
+        r#"
+mod probe_support {
+    pub trait Value { fn value(self) -> i32; }
+    impl Value for i32 { fn value(self) -> i32 { self } }
+    impl<E: std::fmt::Debug> Value for Result<i32, E> { fn value(self) -> i32 { self.unwrap() } }
+}
+fn main() {
+    use probe_support::Value;
+    assert_eq!(translated::PrimitiveRangeProbe::run().value(), 0);
+}
+"#,
+    );
+}
+
+#[test]
 fn primitive_supplier_streams_keep_lazy_draws_aliases_and_checked_errors_in_production() {
     let source = include_str!("fixtures/RngLazyStreamProbe.java");
     common::verify_java_sources_zero_contract(

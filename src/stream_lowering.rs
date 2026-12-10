@@ -1838,6 +1838,7 @@ fn render_stream_plan_structured(
     source_optional_sequence: bool,
     materialization_target: Option<&RustSlotShape>,
 ) -> Option<LoweredExpr> {
+    let source_is_range = matches!(lowered_source.unshaped(), RustExpr::Range { .. });
     let produced_native_stream = lowered_source.recorded_slot_shape().is_some_and(|shape| {
         let Some(facts) = ctx.facts else { return false; };
         let JavaType::Named { name, .. } = crate::types::without_nullable(&shape.java_ty) else { return false; };
@@ -1860,9 +1861,12 @@ fn render_stream_plan_structured(
         );
         crate::call_plan::retained_native_iteration_element_type(&parent, facts).map(|_| parent)
     });
-    let stored_stream = produced_native_stream || ctx.env.zip(ctx.facts).is_some_and(|(env, facts)| {
-        crate::stream::native_stored_stream_source(plan.source().expr(), env.type_env(), facts)
-    });
+    // A fused range already supplies the traversal. Its nominal IntStream
+    // type cannot make a Rust Range implement the retained Stream ABI.
+    let stored_stream = !source_is_range
+        && (produced_native_stream || ctx.env.zip(ctx.facts).is_some_and(|(env, facts)| {
+            crate::stream::native_stored_stream_source(plan.source().expr(), env.type_env(), facts)
+        }));
     let checked_source = retained_parent.is_some() || stored_stream;
     let mut expr = if stored_stream {
         let source = if source_optional_sequence {
