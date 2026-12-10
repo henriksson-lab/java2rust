@@ -716,6 +716,10 @@ in the last loop body. Advancing after an insertion throws
 `ConcurrentModificationException` when an original entry remains.
 The Native cursor releases its map loan before running the loop body.
 An entry retained by the body still needs its own live entry representation.
+The checked sort producer also replayed the pinned GraphUtils packet
+against both OpenJDK 17 oracle runs. Its seven Native rows matched at
+`a91500d7886cd826e4c12766741985685ad0c9d61564c118e24bf5220c6e2d48`
+with empty stderr and matching source and producer guards.
 
 A separate reduced generic map passed Cargo check and matched six Java
 oracle rows at
@@ -753,12 +757,28 @@ results, identity across aliases, independent cursors, and the original
 remove exception. The compiler's current stateless lift excludes its
 fields, instance context, and generic platform interface.
 
+The equivalent named nonstatic cursor first exposed six Rust failures.
+Its enclosing receiver is now available when its field initializers
+execute, nullable field copies keep their original carrier, and a
+same-cursor assignment releases its read loans before borrowing the
+destination mutably. The live cursor publishes the specialized nullable
+item ABI and its copied payload requires a method-level Clone bound.
+The authenticated normal package passed Cargo check and the Native
+observer matched the five Java rows above through the owning cursor
+entry point. Its CLI and regular library SHA-256 values were
+`998bd7206b98f8b963bcba39d59b5eb500659ad10d0164effe34dde1e7337687`
+and `5e38fff4152f5265cdc7b4f7b416d269c6de77b16c931749bab27f7620ef1ad4`.
+The original anonymous lift and a translated caller through Iterable
+remain pending.
+
 An authenticated replay of the exact one-file packet with both map-view
-repairs reduced the compile failures to four. The ordinary and
-retained-owner versions both need the anonymous iterator lift and the
-checked sort for the reference-array view. Reading the counts after
-sorting also needs a checked Object key query that preserves the
-snapshot's reference headers.
+repairs reduced the compile failures to four. Repeating it on the checked
+sort producer left two errors at the anonymous iterator allocation in the
+ordinary and retained-owner methods. Both exact producer roles and the
+single original source hash matched before and after the replay.
+Reading the counts after sorting also needs a checked Object key query
+on this packet's backing map that preserves the snapshot's reference
+headers.
 
 | Original declaration | Current disposition |
 | --- | --- |

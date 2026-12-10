@@ -12410,7 +12410,9 @@ fn lower_implicit_default_constructor(
         type_params: Vec::new(),
         params: Vec::new(),
         return_type: Some(RustType::Named(rust_use_name_for_source_type(ty))),
-        where_bounds: Vec::new(),
+        where_bounds: crate::item_assembly::enclosing_field_initializer_clone_bounds(
+            ty, ctx.clone_requirement_cache, ctx.support_local_type_program,
+        ),
         body: prepend_selected_construction_class_initializers(ty,body,ctx),
         is_pub: true,
         is_pub_crate: false,
@@ -14264,7 +14266,10 @@ fn constructor_expr_needs_self_temporary(expr: &Expr, env: &ShapeEnv, ctx: Lower
         Expr::This | Expr::Super => true,
         Expr::Var(name, _) => {
             env.local_type(name).is_none()
-                && current_env_name_is_instance_field(env, name)
+                && (current_env_name_is_instance_field(env, name)
+                    || (ctx.current_self_handle.is_some()
+                        && ctx.constructor_frame_owner.is_none()
+                        && resolved_outer_instance_field(name, env, ctx).is_some()))
                 && !bare_name_looks_like_static_owner(name, env)
         }
         Expr::Literal(_) => false,
@@ -41039,7 +41044,20 @@ fn outer_this_captured_field_projection(
             crate::java_naming::source_instance_field_rust_name(owner, &field.name)
         })
         .unwrap_or_else(|| crate::parser::to_snake_case(name));
-    if let Some(current_type) = ctx.current_type
+    // The enclosing reference is available before the inner object and its
+    // capture fields have been initialized. Constructor companions receive
+    // the original owner as an argument.
+    let constructor_outer = ctx.constructor_frame_owner.is_some_and(|owner| {
+        ctx.current_type == Some(owner.name.as_str())
+            && ctx.facts.captures.outer_this_type_for_type(&owner.name) == Some(outer_type)
+    });
+    let receiver = if constructor_outer {
+        RustExpr::Var("__outer".into())
+    } else {
+        field_projection(this_expr(), "__outer")
+    };
+    if !constructor_outer
+        && let Some(current_type) = ctx.current_type
         && let Some((plan, _)) = crate::outer_field_capture::selected(
             current_type,
             ctx.facts,
@@ -41051,13 +41069,9 @@ fn outer_this_captured_field_projection(
             .iter()
             .position(|field| field.rust_name == rust_field_name)
     {
-        return crate::coercion::tuple_field_projection(
-            field_projection(this_expr(), "__outer"),
-            index,
-        );
+        return crate::coercion::tuple_field_projection(receiver, index);
     }
     if outer_capture_uses_source_hierarchy_carrier(outer_type, ctx) {
-        let receiver = field_projection(RustExpr::Var("self".to_string()), "__outer");
         let accessor = crate::parser::to_snake_case(name);
         if mutable {
             return deref_borrowed_projection(receiver_method_call_projection_exact(
@@ -41070,12 +41084,14 @@ fn outer_this_captured_field_projection(
     }
     let placement = ctx.facts.storage_placement_for(outer_type);
     if placement.shared() && placement.is_implemented() {
-        let receiver = field_projection(RustExpr::Var("self".to_string()), "__outer");
         let receiver = if placement.interior_mutable() {
             shared_storage_receiver_projection(receiver, placement, mutable)
         } else {
             receiver
         };
+        return field_projection(receiver, &rust_field_name);
+    }
+    if constructor_outer {
         return field_projection(receiver, &rust_field_name);
     }
     if mutable {
@@ -98802,6 +98818,18 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Expr::Var(name, _) = expr
+        && let Some((outer, actual)) = resolved_outer_instance_field(name, env, ctx)
+        && let Some(target) = slot_target_shape(&slot)
+        && crate::outer_field_capture::nullable_field_copy_type(
+            actual, target, ctx.facts, ctx.representations,
+        ).is_some()
+    {
+        let value = outer_this_captured_field_projection(name, outer, false, ctx);
+        let borrowed = receiver_method_call_projection_exact(value, "as_ref", Vec::new());
+        let copied = receiver_method_call_projection_exact(borrowed, "cloned", Vec::new());
+        return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), copied);
+    }
     if let Some(target) = slot_target_shape(&slot)
         && !matches!(target.view, ViewShape::ArrayRootQuery(_) | ViewShape::ReferenceArray)
         && dense_array_row_target(expr, env, ctx).is_some()
@@ -104252,7 +104280,7 @@ fn lower_source_subtype_to_supertype_slot(
     }
     if let Some(adapter) = lower_source_iterator_implementor_adapter(
         lowered_expr,
-        actual_name,
+        &actual.java_ty,
         target_name,
         target,
         ctx,
@@ -104783,7 +104811,7 @@ fn lower_source_spliterator_implementor_adapter(
 
 fn lower_source_iterator_implementor_adapter(
     lowered_expr: &RustExpr,
-    actual_name: &str,
+    actual_type: &JavaType,
     target_name: &str,
     target: &RustSlotShape,
     ctx: LowerCtx,
@@ -104792,6 +104820,7 @@ fn lower_source_iterator_implementor_adapter(
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
 
+    let actual_name = concrete_java_type_name(actual_type)?;
     if !matches!(crate::stdlib::canonical_external_receiver_type_key(target_name).as_str(),
         "Iterator" | "java.util.Iterator")
         || !source_or_jdk_subtype_reaches_in_lower_ctx(actual_name, target_name, ctx) {
@@ -104799,7 +104828,7 @@ fn lower_source_iterator_implementor_adapter(
     }
     let actual_decl = find_context_type_decl_by_erased_name(ctx, actual_name)?;
     let plan = crate::java_iterator_plan::source_view(
-        actual_decl, target, ctx.support_local_type_program, ctx.facts,
+        actual_decl, actual_type, target, ctx.support_local_type_program, ctx.facts,
         ctx.representations, ctx.signatures,
     )?;
     let owner = crate::java_naming::rust_name_for_java_named_type(actual_name);
@@ -115979,10 +116008,7 @@ fn lower_shared_self_field_owned_recovery_for_slot(
     let field_value_ty = field_carrier
         .optional_element_type()
         .unwrap_or_else(|| field_carrier.java_ty.clone());
-    if let (Some(actual_name), Some(target_name)) = (
-        concrete_java_type_name(&field_value_ty),
-        concrete_java_type_name(&target.java_ty),
-    ) {
+    if let Some(target_name) = concrete_java_type_name(&target.java_ty) {
         let target_rust = rust_type_for_slot_with_facts_and_representations(
             target,
             ctx.facts,
@@ -116003,7 +116029,7 @@ fn lower_shared_self_field_owned_recovery_for_slot(
             };
             if let Some(adapter) = lower_source_iterator_implementor_adapter(
                 &lowered,
-                actual_name,
+                &field_value_ty,
                 target_name,
                 target,
                 ctx,

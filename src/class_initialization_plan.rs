@@ -95,7 +95,7 @@ impl<'a> Namespace<'a, '_> {
                 }
             }
             if raw.modifiers != owner.modifiers
-                || raw.type_params != owner.type_params
+                || !self.reproduced_inner_type_parameters(raw, owner)
                 || raw.permits != owner.permits
             {
                 return Err(PlanError::ChangedHierarchy(owner.name.clone()));
@@ -110,6 +110,59 @@ impl<'a> Namespace<'a, '_> {
             }
         }
         Ok(raw)
+    }
+    fn reproduced_inner_type_parameters(&self, raw: &TypeDecl, current: &TypeDecl) -> bool {
+        if raw.type_params == current.type_params {
+            return true;
+        }
+        if raw.source_names.is_none()
+            || current.source_names.is_none()
+            || raw.kind != TypeKind::Class
+            || raw.modifiers.contains(&Modifier::Static)
+            || !current.type_params.starts_with(&raw.type_params)
+            || !self.published_owner(current)
+        {
+            return false;
+        }
+        let Some(child) = original_id(raw) else {
+            return false;
+        };
+        let mut parents = self.original.iter().copied().filter(|parent| {
+            parent.kind == TypeKind::Class
+                && original_id(parent).is_some_and(|parent| child.is_direct_type_child_of(parent))
+                && parent.members.iter().any(|member| {
+                    matches!(member, Member::Type(member) if original_id(member) == Some(child))
+                })
+        });
+        let Some(parent) = parents.next() else {
+            return false;
+        };
+        let Some(parent_id) = original_id(parent) else {
+            return false;
+        };
+        if parents.next().is_some() {
+            return false;
+        }
+
+        let mut current_parents = self.current.iter().copied().filter(|candidate| {
+            original_id(candidate) == Some(parent_id)
+                && candidate.kind == TypeKind::Class
+                && candidate.members.iter().any(|member| {
+                    matches!(member, Member::Type(member) if original_matches(member, current))
+                })
+        });
+        let Some(current_parent) = current_parents.next() else {
+            return false;
+        };
+        current_parents.next().is_none()
+            && self.published_owner(current_parent)
+            && crate::scoped_type_parameters::declared_or_captured_parameter_surface(
+                raw.type_params.len(),
+                &current.type_params,
+                &current.type_param_bounds,
+                Some(current_parent.type_params.as_slice()),
+                true,
+            )
     }
     /// Stage provenance alone is insufficient: each changed SOURCE atom is
     /// independently joined to its original declaration below.
@@ -276,7 +329,9 @@ impl<'a> Namespace<'a, '_> {
         }
     }
     fn header_transport_matches(&self, raw: &TypeDecl, owner: &TypeDecl) -> bool {
-        if raw.type_param_bounds.len() != owner.type_param_bounds.len()
+        if (raw.type_param_bounds.len() != owner.type_param_bounds.len()
+            && (raw.type_params == owner.type_params
+                || !self.reproduced_inner_type_parameters(raw, owner)))
             || raw.implements.len() != owner.implements.len()
         {
             return false;

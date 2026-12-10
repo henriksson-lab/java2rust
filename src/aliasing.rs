@@ -359,7 +359,7 @@ fn source_iterator_alias_mutation_is_represented(
         return false;
     }
     crate::java_iterator_plan::source_view(
-        decl, target, program, facts, representations, signatures,
+        decl, &actual.java_ty, target, program, facts, representations, signatures,
     ).is_some()
 }
 

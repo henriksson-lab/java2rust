@@ -23,6 +23,7 @@ pub(crate) struct SourceIteratorPlan<'a> {
 
 pub(crate) fn source_view<'a>(
     receiver: &'a TypeDecl,
+    receiver_type: &JavaType,
     target: &RustSlotShape,
     program: &'a Program,
     facts: &FactSet,
@@ -68,26 +69,31 @@ pub(crate) fn source_view<'a>(
     {
         return None;
     }
-    if !std::ptr::eq(next.declaring_ty(), receiver) {
-        let bindings = source_ancestor_type_arguments(program, receiver, next.declaring_ty())?;
-        let signature = signatures.method_signature(next.declaring_ty(), next.method())?;
-        let signature = crate::shape_projection::specialize_source_method_signature(
-            signature,
-            next.method(),
-            &bindings,
-            representations,
-        );
-        // Keep the null shell and reference representation of the specialized
-        // Java result when publishing the item through the owning cursor.
-        let item = crate::shape_projection::native_collection_stored_child_shape(
-            target,
-            0,
-            facts,
-            representations,
-        )?;
-        if physical(signature.return_shape()?) != physical(&item) {
-            return None;
-        }
+    let JavaType::Named { args, .. } = receiver_type else { return None; };
+    if args.len() != receiver.type_params.len() {
+        return None;
+    }
+    let receiver_arguments = receiver.type_params.iter().cloned()
+        .zip(args.iter().cloned()).collect::<std::collections::HashMap<_, _>>();
+    let bindings = if std::ptr::eq(next.declaring_ty(), receiver) {
+        receiver_arguments
+    } else {
+        source_ancestor_type_arguments(program, receiver, next.declaring_ty())?
+            .into_iter().map(|(binder, argument)| {
+                (binder, crate::resolve::substitute_method_type_variables(&argument, &receiver_arguments))
+            }).collect()
+    };
+    let signature = signatures.method_signature(next.declaring_ty(), next.method())?;
+    let signature = crate::shape_projection::specialize_source_method_signature(
+        signature, next.method(), &bindings, representations,
+    );
+    // Keep the null shell and physical reference representation of the
+    // specialized Java result when publishing it through the owning cursor.
+    let item = crate::shape_projection::native_collection_stored_child_shape(
+        target, 0, facts, representations,
+    )?;
+    if physical(signature.return_shape()?) != physical(&item) {
+        return None;
     }
     Some(SourceIteratorPlan {
         placement,

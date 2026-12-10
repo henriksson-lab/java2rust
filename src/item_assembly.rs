@@ -10388,6 +10388,8 @@ fn source_method_class_type_param_needs_clone_bound(
         method,
         type_param,
         visiting.storage_context,
+    ) || source_method_returns_clone_requiring_iterator(
+        ty, method, type_param, support_programs, visiting,
     ) || source_callable_delegates_class_type_param_clone_requirement(
         ty,
         &method.params,
@@ -10418,6 +10420,52 @@ fn source_method_class_type_param_needs_clone_bound(
         needs_clone,
     ));
     needs_clone
+}
+
+fn source_method_returns_clone_requiring_iterator(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    binder: &str,
+    programs: &[&Program],
+    search: &mut CloneRequirementSearch,
+) -> bool {
+    let Some(context) = search.storage_context else { return false; };
+    let Some(target) = context.signatures.method_signature(owner, method)
+        .and_then(|signature| signature.return_shape())
+    else { return false; };
+    let Some(body) = &method.body else { return false; };
+    let mut required = false;
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        let Stmt::Return(Some(Expr::New { resolved: Some(new), body: None, .. })) = stmt
+        else { return; };
+        if required { return; }
+        let JavaType::Named { name, args } = &new.constructed_type else { return; };
+        let Some(cursor) = source_type_bound_decl(&new.declaring_type, programs)
+        else { return; };
+        if cursor.name != *name || cursor.type_params.len() != args.len() {
+            return;
+        }
+        let Some(plan) = crate::java_iterator_plan::source_view(
+            cursor, &new.constructed_type, target, context.program, context.facts,
+            context.representations, context.signatures,
+        ) else { return; };
+        required = std::iter::once(&plan.has_next).chain(std::iter::once(&plan.next))
+            .chain(plan.remove.as_ref()).any(|operation| {
+                let declaring = operation.declaring_ty();
+                let method = operation.method();
+                let arguments = source_receiver_owner_type_substitutions(
+                    declaring, method, &new.constructed_type, programs,
+                );
+                declaring.type_params.iter().any(|parameter| {
+                    arguments.get(parameter).is_some_and(|argument| {
+                        stored_java_type_clone_requires_parameter(argument, binder, Some(context))
+                    }) && source_method_emits_clone_bound_for_type_param_inner(
+                        declaring, method, parameter, Some(context.representations), programs, search,
+                    )
+                })
+            });
+    });
+    required
 }
 
 /// An owned generic result cannot move out of a borrowed source-call result.
@@ -11331,6 +11379,47 @@ fn source_constructor_class_type_param_where_bounds(
         .collect()
 }
 
+pub(crate) fn enclosing_field_initializer_clone_bounds(
+    owner: &TypeDecl,
+    cache: &CloneRequirementCache<'_>,
+    program: &Program,
+) -> Vec<String> {
+    let copies = enclosing_field_initializer_copy_types(owner, &[program], cache.storage_context);
+    owner.type_params.iter()
+        .filter(|binder| copies.iter().any(|ty| rust_clone_requires_parameter(ty, binder)))
+        .map(|binder| format!("{binder}: Clone"))
+        .collect()
+}
+
+fn enclosing_field_initializer_copy_types(
+    owner: &TypeDecl,
+    programs: &[&Program],
+    context: Option<CloneStorageContext<'_>>,
+) -> Vec<RustType> {
+    let Some(context) = context else { return Vec::new(); };
+    let Some(enclosing) = context.facts.captures.outer_this_type_for_type(&owner.name)
+        .and_then(|name| source_type_bound_decl(name, programs))
+    else { return Vec::new(); };
+    let own_fields = source_field_types_with_inherited(owner, programs);
+    owner.members.iter().filter_map(|member| {
+        let Member::Field(destination) = member else { return None; };
+        if destination.modifiers.contains(&Modifier::Static) {
+            return None;
+        }
+        let Expr::Var(name, _) = destination.initializer.as_ref()? else { return None; };
+        if own_fields.contains_key(name)
+            || own_fields.contains_key(&crate::parser::to_snake_case(name))
+        {
+            return None;
+        }
+        let source = context.signatures.field_shape(&enclosing.name, name)?;
+        let destination = context.signatures.required_declared_field_shape(owner, destination);
+        crate::outer_field_capture::nullable_field_copy_type(
+            source, &destination, context.facts, context.representations,
+        )
+    }).collect()
+}
+
 fn source_constructor_class_type_param_needs_clone_bound(
     ty: &TypeDecl,
     ctor: &ConstructorDecl,
@@ -11338,7 +11427,9 @@ fn source_constructor_class_type_param_needs_clone_bound(
     support_programs: &[&Program],
     visiting: &mut CloneRequirementSearch,
 ) -> bool {
-    callable_type_param_needs_clone_bound_with_support_contexts_inner(
+    enclosing_field_initializer_copy_types(ty, support_programs, visiting.storage_context)
+        .iter().any(|field| rust_clone_requires_parameter(field, type_param))
+    || callable_type_param_needs_clone_bound_with_support_contexts_inner(
         type_param,
         &ctor.params,
         ctor.body.as_ref(),

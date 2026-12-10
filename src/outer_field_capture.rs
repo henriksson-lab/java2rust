@@ -15,7 +15,32 @@ use crate::java_ir::{
 use crate::representation::RepresentationPlan;
 use crate::rust_ir::RustType;
 use crate::signature::SignaturePlan;
-use crate::slot_shape::OwnershipShape;
+use crate::slot_shape::{OwnershipShape, RustSlotShape};
+
+/// Copy the whole nullable carrier of an enclosing instance field before
+/// releasing its owner loan. This path preserves the original reference
+/// representation and uses a single null shell.
+pub(crate) fn nullable_field_copy_type(
+    source: &RustSlotShape,
+    destination: &RustSlotShape,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Option<RustType> {
+    if source.ownership != OwnershipShape::Owned
+        || destination.ownership != OwnershipShape::Owned
+        || source.optional_element_type().is_none()
+        || source.nominal_java_type() != destination.nominal_java_type()
+    {
+        return None;
+    }
+    let physical = |shape| {
+        crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            shape, facts, representations,
+        )
+    };
+    let destination = physical(destination);
+    (physical(source) == destination).then_some(destination)
+}
 
 fn ident(name: &str) -> String {
     crate::parser::to_snake_case(name)
