@@ -27,6 +27,27 @@ fn interface_own_initialization_excludes_supers_and_static_private_abstract_meth
     assert_eq!(names(&plan_for(&program.types[2], &program).unwrap()), ["java.lang.Object", "Base"]);
 }
 #[test]
+fn iterator_and_closeable_use_the_exact_platform_initialization_hierarchy() {
+    let program = parsed("abstract class Cursor implements java.io.Closeable, java.util.Iterator<String>, java.lang.Iterable<String> {}");
+    let facts = crate::facts::FactSet::default();
+    let descriptor =
+        |name: &str| crate::class_initialization::native_external_interface_descriptor_with_facts(name, &facts);
+    let closeable = descriptor("java.io.Closeable").unwrap();
+    assert_eq!(closeable.superinterfaces, ["java.lang.AutoCloseable"]);
+    assert!(!closeable.declares_default_methods);
+    assert!(!descriptor("java.lang.AutoCloseable").unwrap().declares_default_methods);
+    assert!(descriptor("java.util.Iterator").unwrap().declares_default_methods);
+    assert!(descriptor("java.lang.Iterable").unwrap().declares_default_methods);
+    assert!(descriptor("foreign.Iterator").is_none());
+    assert!(descriptor("foreign.Iterable").is_none());
+    let plan = plan_for_with_external_interfaces(&program.types[0], &program, descriptor).unwrap();
+    assert_eq!(names(&plan), ["java.lang.Object", "java.util.Iterator", "java.lang.Iterable"]);
+    for owner in ["java.util.Iterator", "java.lang.Iterable"] {
+        assert!(crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(owner, &facts));
+        assert!(!crate::class_initialization::native_prerequisite_is_ready(owner));
+    }
+}
+#[test]
 fn unknown_external_interfaces_require_complete_descriptor_receipts() {
     let program = parsed("class C implements foreign.Callback {}");
     assert!(matches!(plan_for(&program.types[0], &program), Err(PlanError::UnresolvedDependency(_)) | Err(PlanError::ChangedHierarchy(_))));

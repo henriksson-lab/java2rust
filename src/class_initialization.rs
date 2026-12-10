@@ -114,6 +114,29 @@ pub(crate) fn native_external_interface_descriptor_with_facts(
             plan::ExternalInterfaceDescriptor { superinterfaces: Vec::new(), declares_default_methods: true },
         );
     }
+    // Pinned JDK19 java.base classfiles have no fields or <clinit>.
+    // Iterable declares forEach and spliterator defaults
+    // (f6978fc46dfaa1615432b93868e43daf212a5ba6a8d17a03b260d6afdbee4472).
+    // Iterator declares remove and forEachRemaining defaults
+    // (ff32faeb07363bf342b80ec0bbbde41d2b7113d0d136394f844f379f8e54dd67).
+    // Closeable and its immediate parent AutoCloseable only declare abstract
+    // close (db0d3dd80820d5ac8c24fc1637055122aa8226a6e31d9d730acc51b5c1d1d849
+    // and ade72a42ad58adf08e36eb182bb30c881105ba60a02bc7580955e398e0254fe4).
+    if matches!(owner, "java.util.Iterator" | "java.lang.Iterable"
+        | "java.io.Closeable" | "java.lang.AutoCloseable")
+    {
+        if !crate::native_operation_backend::default_owner(owner, facts) {
+            return None;
+        }
+        return Some(plan::ExternalInterfaceDescriptor {
+            superinterfaces: if owner == "java.io.Closeable" {
+                vec!["java.lang.AutoCloseable".into()]
+            } else {
+                Vec::new()
+            },
+            declares_default_methods: matches!(owner, "java.util.Iterator" | "java.lang.Iterable"),
+        });
+    }
     // Complete JDK19 java.base surfaces, not a rule for arbitrary interfaces:
     // Appendable.class SHA256
     // 650c419dc3b8948a060b1e66abb88e920914c493a3809735988772912de69f4f;
@@ -185,6 +208,8 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
                 "java.lang.Exception", "java.lang.Throwable"]
                 .iter().all(|owner| crate::native_operation_backend::default_owner(owner, facts))
         || owner == "java.util.function.Function" && native_function_initialization_backend(owner, facts)
+        || matches!(owner, "java.util.Iterator" | "java.lang.Iterable")
+            && crate::native_operation_backend::default_owner(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
 }
