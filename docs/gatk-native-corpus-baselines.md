@@ -28,7 +28,7 @@ javac-derived public no-argument constructor.
 | `uByteToShort(byte)` | Short cast, Java integer promotion and the 8-bit mask. The declared result is `int` |
 | `uShortToInt(short)` | Signed short promotion followed by the 16-bit mask |
 | `uIntToLong(int)` | Signed integer promotion followed by the 32-bit mask |
-| Derived `UnsignedTypeUtil()` | Native payload constructor. Erased reference ingress remains under verification |
+| Derived `UnsignedTypeUtil()` | Native payload constructor with a retained reference through erased Object locals in the diagnostic candidate |
 
 Two independent original Java runs and the standalone Native caller returned
 65,804 identical rows and empty stderr. The rows cover every byte and short
@@ -47,8 +47,11 @@ as distinct `Rc` values but placed them in legacy erased boxes.
 `System.identityHashCode` then rejected the operand for lack of a proved
 canonical header. The cross-function repair should preserve the existing
 shared allocation across erasure, local storage and identity operations.
-The probe also needs to verify inherited equality and text on that same
-allocation after compilation succeeds.
+The diagnostic candidate now compiles and the standalone observer matches
+both Java runs for all five rows with empty stderr. The digest is
+`6debce52199106936316dcc59fd1edccd6942855838987c597dfa2f4a097381d`.
+The original producer and source hashes stayed equal through replay.
+The final authenticated producer replay remains pending.
 
 ## GATK KV
 
@@ -166,8 +169,17 @@ entry and passed the full 92-row replay with empty stderr. The JDK
 NullPointerException is raised at the requested length call. Focused
 contracts also passed for a deferred null dereference, a translated String
 and a translated CharSequence implementation. The exact output is the
-92-row Java digest above. The executable's dependency and linkage audit
-found no production JVM path. The final authenticated replay is pending.
+92-row Java digest above.
+
+The authenticated opt1 Native build also generated and compiled the pinned
+packet. Its standalone observer matched both Java runs across all 92 rows
+with empty stderr. The CLI digest was
+`d6fcfd1d8087c4fbd3be2509631a413b36bbfd7048834a28170bf027b0fff166`
+and the regular library digest was
+`46fd5e3821eae3fdbfcd2675b390d0728433af6595d2205ebbebe94f8a14ebf1`.
+The component verification passed on those two artifacts. The standalone
+observer ran with an empty PATH and no JVM libraries in its dynamic
+dependencies. Replay on the final queue producer is still pending.
 
 The original javac census has ten declarations and no derived member rows.
 
@@ -291,13 +303,20 @@ Checked map insertion needs Java hash and equality, including nullable keys
 and duplicate-key failure. The Java Comparable bound supplies an interface
 method, while the actual graph calls Object operations on these values.
 
+The focused range fixture now passes Java and Native execution after the
+translator keeps fused IntStream ranges as Rust traversals and groups a
+block-valued upper bound. The fixture covers an empty array materialization,
+a populated array materialization and ordered checked callback execution.
+The standalone host recorded `RUST_MIN_STACK=8388608`. The remaining
+GraphUtils stream and map paths need a production replay.
+
 ### GATK CompressedDataList
 
-The authenticated compiler rejects the anonymous iterator's four fields
-during original declaration reconciliation. The emitted owner has no
-executable methods, including its display method. Carry the original
-anonymous owner, record offsets and field provenance through the same
-authority path as the source class before diagnosing the executing Rust.
+The frozen authenticated compiler rejects the anonymous iterator's four
+fields at declaration reconciliation. The diagnostic candidate now
+reconciles the anonymous owner and emits the source class methods. It
+reports seven Rust errors covering anonymous iterator admission, shared
+key and entry access and the Iterable initialization dependency.
 
 The iterator retains the enclosing receiver, snapshots the sorted key
 iterator once and reads counts from the live map at the original transitions.
@@ -306,6 +325,16 @@ behavior through the Native iterator adapter, including partial state
 writes if a later map read fails. Keep the ability to store keys that have
 no natural order. The original sorting and iterator construction are the
 operations that can reject those keys.
+
+The existing checked iterator can serve the anonymous class after verifying
+the exact original JDK Iterator override set. It needs ordered field
+initializers and captures for outward field reads. Both direct and Iterable
+dispatch must receive the same retained enclosing owner. A retained map
+entry cursor can cover an enhanced-for body that only uses copied children.
+General Map.Entry values need live entry handles. Map.get and Map.put also
+need checked query hashing, query-first equality, and a way to invoke
+callbacks after releasing the map loan. These operations need to preserve
+the distinction between an absent key and a present null value.
 
 ### HTSJDK PeekableIterator
 
@@ -365,3 +394,40 @@ dependencies.
 | `getLegalSizeBelow(JD)I` | Indexed scan with the lower-bound exception and last-element fallback |
 | `getLegalSizeBelow(J)I` | Delegates with a load factor of 1 |
 | Derived `SetSizeUtils()` | Native payload constructor. Erased reference ingress still needs coverage |
+
+### Picard SeriesStats
+
+The authenticated crate fails at five operations on the same
+`BTreeMap<JavaBoxedDouble, AtomicLong>`. The original private map receives
+only boxed primitive `double` inputs. Use Java's Double ordering for that
+key, including separate signed zeros, canonical NaN equality and NaN after
+positive infinity. This leaves bin traversal, update order and percentile
+indexing intact.
+
+A diagnostic build of the emitted crate with that ordering matched both
+original Java runs for all five reference rows. The ordering experiment
+also visited both signed zeros, both infinities and two NaN payloads. A
+separate diagnostic with six decimal observations produced a one-bit
+standard-deviation difference at the square in the ordered variance fold.
+The pinned Java implementation multiplies the deviation by itself for
+exponent 2.0. The emitted Rust uses `powf`. The current oracle covers the
+original five cases.
+
+### HTSJDK PositionalOutputStream
+
+The authenticated crate rejects the JDK superclass initialization and the
+nonvirtual `super.close()` call. Emitted upcasts to `OutputStream` also
+panic. The authenticated platform base has no class initializer. Its
+constructor calls `Object()`, and its base `flush()` and `close()` are
+no-ops.
+
+Both `OutputStream` and `LocationAware` need Native adapters over one
+retained source owner. Advance the position at the Java write point and
+release the owner loan before invoking the delegate. The three-argument
+write must forward the original owning nullable byte array and the signed
+offset and count without validation at the wrapper. The one-argument write
+reads the array length before updating position. A delegate must receive
+the original signed value for `write(int)`; only the final byte sink
+narrows it. Repeated closes reach the delegate. Delegate failures propagate
+with their original identity. These requirements affect the source stream
+representation, virtual ABI and the subclass's entry points.
