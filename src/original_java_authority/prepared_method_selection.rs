@@ -81,6 +81,8 @@ pub(crate) struct PreparedOriginalMethodSelections {
     rows: Vec<PreparedOriginalMethodSelection>,
 }
 impl PreparedOriginalMethodSelections {
+    pub(crate) fn environment(&self) -> &VerifiedOriginalEnvironment { &self.environment }
+
     pub(crate) fn contains(&self, predicate: impl FnMut(&PreparedOriginalMethodSelection) -> bool) -> bool {
         self.rows.iter().any(predicate)
     }

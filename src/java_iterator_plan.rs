@@ -464,6 +464,7 @@ pub(crate) fn render_owning_view(
     plan: &SourceIteratorPlan<'_>,
     owner: &str,
     owning_source: &str,
+    original_binary: Option<&str>,
     returns_result: impl Fn(&InheritedInstanceMethodRef<'_>) -> bool,
 ) -> String {
     let call = |binding: &str, operation: &InheritedInstanceMethodRef<'_>, wraps_some: bool| {
@@ -486,12 +487,26 @@ pub(crate) fn render_owning_view(
         || "Err(JavaException::new(\"UnsupportedOperationException\", \"Java Iterator.remove is not supported\".to_string()))".to_string(),
         |operation| call("__java_remove_source", operation, false),
     );
+    let constructor = format!(
+        "JavaIterator::new_live(move || {has_next}, move || {next}, move || {remove})",
+    );
+    let (birth, constructed) = original_binary.map_or_else(
+        || (String::new(), constructor.clone()),
+        |binary| {
+            let pointer = if plan.placement.sync() { "std::sync::Arc" } else { "std::rc::Rc" };
+            (format!(
+                "let __java_iterator_original = JavaIteratorOriginalReference::from_source(\
+                 std::clone::Clone::clone(&__java_source), {pointer}::as_ptr(&__java_source).cast(), {binary:?}); "
+            ), format!("JavaIterator::with_original_reference({constructor}, __java_iterator_original)"))
+        },
+    );
     format!(
         "{{ let __java_source = {owning_source}; \
+            {birth}\
             let __java_has_source = std::clone::Clone::clone(&__java_source); \
             let __java_next_source = std::clone::Clone::clone(&__java_source); \
             let __java_remove_source = __java_source; \
-            JavaIterator::new_live(move || {has_next}, move || {next}, move || {remove}) }}"
+            {constructed} }}"
     )
 }
 

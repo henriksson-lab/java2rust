@@ -207,7 +207,7 @@ fn plain_final_declaration(ty: &TypeDecl) -> bool {
         && !ty.members.iter().any(|member| matches!(member, Member::Unsupported { .. }))
 }
 
-fn emitted_owning_endpoint(
+pub(super) fn emitted_owning_endpoint(
     owner: &TypeDecl,
     method: &MethodDecl,
     items: &[RustItem],

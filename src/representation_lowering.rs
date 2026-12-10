@@ -8761,7 +8761,7 @@ fn trait_impl_for_type(
                 shape, facts, representations,
             ));
             let body = crate::java_iterator_plan::render_owning_view(
-                plan, &impl_type_name, "std::clone::Clone::clone(&self.0)",
+                plan, &impl_type_name, "std::clone::Clone::clone(&self.0)", None,
                 |operation| exceptions.method_plan(operation.declaring_ty(), operation.method())
                     .wrap_returns_in_result(),
             );

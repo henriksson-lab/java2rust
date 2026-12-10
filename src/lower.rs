@@ -4,6 +4,10 @@ mod native_bit_set_calls;
 mod native_reflection_emission;
 #[path = "lower_native_public_method.rs"]
 mod native_public_method;
+#[path = "lower_native_closeable.rs"]
+mod native_closeable;
+#[path = "lower_iterator_object.rs"]
+mod iterator_object;
 #[path = "lower_native_coder_values.rs"]
 mod native_coder_values;
 #[path = "lower_native_charset_coders.rs"]
@@ -1545,6 +1549,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     // Lowered terminals can need a SAM even when the usage census has no
     // receiver type, such as a nested collection stream inside a callback.
     let mut runtime_needs = runtime_frame.collect(&user_file);
+    if native_closeable::packet_needs_projection(ctx) {
+        runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::NativeCloseable,
+        ));
+    }
     if native_public_method::packet_needs_catalogue(ctx)
         || crate::stdlib::program_mentions_java_type(program, "Method")
         && crate::native_reflection_provider::selected_public_method_type(
@@ -1838,6 +1847,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_class_support");
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMethodReflection) {
         file.items.push(native_public_method::runtime_support_item(&user_file.items, ctx));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCloseable) {
+        file.items.push(native_closeable::runtime_support_item(&user_file.items, ctx));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeIteratorObject) {
+        file.items.push(RustItem::Raw(include_str!("java_iterator_original_object.rs").into()));
     }
     if uses_character_reference_runtime {
         file.items.push(RustItem::Raw(include_str!("java_boxed_character.rs").to_string()));
@@ -42427,6 +42442,9 @@ fn lower_expr_with_refinements(
     }
     if let Some(reason)=invalid_invocation_expr(expr){return invalid_invocation_projection(&reason);}
     if let Some((value, _)) = native_public_method::lower(expr, env, ctx, refinements) {
+        return value;
+    }
+    if let Some((value, _)) = native_closeable::lower(expr, env, ctx, refinements) {
         return value;
     }
 
@@ -97737,6 +97755,10 @@ fn lower_expr_for_slot_with_refinements(
         let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    if let Some((value, actual)) = native_closeable::lower(expr, env, ctx, refinements) {
+        let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value,
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts);
@@ -105261,13 +105283,17 @@ fn lower_source_iterator_implementor_adapter(
         ctx.representations, ctx.signatures,
     )?;
     let owner = crate::java_naming::rust_name_for_java_named_type(actual_name);
+    let original_binary = actual_decl.source_names.as_ref()
+        .filter(|names| actual_decl.modifiers.contains(&Modifier::Final)
+            && names.original_declaration.is_some())
+        .map(|names| names.binary.as_str());
     let source = runtime_fragments.render_expr(&apply_clone_projection(lowered_expr.clone()));
     // Constructor effects belong to the captured source expression. The live
     // facade construction itself returns an iterator value, never a Result.
     Some(RustExpr::shaped(
         RustExprShape::PlainValue,
         RustExpr::Raw(crate::java_iterator_plan::render_owning_view(
-            &plan, &owner, &source,
+            &plan, &owner, &source, original_binary,
             |operation| ctx.callable_analysis.method_exception_plan(
                 operation.declaring_ty(), operation.method(),
             ).wrap_returns_in_result(),
@@ -162293,6 +162319,9 @@ fn lower_canonical_erased_reference_for_slot(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let expr = native_platform_object_upcast_operand(expr, env, ctx);
+    if let Some(value) = iterator_object::lower(expr, env, slot, ctx, refinements) {
+        return Some(value);
+    }
     if let Some(value) = native_character::lower_primitive_boundary(expr, env, slot, ctx, refinements) { return Some(value); }
     if let Some(value) = class_reference::lower_for_slot(expr, env, slot, ctx, refinements) {
         return Some(value);

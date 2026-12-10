@@ -10847,7 +10847,24 @@ fn java_iterator_storage_runtime_support() -> &'static str {
 pub enum JavaIteratorRemoveStatus { Applied, Deferred }
 
 /// A Java iterator reference. Aliases share traversal and removal state.
+#[derive(Clone)]
+pub struct JavaIteratorOriginalReference {
+    owner: std::rc::Rc<dyn std::any::Any>,
+    identity: *const (),
+    binary: &'static str,
+}
+
+impl JavaIteratorOriginalReference {
+    pub fn from_source<T: std::any::Any>(owner: T, identity: *const (), binary: &'static str) -> Self {
+        Self { owner: std::rc::Rc::new(owner), identity, binary }
+    }
+    pub fn retained_owner(&self) -> &std::rc::Rc<dyn std::any::Any> { &self.owner }
+    pub fn identity(&self) -> *const () { self.identity }
+    pub fn binary(&self) -> &'static str { self.binary }
+}
+
 pub struct JavaIterator<T> {
+    original: Option<JavaIteratorOriginalReference>,
     state: std::rc::Rc<std::cell::RefCell<JavaIteratorState<T>>>,
 }
 
@@ -10875,15 +10892,15 @@ impl<T: std::fmt::Debug> std::fmt::Debug for JavaIterator<T> {
     }
 }
 impl<T> Clone for JavaIterator<T> {
-    fn clone(&self) -> Self { Self { state: self.state.clone() } }
+    fn clone(&self) -> Self { Self { original: self.original.clone(), state: self.state.clone() } }
 }
 impl<T> PartialEq for JavaIterator<T> {
-    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.state, &other.state) }
+    fn eq(&self, other: &Self) -> bool { self.identity() == other.identity() }
 }
 impl<T> Eq for JavaIterator<T> {}
 impl<T> std::hash::Hash for JavaIterator<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&(std::rc::Rc::as_ptr(&self.state) as usize), state);
+        std::hash::Hash::hash(&(self.identity() as usize), state);
     }
 }
 impl<T> Default for JavaIterator<T> {
@@ -10907,6 +10924,17 @@ impl<T> Iterator for JavaIterator<T> {
     }
 }
 impl<T> JavaIterator<T> {
+    pub fn with_original_reference(mut self, original: JavaIteratorOriginalReference) -> Self {
+        self.original = Some(original);
+        self
+    }
+    pub fn original_reference(&self) -> Option<&JavaIteratorOriginalReference> { self.original.as_ref() }
+    pub fn identity(&self) -> *const () {
+        self.original_reference().map_or_else(
+            || std::rc::Rc::as_ptr(&self.state).cast(), JavaIteratorOriginalReference::identity,
+        )
+    }
+
     /// Keep checked failures as items and fuse after exhaustion or failure.
     pub fn into_results(self) -> impl Iterator<Item = Result<T, JavaException>> {
         let mut cursor = Some(self);
@@ -10927,7 +10955,7 @@ impl<T> JavaIterator<T> {
 fn java_iterator_methods_runtime_support() -> &'static str {
     r#"impl<T> JavaIterator<T> {
     pub fn new<I: IntoIterator<Item = T>>(items: I) -> JavaIterator<T> {
-        Self { state: std::rc::Rc::new(std::cell::RefCell::new(JavaIteratorState {
+        Self { original: None, state: std::rc::Rc::new(std::cell::RefCell::new(JavaIteratorState {
             items: items.into_iter().map(Some).collect(), index: 0, last_returned: None,
             removed_count: 0, can_remove: false, pending_remove: None, remove_callback: None,
             live_has_next: None, live_next: None, live_remove: None,

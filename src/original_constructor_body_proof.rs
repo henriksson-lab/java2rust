@@ -201,6 +201,35 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         Ok(original.map(|original| PreparedCurrentMethodSelection { original }))
     }
 
+    pub(crate) fn written_type_operation_target(
+        &self, owner: &TypeDecl, current: &Expr,
+    ) -> Option<crate::original_java_authority::OriginalJavaTypeSelection> {
+        if !self.contains_current_type(owner) {
+            return None;
+        }
+        let origin = match current {
+            Expr::Cast { origin, .. } | Expr::InstanceOf { origin, .. } => origin,
+            _ => return None,
+        };
+        let site = origin.original_site()?;
+        let context = site.executable_context();
+        if !owner.members.iter().any(|member| {
+            named_executable_context(member).as_ref() == Some(context)
+        }) {
+            return None;
+        }
+        let mut occurrences = 0;
+        let roots = visit_context(self.current, context, &mut |expression| {
+            if exact_expr_image(expression, current) {
+                occurrences += 1;
+            }
+        });
+        if roots != 1 || occurrences != 1 {
+            return None;
+        }
+        self.replay.method_selections()?.environment().written_type_operation_target_snapshot(site)
+    }
+
     /// The invocation is itself a direct return operand in the current
     /// method. Its original declared result gives the target-typing context
     /// independently of the invocation's erased result descriptor.

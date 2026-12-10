@@ -1001,6 +1001,39 @@ thunk. A later untranslated class has no such Native executable definition
 available to the fallback. Its deployment needs a pretranslated class or
 an explicit compatible Native capability registration.
 
+The exact three-file packet compiles and its Native caller matches both
+ten-row Java 17 runs with empty stderr. The stdout SHA-256 is
+`35c635fa5d96fa0440617fd8ce046d345591b8159387ccbdcd72080f3ddf0aeb`.
+The observer at `scripts/corpus-observers/htsjdk_peekable_iterator.rs` links
+Native implementations of the Java oracle's two caller-owned classes.
+It also checks reentrant close and propagation of the original unchecked
+exception. A separate compiled Java cursor retained its identity across two
+Iterator views and matched both rows at
+`2e6f0b80b5daf169ff28efc2168156ec177894bece86e618b244e9210dffb439`.
+The CLI and regular library SHA-256 digests were
+`fcca332311fd73f2ae93304105a15a426157e43fa0abe529d19e37ffb8469104`
+and `383555fb38464ad11b0632424de758bbd22ead619485c7da2d6c0ff0f50cc6d5`.
+The same build preserved four CloseableIterator default-method rows,
+eight CompressedDataList rows and two cross-file reflection rows. The
+seven-row erased Closeable probe also preserved null and cast failures,
+checked exception identity and the IOException-only catch.
+
+| Original owner | Declarations | Native disposition |
+| --- | --- | --- |
+| `PeekableIterator` | Class, type parameter, `iterator`, `nextObject` | Class metadata and generic storage retain the original cursor reference and the nullable prefetched item. |
+| `PeekableIterator` | Constructor, `advance`, `hasNext`, `next`, `peek` | Executable constructor and owning traversal with source-order prefetch and exhaustion. |
+| `PeekableIterator` | `close`, `remove` | Executable delegate close and the original UnsupportedOperationException. |
+| `CloseableIterator` | Interface, type parameter, abstract `close`, `toList`, `stream` | Interface and type metadata, virtual close entry, executable checked list and Stream defaults. |
+| `CloserUtil` | Class, implicit constructor, `close(Object)`, `close(List)` | Class metadata, default construction, executable null gate, ordered dispatch and source exception handlers. |
+
+The two `CloserUtil.close` overloads and `PeekableIterator.close` require
+the original runtime class and its executable close capability when the
+input carries one. The determinate Native reflection path covers a public
+zero-argument void `close()` on admitted final classes in the ordinary
+linked class world. Deployments can supply an exact compiled class and its
+owning thunk through the Native registration API. Arbitrary future
+untranslated classes require executable definitions at link time.
+
 ### HTSJDK CoordMath
 
 The authenticated production packet generated, compiled, and ran the

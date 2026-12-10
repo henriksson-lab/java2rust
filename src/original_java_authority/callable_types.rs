@@ -12,6 +12,51 @@ use initializer_types::{OwnedInitializerType as OwnedType,OwnedInitializerBinder
 #[derive(Clone,PartialEq,Eq)]
 pub(super) struct OwnedCallableScope {source:PathBuf,callable:(usize,usize),body:(usize,usize),kind:String,owner:String,slice:String}
 
+impl VerifiedOriginalEnvironment {
+    /// Join an existing written TYPE observation to its exact raw operator in
+    /// the named callable. This neither adds an observation nor grants a cast.
+    pub(crate) fn written_type_operation_target_snapshot(
+        &self,
+        site: &OriginalTypeOperationSiteId,
+    ) -> Option<OriginalJavaTypeSelection> {
+        let OriginalExecutableContext::NamedCallable(declaration) = site.executable_context()
+        else { return None; };
+        let source = site.original_source();
+        let mut sources = self.sources.iter().filter(|(_, text)| text.as_str() == source);
+        let (path, _) = sources.next()?;
+        if sources.next().is_some() {
+            return None;
+        }
+        let boundaries = OriginalUtf16BoundaryIndex::new(source);
+        let span = |(start, end)| Some(crate::diagnostics::Span::new(
+            boundaries.byte(start)?, boundaries.byte(end)?,
+        ));
+        let role = match site.kind() {
+            TypeOperationKind::Cast => "CAST",
+            TypeOperationKind::InstanceOf => "INSTANCEOF",
+        };
+        let mut scopes = self.callable_scopes.iter().filter(|scope| {
+            &scope.source == path && span(scope.callable)
+                .is_some_and(|span| declaration.matches_declaration_span(span))
+        });
+        let scope = scopes.next()?;
+        if scopes.next().is_some() {
+            return None;
+        }
+        let mut rows = self.callable_types.iter().filter(|row| {
+            &row.source == path && row.block_utf16 == scope.body
+                && row.role == role && row.provenance == InitializerTypeProvenance::Written
+                && span(row.anchor_utf16) == Some(site.whole_span())
+                && span(row.range_utf16) == Some(site.written_type_span())
+        });
+        let row = rows.next()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        decode_original_type_selection(&row.selected)
+    }
+}
+
 pub(super) fn parse_observation(kind:&str,fields:&[String],sources:&BTreeMap<PathBuf,String>,
     scopes:&mut Vec<OwnedCallableScope>,types:&mut Vec<OwnedType>,binders:&mut Vec<OwnedBinder>)->Result<(),String>{
     if kind!="CALLABLE_SCOPE" {
