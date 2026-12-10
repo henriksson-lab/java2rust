@@ -664,8 +664,18 @@ The two-file observer matched five Java rows at
 `80d0c971cc7916396653c7cae1b70f3d8ee9da7e3e561ca3480055c6de7a9efd`.
 It exercises size, lookup, key membership, replacement, discarded
 replacement results, and the checked exception when a missing value is
-unboxed. Live map views, unrelated Object queries and structural map
-mutation inside a key callback still need compiler or runtime work.
+unboxed. A later two-file replay on OpenJDK 17 authority matched seven
+rows at
+`41d17badde1c9255c3718f709b15dbc126fe167ba3e2576ccecc92c944a5d817`.
+The checked String-key map accepts nullable Object query references
+and retains a missing lookup as null through a direct source return.
+The runtime also matched ten Java rows in a separate collision probe
+at `d8da19aef0a8b19471d5d08c52b87212c893b8c9faa0ffbd2ed2279326c1bc9b`.
+That probe checks incoming-key equality across runtime classes, the
+same-class comparison calls in a tree bin, exception propagation, and
+the distinction between nullable key and value operations. Translation
+of live map views and structural mutation during a key callback still
+needs compiler or runtime work.
 
 ### GATK CompressedDataList
 
@@ -733,6 +743,18 @@ retained-owner versions both need the anonymous iterator lift and the
 checked sort for the reference-array view. Reading the counts after
 sorting also needs a checked Object key query that preserves the
 snapshot's reference headers.
+
+| Original declaration | Current disposition |
+| --- | --- |
+| `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |
+| `valueCounts` and `getValueCounts()` | Legacy retained map and its mutable alias. Checked key operations and nullable values need a shared map contract |
+| `isEmpty()` | Emitted read of the retained backing map |
+| `iterator()`, anonymous class, and derived anonymous constructor | Original owners and declarations accounted for. The allocation needs a checked stateful lift and its actual enclosing reference |
+| Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Field initializers need ordered replay against the original outer map and its checked sorted key snapshot |
+| Anonymous `hasNext()`, `next()`, and `remove()` | Need checked source bodies over one cursor allocation, including nullable and repeated exhausted results and the remove exception |
+| `toString()` | Fresh key array emitted. Checked array sort and map Object lookup are pending in the pinned package |
+| `add(T)` and `add(T,int)` | Forwarding and count operations emitted on the legacy map. Preserve checked contains, lookup, unboxing, and replacement in source order |
+| `add(CompressedDataList<T>)` | Scoped retained entry traversal emitted. Exact packaged replay depends on the remaining packet fixes |
 
 ### HTSJDK PeekableIterator
 

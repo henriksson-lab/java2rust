@@ -23120,6 +23120,30 @@ fn exports_nullable_generic_factory(
     Some(())
 }
 
+/// A direct Java Map query may receive a null Object formal and get may
+/// return null. Neither contract depends on a translated caller supplying
+/// null or on the successful value's concrete storage type.
+fn authenticated_returned_map_queries<'method>(
+    program: &Program,
+    owner: &TypeDecl,
+    method: &'method MethodDecl,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> Vec<(crate::call_plan::NativeCollectionMethod, Option<&'method str>)> {
+    let Some(scope) = prepared.and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten()) else {
+        return Vec::new();
+    };
+    let Some(body) = &method.body else { return Vec::new(); };
+    body.statements.iter().filter_map(|statement| {
+        let Stmt::Return(Some(expr @ Expr::Call { args, .. })) = statement else { return None; };
+        let [query] = args.as_slice() else { return None; };
+        let selection = scope.method_selection(owner, expr).ok().flatten()?;
+        let operation = crate::native_map_object_query::selected(selection.original_selection(), facts)?;
+        let binding = if let Expr::Var(name, _) = query { Some(name.as_str()) } else { None };
+        Some((operation, binding))
+    }).collect()
+}
+
 fn collect_type_signature_constraints(
     ty: &TypeDecl,
     program: &Program,
@@ -23177,6 +23201,15 @@ fn collect_type_signature_constraints(
                 let method_usage = usage.source_method_usage(ty, method);
                 let nullable_factory = representations.is_some_and(|plan| !plan.world_plan().is_jvm())
                     && exports_nullable_generic_factory(ty, method, method_usage, program, prepared).is_some();
+                let returned_map_queries = if representations.is_some_and(|plan| !plan.world_plan().is_jvm()) {
+                    authenticated_returned_map_queries(program, ty, method, facts, prepared)
+                } else {
+                    Vec::new()
+                };
+                let nullable_map_result = !matches!(method.return_type, JavaType::Primitive(_) | JavaType::Void)
+                    && returned_map_queries.iter().any(|(operation, _)| {
+                        *operation == crate::call_plan::NativeCollectionMethod::MapGet
+                    });
                 let param_names = method
                     .params
                     .iter()
@@ -23204,7 +23237,14 @@ fn collect_type_signature_constraints(
                                 &param_body_facts,
                                 array_queries.parameter(&query_method,param_index),
                             );
-                        if accepts_nullable_object || nullable_factory {
+                        let nullable_map_query_param = EffectiveFacts::new(facts)
+                            .native_erased_object_carrier(&param.ty)
+                            && !ty.type_params.iter().chain(&method.type_params)
+                                .any(|binder| java_type_name(&param.ty) == Some(binder.as_str()))
+                            && returned_map_queries.iter().any(|(_, query)| {
+                                query.is_some_and(|name| name == param.name || name == param.source_name)
+                            });
+                        if accepts_nullable_object || nullable_factory || nullable_map_query_param {
                             // Preserve null at the exported slot before
                             // adapters and caller-driven constraints.
                             push_unique_signature_constraints(
@@ -23295,13 +23335,23 @@ fn collect_type_signature_constraints(
                     &mut locals,
                     facts,
                 );
+                let mut return_constraints = method_return_shape_constraints_with_constant_context(
+                    ty, method, usage, facts, declared_source_types,
+                    &constraints.source_field_constants, representations,
+                );
+                if nullable_map_result {
+                    retain_only_storage_nullability(&mut return_constraints, NullabilityState::MaybeNull);
+                    push_unique_signature_constraints(&mut return_constraints, &[
+                        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                    ]);
+                }
                 constraints.methods.insert(
                     MethodKey::source_method(ty, method),
                     MethodConstraintSet {
                         return_java_type: Some(method.return_type.clone()),
                         native_spliterator_return_nominal: None,
                         normal_return_proven_non_null:
-                            method_returns_only_post_refined_non_null_locals(method),
+                            !nullable_map_result && method_returns_only_post_refined_non_null_locals(method),
                         native_erased_facade_params: method
                             .params
                             .iter()
@@ -23340,16 +23390,7 @@ fn collect_type_signature_constraints(
                         local_index_by_binding: index_local_constraints_by_binding(&locals),
                         param_names,
                         params,
-                        return_constraints:
-                            method_return_shape_constraints_with_constant_context(
-                                ty,
-                                method,
-                                usage,
-                                facts,
-                                declared_source_types,
-                                &constraints.source_field_constants,
-                                representations,
-                            ),
+                        return_constraints,
                         locals,
                         receiver: receiver_constraints_with_facts_or_usage(
                             ty,

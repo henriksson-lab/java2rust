@@ -49,7 +49,7 @@ pub(super) fn lower(
     else {
         return refuse("checked HashMap lacks a selected native Map operation");
     };
-    let (endpoint, checked) = match method {
+    let (mut endpoint, checked) = match method {
         NativeCollectionMethod::MapGet => ("get_result", true),
         NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
         NativeCollectionMethod::MapInsert => ("put_result", true),
@@ -89,23 +89,45 @@ pub(super) fn lower(
     for (index, argument) in args.iter().enumerate() {
         let mut stored = native_collection_child_result_shape(&parent, index, ctx)?;
         stored.ownership = OwnershipShape::Owned;
+        let argument_name = env.fresh_local_name(&format!("__java_checked_map_arg_{index}"));
         if index == 0 {
             let actual = physical_call_value_shape(argument, env, ctx);
-            let key_matches = crate::types::without_nullable(&actual.java_ty)
+            let null_literal = crate::types::is_null_reference_expression(argument);
+            let same_domain = crate::types::without_nullable(&actual.java_ty)
                 == crate::types::without_nullable(&stored.java_ty)
                 || (native_string_materialization_has_header(&actual, ctx)
                     && native_string_materialization_has_header(&stored, ctx));
-            if !key_matches
-                && !(stored.optional_element_type().is_some()
-                    && crate::types::is_null_reference_expression(argument))
+            let actual_may_be_null = null_literal || actual.optional_element_type().is_some();
+            let stored_may_be_null = stored.optional_element_type().is_some();
+            if !(same_domain && (!actual_may_be_null || stored_may_be_null)
+                || null_literal && stored_may_be_null)
             {
+                if matches!(
+                    method,
+                    NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
+                ) && native_string_materialization_has_header(&stored, ctx)
+                    && default_object_query_selected(expr, method, ctx)
+                    && let Some(value) = object_query_header(argument, &actual, env, ctx)
+                {
+                    endpoint = if method == NativeCollectionMethod::MapGet {
+                        "get_object_result"
+                    } else {
+                        "contains_key_object_result"
+                    };
+                    statements.push(ordered_assignment_let_stmt(&argument_name, value));
+                    lowered.push(receiver_method_call_projection_exact(
+                        RustExpr::Var(argument_name),
+                        "as_ref",
+                        vec![],
+                    ));
+                    continue;
+                }
                 return refuse(
                     "checked HashMap requires an original key in its typed reference domain",
                 );
             }
         }
         let value = lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx);
-        let argument_name = env.fresh_local_name(&format!("__java_checked_map_arg_{index}"));
         statements.push(ordered_assignment_let_stmt(&argument_name, value));
         let argument = RustExpr::Var(argument_name);
         lowered.push(if method == NativeCollectionMethod::MapInsert {
@@ -160,4 +182,101 @@ pub(super) fn lower(
         crate::runtime_support::RuntimeNeed::NativeCheckedHashMap,
     );
     Some((need.preserve(value), result))
+}
+
+fn default_object_query_selected(
+    expr: &Expr,
+    operation: NativeCollectionMethod,
+    ctx: LowerCtx,
+) -> bool {
+    let Some(prepared) = ctx.prepared_original_types else {
+        return false;
+    };
+    let Some(lexical) = ctx
+        .inherited_method_declaring_type
+        .map(|owner| owner.name.as_str())
+        .or(ctx.current_type)
+    else {
+        return false;
+    };
+    let Some(owner) = find_context_type_decl_by_erased_name(ctx, lexical) else {
+        return false;
+    };
+    let Some(context) = native_charset_coders::context(expr, owner, ctx) else {
+        return false;
+    };
+    [ctx.support_local_type_program, ctx.program]
+        .into_iter()
+        .any(|program| {
+            prepared
+                .constructor_body_scope(program)
+                .ok()
+                .flatten()
+                .and_then(|scope| scope.method_selection(owner, expr).ok().flatten())
+                .is_some_and(|selected| {
+                    let original = selected.original_selection();
+                    original.context() == &context
+                        && crate::native_map_object_query::selected(original, ctx.facts)
+                            == Some(operation)
+                })
+        })
+}
+
+fn object_type() -> JavaType {
+    JavaType::Named {
+        name: "java.lang.Object".into(),
+        args: vec![],
+    }
+}
+
+fn object_query_header(
+    argument: &Expr,
+    actual: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<RustExpr> {
+    if crate::types::is_null_reference_expression(argument) {
+        return Some(RustExpr::raw_leaf("None::<JavaErasedValue>"));
+    }
+    let object = object_type();
+    if !native_object_erasure_uses_default_backend(&object, ctx) {
+        return None;
+    }
+    let canonical = crate::erased_reference_storage::canonical_header_slot(actual, ctx.facts);
+    if native_object_erasure_uses_default_backend(&actual.java_ty, ctx) && !canonical {
+        // A legacy Object ABI can retain a complete header inside its
+        // transport. Borrow only that header, with no reinterpretation
+        // as a stored key and no new allocation identity.
+        let value = lower_argument_for_explicit_slot(
+            argument,
+            env,
+            Slot::BorrowedCarrier(actual.java_ty.clone()),
+            ctx,
+        );
+        let value = emit::emit_expr(&value);
+        let borrow = "java_erased_reference_header_from_transport(JavaErasedObjectBorrow::java_erased_object_borrow";
+        let missing =
+            ".expect(\"unsupported checked Java HashMap query: missing original Object header\")";
+        return Some(RustExpr::raw_leaf(
+            if actual.optional_element_type().is_some() {
+                format!("({value}).as_ref().map(|value| {borrow}(value)){missing})")
+            } else {
+                format!("Some({borrow}(&({value}))){missing})")
+            },
+        ));
+    }
+    if canonical
+        || native_string_materialization_has_header(actual, ctx)
+        || captured_assignment_numeric_header(actual, ctx) == Some(PrimitiveType::Int)
+    {
+        let mut target = RustSlotShape::for_storage(crate::types::nullable_java_type(object));
+        target.erased_reference_storage.require_canonical_at(&[]);
+        return Some(lower_argument_for_explicit_slot(
+            argument,
+            env,
+            Slot::Argument(target),
+            ctx,
+        ));
+    }
+    None
 }

@@ -231,12 +231,7 @@ struct JavaCheckedMapQuery<K> {
 impl<K: JavaCheckedHashMapKey> JavaCheckedMapQuery<K> {
     fn new(key: K) -> Result<Self, JavaException> {
         let header = key.clone().into_list_query_header();
-        let query = JavaObjectHashQuery::try_from_erased(
-            header.as_ref().map(|value| value as &dyn std::any::Any),
-        )
-        .expect("unsupported checked Java HashMap key: missing original hashCode projection");
-        let hash = query.hash_result()?;
-        let spread = hash ^ ((hash as u32 >> 16) as i32);
+        let spread = JavaCheckedMapObjectQuery::new(header.as_ref())?.spread;
         Ok(Self {
             key,
             header,
@@ -244,18 +239,11 @@ impl<K: JavaCheckedHashMapKey> JavaCheckedMapQuery<K> {
         })
     }
 
-    fn matches(&self, other: Option<&JavaErasedValue>) -> Result<bool, JavaException> {
-        let Some(header) = self.header.as_ref() else {
-            return Ok(other.is_none());
-        };
-        if other.is_some_and(|stored| {
-            header.java_reference_identity() == stored.java_reference_identity()
-        }) {
-            return Ok(true);
+    fn object(&self) -> JavaCheckedMapObjectQuery<'_> {
+        JavaCheckedMapObjectQuery {
+            header: self.header.as_ref(),
+            spread: self.spread,
         }
-        let query = JavaObjectEqualsQuery::try_from_erased(Some(header))
-            .expect("unsupported checked Java HashMap key: missing original equals projection");
-        query.matches_result(other)
     }
 
     fn tree_direction(&self, other: &Self) -> Result<bool, JavaException> {
@@ -286,6 +274,81 @@ impl<K: JavaCheckedHashMapKey> JavaCheckedMapQuery<K> {
         }
         java_system_identity_hash_code(self.header.as_ref())
             <= java_system_identity_hash_code(other.header.as_ref())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct JavaCheckedMapObjectQuery<'header> {
+    header: Option<&'header JavaErasedValue>,
+    spread: i32,
+}
+
+impl<'header> JavaCheckedMapObjectQuery<'header> {
+    fn new(header: Option<&'header JavaErasedValue>) -> Result<Self, JavaException> {
+        let hash =
+            JavaObjectHashQuery::try_from_erased(header.map(|value| value as &dyn std::any::Any))
+                .expect(
+                    "unsupported checked Java HashMap key: missing original hashCode projection",
+                )
+                .hash_result()?;
+        Ok(Self {
+            header,
+            spread: hash ^ ((hash as u32 >> 16) as i32),
+        })
+    }
+
+    fn matches(self, other: Option<&JavaErasedValue>) -> Result<bool, JavaException> {
+        let Some(header) = self.header else {
+            return Ok(other.is_none());
+        };
+        if other.is_some_and(|stored| {
+            header.java_reference_identity() == stored.java_reference_identity()
+        }) {
+            return Ok(true);
+        }
+        let query = JavaObjectEqualsQuery::try_from_erased(Some(header))
+            .expect("unsupported checked Java HashMap key: missing original equals projection");
+        query.matches_result(other)
+    }
+}
+
+/// Exact adapter for a key allocation inside a checked tree bin. It is
+/// consulted only after matching the full hash and finding two children.
+pub trait JavaCheckedHashMapObjectQueryKey: JavaCheckedHashMapKey {
+    fn java_map_compare_object_query_result(
+        &self,
+        incoming: &JavaErasedValue,
+    ) -> Result<Option<i32>, JavaException>;
+}
+
+impl JavaCheckedHashMapObjectQueryKey for JavaString {
+    fn java_map_compare_object_query_result(
+        &self,
+        incoming: &JavaErasedValue,
+    ) -> Result<Option<i32>, JavaException> {
+        let left = java_erased_any_class_known(incoming)
+            .and_then(|class| class.original_reference_identity())
+            .expect("unsupported checked Java HashMap query: unknown incoming runtime class");
+        let right = JavaClass::<()>::literal("java.lang.String")
+            .original_reference_identity()
+            .expect("native Java String class object");
+        if left != right {
+            return Ok(None);
+        }
+        let incoming = java_erased_object_downcast_ref::<Self, _>(incoming)
+            .expect("unsupported checked Java HashMap query: missing original String projection");
+        incoming.java_map_comparable_result(self)
+    }
+}
+
+impl<T: JavaCheckedHashMapObjectQueryKey> JavaCheckedHashMapObjectQueryKey for Option<T> {
+    fn java_map_compare_object_query_result(
+        &self,
+        incoming: &JavaErasedValue,
+    ) -> Result<Option<i32>, JavaException> {
+        self.as_ref().map_or(Ok(None), |key| {
+            key.java_map_compare_object_query_result(incoming)
+        })
     }
 }
 
@@ -328,7 +391,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
 
     fn matches(
         &self,
-        query: &JavaCheckedMapQuery<K>,
+        query: JavaCheckedMapObjectQuery<'_>,
         id: usize,
         revision: usize,
     ) -> Result<bool, JavaException> {
@@ -374,9 +437,22 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     fn find_tree(
         &self,
         bucket: usize,
-        mut current: JavaCheckedMapLink,
+        current: JavaCheckedMapLink,
         query: &JavaCheckedMapQuery<K>,
         revision: usize,
+    ) -> Result<JavaCheckedMapLink, JavaException> {
+        self.find_probe_tree(bucket, current, query.object(), revision, &|stored| {
+            query.key.java_map_comparable_result(stored)
+        })
+    }
+
+    fn find_probe_tree(
+        &self,
+        bucket: usize,
+        mut current: JavaCheckedMapLink,
+        query: JavaCheckedMapObjectQuery<'_>,
+        revision: usize,
+        compare: &impl Fn(&K) -> Result<Option<i32>, JavaException>,
     ) -> Result<JavaCheckedMapLink, JavaException> {
         while let Some(id) = current {
             let stored = self.candidate(id);
@@ -391,18 +467,22 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                     match (links.left, links.right) {
                         (None, right) => right,
                         (left, None) => left,
-                        (left, right) => match self.comparable(query, &stored, revision)? {
-                            direction if direction < 0 => left,
-                            direction if direction > 0 => right,
-                            _ => {
-                                if let Some(found) =
-                                    self.find_tree(bucket, right, query, revision)?
-                                {
-                                    return Ok(Some(found));
+                        (left, right) => {
+                            let direction = compare(&stored.key)?.unwrap_or(0);
+                            self.verify_revision(revision);
+                            match direction.cmp(&0) {
+                                std::cmp::Ordering::Less => left,
+                                std::cmp::Ordering::Greater => right,
+                                std::cmp::Ordering::Equal => {
+                                    if let Some(found) = self
+                                        .find_probe_tree(bucket, right, query, revision, compare)?
+                                    {
+                                        return Ok(Some(found));
+                                    }
+                                    left
                                 }
-                                left
                             }
-                        },
+                        }
                     }
                 }
             };
@@ -410,16 +490,29 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         Ok(None)
     }
 
+    fn initialized_table(&self) -> Option<(usize, usize)> {
+        let state = self.0.borrow();
+        (!state.bins.is_empty()).then_some((state.bins.len(), state.revision))
+    }
+
     fn lookup(&self, key: &K) -> Result<JavaCheckedMapLink, JavaException> {
-        let (capacity, revision) = {
-            let state = self.0.borrow();
-            (state.bins.len(), state.revision)
-        };
         // OpenJDK getNode does not hash a key until the table exists.
-        if capacity == 0 {
+        let Some((capacity, revision)) = self.initialized_table() else {
             return Ok(None);
-        }
+        };
         let query = self.query(key.clone(), revision)?;
+        self.lookup_probe(query.object(), capacity, revision, |stored| {
+            key.java_map_comparable_result(stored)
+        })
+    }
+
+    fn lookup_probe(
+        &self,
+        query: JavaCheckedMapObjectQuery<'_>,
+        capacity: usize,
+        revision: usize,
+        compare: impl Fn(&K) -> Result<Option<i32>, JavaException>,
+    ) -> Result<JavaCheckedMapLink, JavaException> {
         let bucket = Self::bin_index(query.spread, capacity);
         let (order, root) = {
             let state = self.0.borrow();
@@ -432,14 +525,14 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         let Some((&head, tail)) = order.split_first() else {
             return Ok(None);
         };
-        if self.matches(&query, head, revision)? {
+        if self.matches(query, head, revision)? {
             return Ok(Some(head));
         }
         if root.is_some() {
-            return self.find_tree(bucket, root, &query, revision);
+            return self.find_probe_tree(bucket, root, query, revision, &compare);
         }
         for &id in tail {
-            if self.matches(&query, id, revision)? {
+            if self.matches(query, id, revision)? {
                 return Ok(Some(id));
             }
         }
@@ -473,13 +566,13 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         let Some((&head, tail)) = order.split_first() else {
             return Ok(JavaCheckedMapPut::Append);
         };
-        if self.matches(query, head, revision)? {
+        if self.matches(query.object(), head, revision)? {
             return Ok(JavaCheckedMapPut::Present(head));
         }
 
         let Some(mut id) = root else {
             for &id in tail {
-                if self.matches(query, id, revision)? {
+                if self.matches(query.object(), id, revision)? {
                     return Ok(JavaCheckedMapPut::Present(id));
                 }
             }
@@ -493,7 +586,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                 std::cmp::Ordering::Less => true,
                 std::cmp::Ordering::Greater => false,
                 std::cmp::Ordering::Equal => {
-                    if self.matches(query, id, revision)? {
+                    if self.matches(query.object(), id, revision)? {
                         return Ok(JavaCheckedMapPut::Present(id));
                     }
                     let direction = self.comparable(query, &stored, revision)?;
@@ -703,4 +796,38 @@ pub fn java_collect_checked_integer_map_result<K: JavaCheckedHashMapKey>(
         }
     }
     Ok(map)
+}
+
+impl<K: JavaCheckedHashMapObjectQueryKey, V: Clone> JavaCheckedHashMap<K, V> {
+    fn lookup_object(
+        &self,
+        key: Option<&JavaErasedValue>,
+    ) -> Result<JavaCheckedMapLink, JavaException> {
+        let Some((capacity, revision)) = self.initialized_table() else {
+            return Ok(None);
+        };
+        let query = JavaCheckedMapObjectQuery::new(key)?;
+        self.verify_revision(revision);
+        self.lookup_probe(query, capacity, revision, |stored| {
+            key.map_or(Ok(None), |incoming| {
+                stored.java_map_compare_object_query_result(incoming)
+            })
+        })
+    }
+
+    pub fn get_object_result(
+        &self,
+        key: Option<&JavaErasedValue>,
+    ) -> Result<Option<V>, JavaException> {
+        Ok(self
+            .lookup_object(key)?
+            .map(|id| self.0.borrow().entries[id].value.clone()))
+    }
+
+    pub fn contains_key_object_result(
+        &self,
+        key: Option<&JavaErasedValue>,
+    ) -> Result<bool, JavaException> {
+        self.lookup_object(key).map(|entry| entry.is_some())
+    }
 }
