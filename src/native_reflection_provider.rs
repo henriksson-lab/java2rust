@@ -13,8 +13,83 @@ use crate::{
 };
 
 pub(crate) const CONSTRUCTOR_PHYSICAL_OWNER: &str = "JavaNativeConstructor";
+pub(crate) const METHOD_PHYSICAL_OWNER: &str = "JavaNativeMethod";
 const CLASS: [&str; 2] = ["Class", "java.lang.Class"];
 const CONSTRUCTOR: [&str; 2] = ["Constructor", "java.lang.reflect.Constructor"];
+const METHOD: [&str; 2] = ["Method", "java.lang.reflect.Method"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PublicMethodOperation {
+    Lookup,
+    Invoke,
+}
+
+pub(crate) fn selected_public_method_type(ty: &JavaType, facts: &FactSet) -> bool {
+    let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return false; };
+    METHOD.contains(&name.as_str())
+        && args.is_empty()
+        && facts.java_string_identity_representation
+        && crate::native_operation_backend::default_owner(METHOD[1], facts)
+        && !EffectiveFacts::new(facts).has_parsed_source_type_capability_for_name(name)
+        && current(name, &METHOD, facts)
+        && current(CLASS[1], &CLASS, facts)
+}
+
+pub(crate) fn selected_public_method_operation(
+    original: &crate::original_java_authority::PreparedOriginalMethodSelection,
+    facts: &FactSet,
+) -> Option<PublicMethodOperation> {
+    use crate::original_java_authority::{ArgumentConversionKind, InvocationMode, ReceiverRole};
+    let method = JavaType::Named { name: METHOD[1].into(), args: Vec::new() };
+    if !selected_public_method_type(&method, facts)
+        || original.target_module() != "java.base" || original.target_origin() != "CLASS"
+        || original.invocation_mode() != InvocationMode::Virtual
+        || original.receiver_role() != ReceiverRole::Expression
+        || !original.declared_varargs()
+    {
+        return None;
+    }
+    let tail = original.empty_reflection_varargs()?;
+    let fixed = &tail.fixed_operand;
+    if fixed.argument_index() != 0 {
+        return None;
+    }
+    match (original.target_binary_owner(), original.java_name(), original.declared_erasure_descriptor()) {
+        ("java.lang.Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;")
+            if tail.array_descriptor == "[Ljava/lang/Class;"
+                && tail.component_descriptor == "Ljava/lang/Class;"
+                && fixed.target_descriptor() == "Ljava/lang/String;"
+                && matches!(fixed.kind(), ArgumentConversionKind::Identity | ArgumentConversionKind::NullReference) =>
+        {
+            Some(PublicMethodOperation::Lookup)
+        }
+        ("java.lang.reflect.Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;")
+            if tail.array_descriptor == "[Ljava/lang/Object;"
+                && tail.component_descriptor == "Ljava/lang/Object;"
+                && fixed.target_descriptor() == "Ljava/lang/Object;"
+                && matches!(fixed.kind(), ArgumentConversionKind::Identity
+                    | ArgumentConversionKind::ReferenceWiden | ArgumentConversionKind::NullReference) =>
+        {
+            Some(PublicMethodOperation::Invoke)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn originally_selected_public_method(
+    expr: &crate::java_ir::Expr,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    facts: &FactSet,
+) -> Option<PublicMethodOperation> {
+    let crate::java_ir::Expr::Call { receiver: Some(_), name, args, origin, .. } = expr
+    else { return None; };
+    if args.len() != 1 || !matches!(name.as_str(), "getMethod" | "get_method" | "invoke") {
+        return None;
+    }
+    let original = prepared?.method_selections()?
+        .selection_for_call_snapshot(origin.original_site()?).ok()??;
+    selected_public_method_operation(original, facts)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {

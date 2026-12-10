@@ -865,6 +865,14 @@ impl<'a> EffectiveFacts<'a> {
         crate::native_reflection_provider::selected_constructor(crate::types::without_nullable(ty), self.facts)
     }
 
+    pub(crate) fn native_reflection_reference_carrier_name(&self, ty: &JavaType) -> Option<&'static str> {
+        if self.native_reflection_constructor_reference_carrier(ty) {
+            return Some(crate::native_reflection_provider::CONSTRUCTOR_PHYSICAL_OWNER);
+        }
+        crate::native_reflection_provider::selected_public_method_type(ty, self.facts)
+            .then_some(crate::native_reflection_provider::METHOD_PHYSICAL_OWNER)
+    }
+
     /// The selected URL retains its monitor, field Strings and service world
     /// in its intrinsic Arc. Spelling alone never certifies a value facade.
     pub(crate) fn native_url_reference_carrier(&self, java_ty: &JavaType) -> bool {

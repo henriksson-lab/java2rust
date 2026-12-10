@@ -2987,6 +2987,7 @@ fn solve_signature_round_with_protocol_items(
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
         seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
+        seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
     }
@@ -3777,6 +3778,40 @@ fn seed_source_interface_cursor_defaults(
         }
     }
     constraints.source_interface_cursors = cursors;
+}
+
+fn seed_reflective_void_return_presence(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::native_reflection_provider::{PublicMethodOperation, originally_selected_public_method};
+    if prepared.is_none() {
+        return;
+    }
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let mut may_return_java_null = false;
+            crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                if let Stmt::Return(Some(value)) = stmt
+                    && originally_selected_public_method(value, prepared, facts) == Some(PublicMethodOperation::Invoke)
+                {
+                    may_return_java_null = true;
+                }
+            });
+            if may_return_java_null {
+                add_method_return_constraint(
+                    constraints,
+                    &MethodKey::source_method(owner, method),
+                    SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                );
+            }
+        }
+    }
 }
 
 /// A BitSet facade is a Java reference at source callable boundaries.

@@ -30,7 +30,18 @@ pub(crate) struct PreparedOriginalMethodSelection {
     target_nesting: String,
     varargs: bool,
     instantiation_provenance: String,
+    empty_reflection_varargs: Option<PreparedEmptyReflectionVarargs>,
 }
+
+/// A checked original expanded invocation with zero elements in its varargs
+/// tail. Its ordinary fixed operand still needs the selected physical ABI.
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedEmptyReflectionVarargs {
+    pub(crate) fixed_operand: ArgumentConversion,
+    pub(crate) array_descriptor: String,
+    pub(crate) component_descriptor: String,
+}
+
 impl PreparedOriginalMethodSelection {
     pub(crate) fn path(&self) -> &Path { &self.path }
     pub(crate) fn role(&self) -> OriginalTypeUnitRole { self.role }
@@ -59,6 +70,9 @@ impl PreparedOriginalMethodSelection {
     pub(crate) fn target_nesting(&self) -> &str { &self.target_nesting }
     pub(crate) fn declared_varargs(&self) -> bool { self.varargs }
     pub(crate) fn instantiation_provenance(&self) -> &str { &self.instantiation_provenance }
+    pub(crate) fn empty_reflection_varargs(&self) -> Option<&PreparedEmptyReflectionVarargs> {
+        self.empty_reflection_varargs.as_ref()
+    }
 }
 
 #[derive(Debug)]
@@ -67,6 +81,10 @@ pub(crate) struct PreparedOriginalMethodSelections {
     rows: Vec<PreparedOriginalMethodSelection>,
 }
 impl PreparedOriginalMethodSelections {
+    pub(crate) fn contains(&self, predicate: impl FnMut(&PreparedOriginalMethodSelection) -> bool) -> bool {
+        self.rows.iter().any(predicate)
+    }
+
     pub(crate) fn validate_environment(&self) -> Result<(), String> { self.environment.validate_unchanged() }
     /// Full original path/role/site query. Current-body and execution authority
     /// must still be established by the actual consumer.
@@ -121,12 +139,43 @@ impl OriginalTypeSelectionCensus<'_> {
                     caller_module: selected.caller_module().to_owned(), caller_nest: selected.caller_nest_host().to_owned(),
                     target_nest: selected.target_nest_host().to_owned(), target_nesting: selected.target_nesting().to_owned(),
                     varargs: selected.declared_varargs(), instantiation_provenance: selected.instantiation_provenance().to_owned(),
+                    empty_reflection_varargs: empty_reflection_varargs(environment, &unit.path, selected)?,
                 });
             }
         }
         environment.validate_unchanged()?;
         Ok(PreparedOriginalMethodSelections { environment: environment.clone(), rows })
     }
+}
+
+fn empty_reflection_varargs(
+    environment: &VerifiedOriginalEnvironment,
+    path: &Path,
+    selected: VerifiedExecutableSelection<'_>,
+) -> Result<Option<PreparedEmptyReflectionVarargs>, String> {
+    if selected.target_module() != "java.base" || selected.target_origin() != "CLASS"
+        || !selected.declared_varargs() || selected.argument_descriptors().len() != 1
+        || !matches!((selected.target_binary_owner(), selected.name()),
+            ("java.lang.Class", "getMethod") | ("java.lang.reflect.Method", "invoke"))
+    {
+        return Ok(None);
+    }
+    let Some(adaptation) = environment.selected_invocation_adaptation_snapshot(path, selected, "METHOD")?
+    else { return Ok(None); };
+    if adaptation.arity() != InvocationArity::Expanded
+        || adaptation.fixed_argument_count() != 1 || adaptation.frontier().is_some()
+    {
+        return Ok(None);
+    }
+    let [fixed_operand] = adaptation.conversions() else { return Ok(None); };
+    let (Some(array_descriptor), Some(component_descriptor)) =
+        (adaptation.vararg_array_descriptor(), adaptation.vararg_component_descriptor())
+    else { return Ok(None); };
+    Ok(Some(PreparedEmptyReflectionVarargs {
+        fixed_operand: fixed_operand.clone(),
+        array_descriptor: array_descriptor.to_owned(),
+        component_descriptor: component_descriptor.to_owned(),
+    }))
 }
 
 #[cfg(test)]

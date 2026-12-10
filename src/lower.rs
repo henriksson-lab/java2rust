@@ -2,6 +2,8 @@
 mod native_bit_set_calls;
 #[path = "lower_native_reflection_emission.rs"]
 mod native_reflection_emission;
+#[path = "lower_native_public_method.rs"]
+mod native_public_method;
 #[path = "lower_native_coder_values.rs"]
 mod native_coder_values;
 #[path = "lower_native_charset_coders.rs"]
@@ -1543,6 +1545,16 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     // Lowered terminals can need a SAM even when the usage census has no
     // receiver type, such as a nested collection stream inside a callback.
     let mut runtime_needs = runtime_frame.collect(&user_file);
+    if native_public_method::packet_needs_catalogue(ctx)
+        || crate::stdlib::program_mentions_java_type(program, "Method")
+        && crate::native_reflection_provider::selected_public_method_type(
+            &JavaType::Named { name: "Method".into(), args: Vec::new() }, facts,
+        )
+    {
+        runtime_needs.extend(&crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::NativeMethodReflection,
+        ));
+    }
     let uses_platform_iterable_for_each = runtime_needs.contains(
         crate::runtime_support::RuntimeNeed::NativeConsumer,
     ) || usage
@@ -1806,6 +1818,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         || uses_splittable_random
         || uses_number_reference_runtime
         || emits_erased_object_runtime
+        || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMethodReflection)
         || program_uses_java_class_tokens(program)
         || program_has_source_object_get_class_fallback_items(program)
         || facade_support.requires_string_result_protocol;
@@ -1823,6 +1836,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ));
     }
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_class_support");
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMethodReflection) {
+        file.items.push(native_public_method::runtime_support_item(&user_file.items, ctx));
+    }
     if uses_character_reference_runtime {
         file.items.push(RustItem::Raw(include_str!("java_boxed_character.rs").to_string()));
     }
@@ -32307,7 +32323,9 @@ fn lower_external_call_return_for_erased_slot(
     // This nominal external-return shortcut must not infer it again from T.
     // Delegate the complete expression (including any explicit checkcast) to
     // ordinary slot lowering, which consumes the authenticated result schema.
-    if physical_source_erased_result_shape(call, ctx).is_some() {
+    if physical_source_erased_result_shape(call, ctx).is_some()
+        || native_public_method::shape(call, ctx).is_some()
+    {
         return None;
     }
     // A native boxed producer likewise owns its physical result. Complete
@@ -42408,6 +42426,9 @@ fn lower_expr_with_refinements(
         return crate::unsupported::compile_error_expr("field initializer requires its exact current declaration and original lexical namespace");
     }
     if let Some(reason)=invalid_invocation_expr(expr){return invalid_invocation_projection(&reason);}
+    if let Some((value, _)) = native_public_method::lower(expr, env, ctx, refinements) {
+        return value;
+    }
 
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return value;
@@ -72883,6 +72904,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = native_public_method::shape(expr, ctx) { return actual; }
     if let Some(actual) = native_checksum_calls::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_bit_set_calls::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = native_decimal_symbols::shape(expr, env, ctx) { return actual; }
@@ -97710,6 +97732,10 @@ fn lower_expr_for_slot_with_refinements(
     }
     if let Some(bound) = current_self_field_read_with_explicit_receiver(expr, env, ctx) {
         return lower_expr_for_slot_with_refinements(&bound, env, slot, ctx, refinements);
+    }
+    if let Some((value, actual)) = native_public_method::lower(expr, env, ctx, refinements) {
+        let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value,

@@ -1715,6 +1715,41 @@ def merge_additive_runtime_registries(variants: list[str]) -> str | None:
     return templates[0].replace("__JAVA_RUNTIME_REGISTRY__\n", "\n".join(sorted(entries)) + "\n")
 
 
+def merge_public_method_catalogues(variants: list[str]) -> str:
+    """Keep the original binary owner of each producer-certified lookup row."""
+    boundary = re.compile(
+        r"(?ms)^[ \t]*// java2rust: public-method-catalogue-begin\n"
+        r"(.*?)^[ \t]*// java2rust: public-method-catalogue-end$"
+    )
+    row_pattern = re.compile(
+        r'\s*(?P<owner>"[^"\\]+") => (?:'
+        r'Some\(JavaNativePublicMethodLookup::Absent\)|'
+        r'\{ static METHOD: JavaNativePublicMethod = JavaNativePublicMethod \{ '
+        r'binary: (?P=owner), .+ Some\(JavaNativePublicMethodLookup::Found\(&METHOD\)\) \}),'
+    )
+    template = None
+    placeholder = "__JAVA_PUBLIC_METHOD_CATALOGUE_ROWS__\n"
+    entries = {}
+    for variant in variants:
+        boundaries = list(boundary.finditer(variant))
+        if len(boundaries) != 1:
+            raise ValueError("invalid Native public method catalogue boundary")
+        body = boundaries[0]
+        current = variant[:body.start(1)] + placeholder + variant[body.end(1):]
+        if template is not None and current != template:
+            raise ValueError("incompatible Native public method catalogue ABI")
+        template = current
+        for line in body.group(1).splitlines():
+            row = row_pattern.fullmatch(line)
+            if row is None:
+                raise ValueError(f"invalid Native public method catalogue row: {line}")
+            owner = row.group("owner")
+            if owner in entries and entries[owner] != line:
+                raise ValueError(f"conflicting Native public method lookup row for {owner}")
+            entries[owner] = line
+    return template.replace(placeholder, "\n".join(entries[key] for key in sorted(entries)) + "\n")
+
+
 def best_method_variant(
     method_name: str,
     variants: list[str],
@@ -3337,7 +3372,12 @@ def main() -> int:
             seen_functions.add(text)
         if not variants:
             continue
-        merged = merge_additive_runtime_registries(variants) if len(variants) > 1 else None
+        if function_name == "java_native_public_noarg_method_lookup" and any(
+            "// java2rust: public-method-catalogue-begin" in text for text in variants
+        ):
+            merged = merge_public_method_catalogues(variants)
+        else:
+            merged = merge_additive_runtime_registries(variants) if len(variants) > 1 else None
         if merged is not None:
             conflict_lines.append(f"{function_name}\tfunction\tmerged runtime registrations from {len(variants)} variants\n")
             if function_name in existing_shared_function_names:

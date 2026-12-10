@@ -974,6 +974,26 @@ and regular library SHA-256 digests were
 `f580aedf156113e98a9477658a878dff4bcf8a2157025823489281f63c902215`
 and `4c711e873cde1205a6630729a21300a7acdda8ae88a9e8dd58e51db5afe4bc40`.
 
+The checked Native reflection path now selects the original zero-length
+varargs tail for both `Class.getMethod` and `Method.invoke`. It validates
+the compiled owning endpoint before publishing a public zero-argument
+`close()` on a final class with ordinary Object ancestry. Package assembly
+retains the contributions from separate source files and rejects conflicting
+rows for the same binary owner. The single-file probe matched five Java 17
+rows, including a null result for a void method and the original cause of
+InvocationTargetException. Its stdout SHA-256 was
+`615d5a2abd9414d1b0d02c70b350863bb8a42c2fc6a8c621536c32080658281e`.
+The separate three-file probe matched two Java 17 rows at
+`dbb63798cccb8c5059e5f9317a9accfff3e5847a1aead1d426e1ce3d83a0e97c`.
+Both Native runs had empty stderr. The exact PeekableIterator packet
+now emits both reflection calls and reports three compile errors in
+erased Closeable membership and dispatch. The original CloseableIterator
+default-method probe and the exact CompressedDataList packet preserved all
+four and eight Java rows respectively, with empty Native stderr. The CLI and regular library
+SHA-256 digests were
+`d030e144d5b1e4562e0e7ab8acc32b0fe73e2d234fa574cae0768be69a041ade`
+and `5f3af009fa7a3f4df6ecfa9024e34dafb6ce0fd97f4050474f4d773f097d9ba1`.
+
 CloserUtil must preserve the IOException-only catch on direct Closeable calls and
 the reflection exception handling on fallback. A known compiled class
 requires an executable public no-argument method catalogue and dispatch

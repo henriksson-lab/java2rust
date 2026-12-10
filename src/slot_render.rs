@@ -1895,8 +1895,9 @@ pub fn slot_rust_type_policy_with_effective_facts(
         };
     }
     if optional_element_type(&shape.java_ty).is_none()
-        && facts.native_reflection_constructor_reference_carrier(&shape.java_ty) {
-        let ty = RustType::Named("JavaNativeConstructor".into());
+        && let Some(carrier) = facts.native_reflection_reference_carrier_name(&shape.java_ty)
+    {
+        let ty = RustType::Named(carrier.into());
         return match shape.ownership {
             OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
             OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
@@ -2832,12 +2833,11 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     let source_view = representations.current_source_java_type(ty, effective_facts.base_facts());
     let ty = source_view.as_ref().unwrap_or(ty);
     // This representation-aware entry also renders generic facade declarations
-    // directly. A Constructor phantom must not recreate the legacy generic
-    // facade after the selected native slot policy erased that phantom.
+    // directly. Preserve the selected Native reflection header in both paths.
     if optional_element_type(ty).is_none()
-        && effective_facts.native_reflection_constructor_reference_carrier(ty)
+        && let Some(carrier) = effective_facts.native_reflection_reference_carrier_name(ty)
     {
-        return RustType::Named("JavaNativeConstructor".into());
+        return RustType::Named(carrier.into());
     }
     if let Some(payload) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, &effective_facts) {
         let payload = crate::types::nullable_element_type(&payload).unwrap_or(payload);
@@ -3386,10 +3386,9 @@ pub fn native_java_rust_type_policy_with_effective_facts(
         return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
     }
     // Declarations and generic arguments can render a Java TYPE directly,
-    // bypassing the ordinary slot policy. The reflected constructor's marker
-    // is not runtime payload; the selected immutable native handle owns it.
-    if facts.native_reflection_constructor_reference_carrier(ty) {
-        return NativeJavaRustTypePolicy::Direct {ty:RustType::Named("JavaNativeConstructor".into())};
+    // bypassing the ordinary slot policy.
+    if let Some(carrier) = facts.native_reflection_reference_carrier_name(ty) {
+        return NativeJavaRustTypePolicy::Direct { ty: RustType::Named(carrier.into()) };
     }
     if let Some(element) = facts.native_enumeration_element_type(ty) {
         return NativeJavaRustTypePolicy::Direct { ty: rust_generic_type("Enumeration", vec![
@@ -4093,7 +4092,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
 ) -> RustType {
     let rendered = rust_type_for_java_generic_arg_unwrapped(ty, facts);
     if native_byte_buffer_rust_type(ty,facts).or_else(|| native_qualified_throwable_rust_type(ty,facts)).or_else(|| native_coder_value_rust_type(ty,facts)).or_else(||native_coder_root_rust_type(ty,facts)).or_else(||native_checksum_rust_type(ty,facts)).is_some() { return rendered; }
-    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) { return rendered; }
+    if facts.native_boxed_boolean(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_reference_carrier_name(ty).is_some())) { return rendered; }
     let JavaType::Named { name, .. } = ty else {
         return rendered;
     };
@@ -4119,7 +4118,7 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
         )));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_reference_carrier_name(ty).is_some())) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
     if let JavaType::Named { name, args } = ty
@@ -4203,7 +4202,7 @@ fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>)
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_reference_carrier_name(ty).is_some())) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -4348,7 +4347,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
         ));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_reference_carrier_name(ty).is_some())) {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, facts.clone(), representations);
     }
     if let Some(ty) =
@@ -4460,7 +4459,7 @@ fn rust_type_for_optional_element_arg_with_representations(
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_constructor_reference_carrier(ty))) {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) || facts.native_file_input_stream_reference_carrier(ty) || (facts.native_default_unix_path_reference_carrier(ty) || facts.native_print_writer_reference_carrier(ty) || facts.native_date_reference_carrier(ty) || (facts.native_url_reference_carrier(ty) || facts.native_reflection_reference_carrier_name(ty).is_some())) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
