@@ -22862,7 +22862,9 @@ fn lower_stmt(
                 local_plan.set_shape(shape);
             }
             local_plan = anchor_interface_local_to_declared_trait(local_plan, ty, ctx);
-            if matches!(
+            if let Some(view) = source_class_views::local_storage_shape(local_plan.shape(), ty, ctx) {
+                local_plan.set_shape(view);
+            } else if matches!(
                 ctx.representations.representation_for(crate::types::without_nullable(local_plan.java_ty())),
                 crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. }
             ) {

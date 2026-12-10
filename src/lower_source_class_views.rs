@@ -4,7 +4,13 @@ use std::collections::BTreeMap;
 use crate::source_class_views::{ClassViewLayout, mentions};
 
 struct Operation<'a>{method:&'a MethodDecl,name:String,result:Option<RustType>}
-struct Completed<'a>{layout:&'a ClassViewLayout,owner:&'a TypeDecl,header:RustType,operations:Vec<Operation<'a>>}
+struct Completed<'a> {
+    layout: &'a ClassViewLayout,
+    owner: &'a TypeDecl,
+    header: RustType,
+    placement: crate::storage_strategy::StoragePlacement,
+    operations: Vec<Operation<'a>>,
+}
 fn wildcard_type(owner:&TypeDecl)->JavaType{JavaType::Named{name:owner.name.clone(),args:owner.type_params.iter().map(|_|JavaType::Wildcard(None)).collect()}}
 fn complete<'a>(java:&JavaType,ctx:LowerCtx<'a>)->Result<Completed<'a>,String>{
     let layout=ctx.representations.source_class_view_layout(java).ok_or("no SOURCE class view layout")?;
@@ -14,9 +20,9 @@ fn complete<'a>(java:&JavaType,ctx:LowerCtx<'a>)->Result<Completed<'a>,String>{
             &layout.owner, ctx.facts, ctx.support_local_type_program,
         ) != Some(owner.name.as_str())
         ||!ctx.source_emission.contains_declaration(owner){return Err("stale or omitted SOURCE class view declaration/body".into());}
-    let placement=crate::storage_strategy::effective_storage_placement(ctx.facts.storage_placement_for(&owner.name),ctx.representations.storage_placement_for(&owner.name));
+    let placement=source_shared_storage_placement(&owner.name,ctx);
     if !placement.is_implemented()||!placement.shared()||placement.sync(){return Err("SOURCE class view requires an admitted LOCAL owning header".into());}
-    let header=shared_storage_handle_rust_type(owner,ctx);
+    let header=RustType::Raw(placement.wrap(rust_use_name_for_source_type(owner)));
     let mut operations=vec![];
     for member in &owner.members{
         let Member::Method(method)=member else{continue};
@@ -32,7 +38,27 @@ fn complete<'a>(java:&JavaType,ctx:LowerCtx<'a>)->Result<Completed<'a>,String>{
         operations.push(Operation{method,name:crate::java_signature::source_method_rust_name(method),result});
     }
     if operations.is_empty(){return Err("SOURCE class view has no completed independent operation".into());}
-    Ok(Completed{layout,owner,header,operations})
+    Ok(Completed{layout,owner,header,placement,operations})
+}
+
+pub(super) fn local_storage_shape(
+    shape: &RustSlotShape,
+    declared: &JavaType,
+    ctx: LowerCtx<'_>,
+) -> Option<RustSlotShape> {
+    ctx.representations.source_class_view_layout_with_facts(declared, ctx.facts)?;
+    let plan = complete(declared, ctx).ok()?;
+    let mut local = shape.clone();
+    local.java_ty = if shape.optional_element_type().is_some() {
+        crate::types::nullable_java_type(declared.clone())
+    } else {
+        declared.clone()
+    };
+    crate::shape_projection::apply_required_dispatch(&mut local, DispatchShape::SourceClassView {
+        owner: plan.layout.owner.clone(),
+        view_name: plan.layout.view_name.clone(),
+    });
+    Some(local)
 }
 
 fn captured_field<'a>(
@@ -125,10 +151,19 @@ fn captured_field_demands<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'_>) -> BTreeMa
     demanded
 }
 
-fn capture_uses_local_cell(plan: &Completed<'_>) -> bool {
-    let owner = rust_use_name_for_source_type(plan.owner);
-    let local_cell = crate::storage_strategy::StoragePlacement::new(true, true, false);
-    plan.header == RustType::Raw(local_cell.wrap(owner))
+fn capture_field_read(
+    placement: crate::storage_strategy::StoragePlacement,
+    handle: &str,
+    rust_field: &str,
+) -> String {
+    let read = format!("{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value))");
+    if placement.interior_mutable() {
+        // The returned header owns the retained reference. The payload loan
+        // must end before a consumer can enter user code through that header.
+        format!("{{ let guard = {handle}.borrow(); guard.{read} }}")
+    } else {
+        format!("{handle}.{read}")
+    }
 }
 
 pub(super) fn lower_captured_field(
@@ -141,9 +176,6 @@ pub(super) fn lower_captured_field(
     let shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     let DispatchShape::SourceClassView { .. } = shape.dispatch else { return None };
     let plan = complete(&shape.java_ty, ctx).ok()?;
-    if !capture_uses_local_cell(&plan) {
-        return None;
-    }
     let method = ctx.current_method_decl?;
     let field = captured_field(expr, plan.owner, method, ctx)?;
     let accessor = captured_field_accessor(field, plan.owner);
@@ -175,24 +207,34 @@ pub(super) fn snapshot_lexical_capture_field(
     captured_peer: &Expr,
     ctx: LowerCtx<'_>,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let field = captured_field(captured_peer, owner, ctx.current_method_decl?, ctx)?;
+    snapshot_lexical_generic_field(expr, owner, Some(field), ctx)
+}
+
+pub(super) fn snapshot_current_generic_field(
+    expr: &Expr,
+    ctx: LowerCtx<'_>,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    snapshot_lexical_generic_field(expr, owner, None, ctx)
+}
+
+fn snapshot_lexical_generic_field(
+    expr: &Expr,
+    owner: &TypeDecl,
+    expected_field: Option<&FieldDecl>,
+    ctx: LowerCtx<'_>,
+) -> Option<(RustExpr, RustSlotShape)> {
     use crate::original_java_authority::{FieldReceiverRole, OriginalExecutableContext, OriginalJavaTypeSelection};
 
-    let Expr::FieldAccess(receiver, _, _) = expr else { return None };
-    if !is_this_receiver_expr(receiver) {
-        return None;
-    }
-    let handle = ctx.current_self_handle?;
-    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let receiver_role = match expr {
+        Expr::Var(_, _) => FieldReceiverRole::Implicit,
+        Expr::FieldAccess(receiver, _, _) if is_this_receiver_expr(receiver) => FieldReceiverRole::Value,
+        _ => return None,
+    };
     let names = owner.source_names.as_ref()?;
-    let plan = complete(&wildcard_type(owner), ctx).ok()?;
-    if !capture_uses_local_cell(&plan) {
-        return None;
-    }
-
     let method = ctx.current_method_decl?;
-    let field = captured_field(captured_peer, owner, method, ctx)?;
-    let JavaType::Named { name: binder, .. } = &field.ty else { return None };
-    let declaration = field.original_type_use.as_ref()?.declaration();
     let lexical = method.original_type_context.as_ref()?
         .named_declaration_at(method.span, "method_declaration")?;
     let emitting = OriginalExecutableContext::NamedCallable(lexical.clone());
@@ -201,28 +243,47 @@ pub(super) fn snapshot_lexical_capture_field(
         let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else { continue };
         let Some(selected) = scope.field_selection_in_context(owner, &emitting, expr).ok().flatten() else { continue };
         let original = selected.original_selection();
-        let binder_identity = format!("{}:{binder}", names.binary);
-        let same_storage_type = |ty: &OriginalJavaTypeSelection| matches!(ty,
-            OriginalJavaTypeSelection::TypeVariable { identity }
-                if identity == &binder_identity);
         if original.target_origin() != "SOURCE_DECLARED"
             || original.caller_binary_owner() != names.binary
             || original.target_source_owner() != names.original_declaration.as_ref()
-            || original.target_source_declaration() != Some(declaration)
             || original.is_static() || original.is_volatile()
-            || original.receiver_role() != FieldReceiverRole::Value
-            || !same_storage_type(original.declared_type())
-            || !same_storage_type(original.use_type())
+            || original.receiver_role() != receiver_role
+            || original.declared_type() != original.use_type()
             || original.declared_erasure_descriptor() != "Ljava/lang/Object;"
             || original.use_erasure_descriptor() != "Ljava/lang/Object;"
             || !original.can_view_as_declared_storage()
         {
             return None;
         }
+        let declaration = original.target_source_declaration()?;
+        let field = owner.members.iter().find_map(|member| {
+            let Member::Field(field) = member else { return None };
+            (field.original_type_use.as_ref()?.declaration() == declaration).then_some(field)
+        })?;
+        if expected_field.is_some_and(|expected| !std::ptr::eq(expected, field)) {
+            return None;
+        }
+        let JavaType::Named { name: binder, args } = &field.ty else { return None };
+        let stored = ctx.signatures.field_shape_for_declared_field(owner, field)?;
+        if !args.is_empty() || !owner.type_params.contains(binder)
+            || !matches!(original.declared_type(), OriginalJavaTypeSelection::TypeVariable { identity }
+                if identity == &format!("{}:{binder}", names.binary))
+            || stored.ownership != OwnershipShape::Owned
+            || stored.optional_element_type().as_ref() != Some(&field.ty)
+        {
+            return None;
+        }
         let rust_field = source_instance_field_rust_name_for_type(owner, &field.name);
-        let value = RustExpr::Raw(format!(
-            "{{ let guard = {handle}.borrow(); guard.{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value)) }}"
-        ));
+        let value = if let Some(handle) = ctx.current_self_handle {
+            let placement = source_shared_storage_placement(&owner.name, ctx);
+            if !placement.is_implemented() || !placement.shared() || placement.sync() {
+                return None;
+            }
+            capture_field_read(placement, handle, &rust_field)
+        } else {
+            format!("self.{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value))")
+        };
+        let value = RustExpr::Raw(value);
         return Some(captured_reference_value(value));
     }
     None
@@ -273,16 +334,12 @@ pub(super) fn append(owner:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_e
     let captured_fields = captured_field_demands(owner, ctx);
     let publishes_erased_capture = !captured_fields.is_empty();
     let carrier = publishes_erased_capture.then(|| capture_carrier(owner, ctx)).flatten();
-    if publishes_erased_capture && !capture_uses_local_cell(&plan) {
-        return Err("SOURCE class capture requires the actual local RefCell header".into());
-    }
     for (accessor, field) in captured_fields {
         let ty = "Option<JavaErasedValue>";
         let rust_field = source_instance_field_rust_name_for_type(owner, &field.name);
         signatures.push(format!("fn {accessor}(&self) -> {ty};"));
-        methods.push(format!(
-            "fn {accessor}(&self) -> {ty} {{ self.original.borrow().{rust_field}.as_ref().map(|value| java_retain_source_capture_field(value)) }}"
-        ));
+        let value = capture_field_read(plan.placement, "self.original", &rust_field);
+        methods.push(format!("fn {accessor}(&self) -> {ty} {{ {value} }}"));
         if carrier.is_some() {
             let getter = crate::representation_lowering::source_hierarchy_carrier_field_access_name(
                 owner,

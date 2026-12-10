@@ -443,7 +443,13 @@ fn lower_selected(
                     .iter()
                     .zip(original.argument_descriptors())
                     .map(|(arg, descriptor)| {
-                        lower_hash_object_argument(arg, descriptor, &element, env, ctx, refinements)
+                        source_class_views::snapshot_current_generic_field(arg, ctx)
+                            .map(|(value, _)| value)
+                            .unwrap_or_else(|| {
+                                lower_hash_object_argument(
+                                    arg, descriptor, &element, env, ctx, refinements,
+                                )
+                            })
                     })
                     .collect();
                 apply_result_value_policy_from_ctx(

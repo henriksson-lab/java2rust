@@ -78,10 +78,15 @@ The probe checks nullable arguments, aliases, erased generic equality,
 key-before-value callbacks and key inequality short-circuiting.
 
 A diagnostic producer now compiles the exact production packet with the
-owning wildcard local and checked expanded hash arguments. Co-translating
-the Java caller produces six compile errors. Its nullable calls propagate
-through both factory formals into the private constructor, while the
-production-only translation still narrows those formals to present values.
+owning wildcard local and checked expanded hash arguments. A standalone
+probe of the immutable String paths matched both Java runs for all four
+rows, covering getter identity, equal and unequal pairs, hash and display.
+The output digest is
+`64d0b24ccc0e9b0d69ea7d37afca8998a272622d44566c831539e06ef282cfa3`.
+Co-translating the full Java caller produces six compile errors. Its
+nullable calls propagate through both factory formals into the private
+constructor. The production-only translation still narrows those formals to
+present values.
 The wildcard caller needs dependent getters that return retained erased
 values and a transport that can pass the view to the original Object
 entry point. Explicit `Object` instantiations need cloneable canonical
