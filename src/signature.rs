@@ -23144,6 +23144,32 @@ fn authenticated_returned_map_queries<'method>(
     }).collect()
 }
 
+fn authenticated_sorted_array_parameters<'method>(
+    program: &Program,
+    owner: &TypeDecl,
+    method: &'method MethodDecl,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> Vec<&'method str> {
+    let Some(body) = &method.body else { return Vec::new(); };
+    if !facts.java_string_identity_representation || !body.statements.iter().any(|statement| {
+        matches!(statement, Stmt::Expr(Expr::Call { name, .. }) if name == "sort")
+    }) {
+        return Vec::new();
+    }
+    let Some(scope) = prepared.and_then(|prepared| prepared.constructor_body_scope(program).ok().flatten()) else {
+        return Vec::new();
+    };
+    body.statements.iter().filter_map(|statement| {
+        let Stmt::Expr(expr @ Expr::Call { name, args, .. }) = statement else { return None; };
+        let [Expr::Var(array, _)] = args.as_slice() else { return None; };
+        if name != "sort" { return None; }
+        let selection = scope.method_selection(owner, expr).ok().flatten()?;
+        crate::native_reference_array_sort::selected(selection.original_selection(), facts)
+            .then_some(array.as_str())
+    }).collect()
+}
+
 fn collect_type_signature_constraints(
     ty: &TypeDecl,
     program: &Program,
@@ -23210,6 +23236,11 @@ fn collect_type_signature_constraints(
                     && returned_map_queries.iter().any(|(operation, _)| {
                         *operation == crate::call_plan::NativeCollectionMethod::MapGet
                     });
+                let sorted_arrays = if representations.is_some_and(|plan| !plan.world_plan().is_jvm()) {
+                    authenticated_sorted_array_parameters(program, ty, method, facts, prepared)
+                } else {
+                    Vec::new()
+                };
                 let param_names = method
                     .params
                     .iter()
@@ -23286,6 +23317,17 @@ fn collect_type_signature_constraints(
                             &param.ty,
                             facts,
                         );
+                        if let JavaType::Array(element) = &param.ty
+                            && EffectiveFacts::new(facts).native_erased_object_carrier(element)
+                            && !ty.type_params.iter().chain(&method.type_params)
+                                .any(|binder| java_type_name(element) == Some(binder.as_str()))
+                            && sorted_arrays.iter().any(|name| *name == param.name || *name == param.source_name)
+                        {
+                            push_unique_signature_constraints(&mut constraints, &[
+                                SignatureConstraint::RequiredView(ViewShape::ReferenceArray),
+                                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            ]);
+                        }
                         if let Some(receipt)=array_queries.parameter(&query_method,param_index) {
                             // Change inferred passing/view roles, never payload demands.
                             constraints.retain(|c|!matches!(c,SignatureConstraint::RequiredOwnership(_)|SignatureConstraint::RequiredView(_)|SignatureConstraint::RequiredDispatch(_)|SignatureConstraint::ApiOwnedFallback));

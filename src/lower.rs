@@ -1835,6 +1835,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_hash_map.rs").into()));
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort) {
+        file.items.push(RustItem::Raw(include_str!("java_reference_array_sort.rs").into()));
+    }
     if emits_erased_object_runtime {
         let mut erased_profile_start = std::time::Instant::now();
         let profile_owner = program.types.first().map(|ty| ty.name.as_str()).unwrap_or("<no type>");
@@ -36774,6 +36777,9 @@ fn lower_planned_call_expr_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
+    if let Some(value) = reference_array_sort::lower(expr, env, ctx) {
+        return Some(expr_stmt(value));
+    }
     if let Some((value, _)) = checked_hash_map::lower(expr, env, ctx, &ExprRefinements::default()) {
         return Some(expr_stmt(value));
     }
@@ -42262,6 +42268,8 @@ mod list_object_query;
 mod checked_hash_map;
 #[path = "lower_retained_map_key_array.rs"]
 mod retained_map_key_array;
+#[path = "lower_reference_array_sort.rs"]
+mod reference_array_sort;
 
 #[path = "lower_properties.rs"]
 mod properties;

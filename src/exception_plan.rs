@@ -102,6 +102,7 @@ pub enum FallibilityReason {
     ArrayStoreThrow,
     /// Native array/text-copy factories have checked size/range/null failures.
     NativeArrayCopyThrow,
+    NativeReferenceArraySortThrow,
     /// Shared native collections can reject mutation or checked list indices.
     RetainedNativeCollectionThrow,
     /// A retained functional value has an open runtime callback body.
@@ -1091,6 +1092,41 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         let entry = callables.entry(key).or_default();
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NativeArrayCopyThrow);
+    }
+    if let Some(methods) = prepared.and_then(|prepared| prepared.method_selections())
+        && facts.java_string_identity_representation
+    {
+        for key in shaped_immediate_effect_callables_with_return(
+            program, facts, signatures, representations,
+            |expr| matches!(expr, Expr::Call { name, args, .. } if name == "sort" && args.len() == 1),
+            None,
+            |body, env, ctx, locals, signatures, _| {
+                let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+                    crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+                };
+                let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+                    let Expr::Call { name, args, origin, .. } = expr else { return false; };
+                    let [argument] = args.as_slice() else { return false; };
+                    if name != "sort" { return false; }
+                    let Some(site) = origin.original_site() else { return false; };
+                    let shape = crate::expr_shape::infer_expr_shape_with_context(argument, env, ctx);
+                    shape.view == crate::slot_shape::ViewShape::ReferenceArray
+                        && !shape.native_allocation.sync()
+                        && methods.selection_for_call_snapshot(site).ok().flatten().is_some_and(|selected| {
+                            crate::native_reference_array_sort::selected(selected, facts)
+                        })
+                };
+                block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+                    expression: &expression,
+                    handles: &|catches| catches_intrinsic_exception(catches, "Throwable"),
+                    learn: Some(&learn),
+                })
+            },
+        ) {
+            let entry = callables.entry(key).or_default();
+            entry.returns_result = true;
+            entry.reasons.push(FallibilityReason::NativeReferenceArraySortThrow);
+        }
     }
     if signatures.is_some() {
         for key in shaped_immediate_effect_callables(

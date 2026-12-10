@@ -724,8 +724,24 @@ A direct `keySet().toArray()` snapshots the original nullable key headers
 into a fresh array with runtime class `[Ljava.lang.Object;`. Writes to
 one array leave other snapshots and the map intact. Its sibling live key
 view still observes inserts. The Native observer sorts the two text
-labels for display. The source `Arrays.sort(Object[])` adapter and its
-checked Comparable dispatch remain pending.
+labels for display.
+
+The checked `Arrays.sort(Object[])` adapter passed the normal Native
+package build and matched five independent OpenJDK 17 oracle rows at
+`5983d9fa2ffd7182b4d9b4fec9cec99c54df13153cc22233b6aa897ccf58a64e`.
+The observer verifies String reference identity, ordering of 128 boxed
+integers, fresh array snapshots, and the original exceptions for a
+mixed-class array and a null array. It ran with empty stderr, an empty
+`PATH`, an unusable `JAVA_HOME`, and `RUST_MIN_STACK=8388608`.
+The normal CLI and regular library digests were
+`ca70d1e97472f64d44bf710a1d09b415e6e4427b9430b08c99dfdf6877a645a0`
+and `be134a471642a2aff70e4a99b1b80df836081d53063af0f52ba909e8ee489d58`.
+The algorithm replays stable Java ComparableTimSort through short checked
+array accesses. A standalone diagnostic matched 20 additional Java rows
+covering merge and gallop transitions, callback order, and partial array
+writes on a thrown comparison. Compiled source classes still need to
+publish their actual `Comparable.compareTo` implementation on their
+erased reference headers.
 
 The reduced stateful anonymous iterator isolating the enclosing
 reference also produces two compile errors at the same allocation in
@@ -752,7 +768,7 @@ snapshot's reference headers.
 | `iterator()`, anonymous class, and derived anonymous constructor | Original owners and declarations accounted for. The allocation needs a checked stateful lift and its actual enclosing reference |
 | Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Field initializers need ordered replay against the original outer map and its checked sorted key snapshot |
 | Anonymous `hasNext()`, `next()`, and `remove()` | Need checked source bodies over one cursor allocation, including nullable and repeated exhausted results and the remove exception |
-| `toString()` | Fresh key array emitted. Checked array sort and map Object lookup are pending in the pinned package |
+| `toString()` | Fresh key array and checked sort for bootstrap Comparable values emitted. Compiled source Comparable dispatch and checked Object lookup on the pinned map remain pending |
 | `add(T)` and `add(T,int)` | Forwarding and count operations emitted on the legacy map. Preserve checked contains, lookup, unboxing, and replacement in source order |
 | `add(CompressedDataList<T>)` | Scoped retained entry traversal emitted. Exact packaged replay depends on the remaining packet fixes |
 
