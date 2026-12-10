@@ -4138,7 +4138,9 @@ impl OriginalNativeParentInventory {
                     Some(BoundOwner::External(owner))=>owner,
                     _=>continue,
                 };
-                if crate::stdlib::native_interface_constant_field_names(&external).is_some() {
+                if external == "java.util.function.Supplier"
+                    || crate::stdlib::native_interface_constant_field_names(&external).is_some()
+                {
                     bindings.push((position,external));
                 }
             }

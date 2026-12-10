@@ -125,7 +125,8 @@ const NATIVE_PROJECTIONS:&[(&str,&str,usize,&[ProjectionSlot])]=&[
  ];
 fn projection_owner(name:&str)->Option<&'static str>{
     let key=crate::stdlib::canonical_external_receiver_type_key(name);
-    NATIVE_PROJECTIONS.iter().flat_map(|(a,b,_,_)|[*a,*b]).find(|owner| {
+    NATIVE_PROJECTIONS.iter().flat_map(|(a,b,_,_)|[*a,*b])
+        .chain(std::iter::once("java.util.function.Supplier")).find(|owner| {
         if name.contains('.') {name==*owner}
         else{key==*owner||key==owner.rsplit('.').next().unwrap_or(owner)}
     })
@@ -153,6 +154,13 @@ fn reference_projection(actual:&JavaType,target:&str,symbols:&ProgramSymbols,fac
     let JavaType::Named{name,args}=actual else{return Ok(None)};
     if symbols.source_type_kind(name).is_none()||!allows_native_owner(target,symbols,facts){return Ok(None)}
     let Some(target_owner)=projection_owner(target)else{return Ok(None)};
+    // Keep an already-qualified SOURCE projection usable when the class
+    // also has parents outside the audited native projection table.
+    if target_owner == "java.util.function.Supplier"
+        && let Some(args) = symbols.source_supertype_args(actual, target_owner)
+    {
+        return Ok(Some(args));
+    }
     let mut pending=vec![(symbols.source_type_name(name).to_string(),args.clone())];
     let mut visited=HashSet::new();let mut found:Option<Vec<JavaType>>=None;let mut budget=0;
     while let Some((owner,args))=pending.pop(){
@@ -1602,6 +1610,33 @@ fn invocation_context_reinstantiates_default_only_return_from_declaration() {
         assert!(result.diagnostics.has_errors(),"source child Integer must not replace parent's String");assert!(calls(&result.program,"f").is_empty());
         let result=resolve("class Fixed<X> extends java.util.ArrayList<String>{} class Probe {static void f(java.util.Collection<String> value){} static void make(Fixed<Integer> value){f(value);}}");
         assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+    }
+
+    #[test]
+    fn diamond_projects_a_source_supplier_subinterface_to_its_jdk_parent() {
+        let result = resolve(r#"
+import java.util.function.Supplier;
+interface Legacy<X> extends Supplier<String> {}
+interface QualifiedLegacy<X> extends java.util.function.Supplier<String>, java.io.Serializable {}
+class Holder<T> {
+    Holder(java.util.function.Supplier<T> source) {}
+    T read() { return null; }
+}
+class Probe {
+    static String example(Legacy<Integer> source) { return new Holder<>(source).read(); }
+    static String qualified(QualifiedLegacy<Integer> source) { return new Holder<>(source).read(); }
+}
+"#);
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let selected = calls(&result.program, "read");
+        assert_eq!(selected.len(), 2);
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let effective = crate::effective_facts::EffectiveFacts::new(&facts);
+        for call in selected {
+            assert!(call.invocation_is_consistent());
+            assert!(crate::native_jdk_string::owner(&call.return_type, &effective).is_some(),
+                "projected return {:?}", call.return_type);
+        }
     }
     #[test]
     fn invocation_native_sam_requires_exact_supported_owner(){

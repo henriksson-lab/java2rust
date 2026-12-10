@@ -412,9 +412,15 @@ source owner.
 
 An authenticated emission of a materialized `Supplier<String>` passed
 to the constructor widens the callback's physical result to the same
-nullable slot at its producer. The legacy `LazyInitializer` example
-still reports an unresolved projection from the source interface into
-the generic JDK Supplier parent during constructor diamond inference.
+nullable slot at its producer. The original source parent receipt also
+keeps the `LazyInitializer` binder through its JDK `Supplier` parent,
+allowing diamond inference to select `Lazy<String>` and the checked
+default-method adapter. The two-file diagnostic package compiled and
+matched three Java rows with empty stderr for a stored callback, a
+forwarded null result, and the legacy default method at
+`f23eff5cf7c835cb609dd2f597e2528365a97b299bd4c6a01cf528c099baa2a9`.
+An independent resolver probe verified both an imported Supplier parent
+and a qualified Supplier parent with a sibling interface.
 
 ### Picard GraphUtils
 
