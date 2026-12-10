@@ -98,16 +98,24 @@ pub(crate) fn extend_storage_requirements(
     }
 }
 
-pub(crate) fn require_canonical_byte_arrays(
+pub(crate) fn plan_source_representations(
     program: &Program,
     prepared: Option<&PreparedOriginalTypeReplay>,
     facts: &FactSet,
     representations: &mut RepresentationPlan,
+    emission: &crate::source_emission::SourceEmissionPlan,
 ) {
-    if prepared.is_some_and(|prepared| prepared.matches_current_declaration_census(program))
-        && crate::original_java_authority::source_declaration_sites(program)
-            .into_iter().any(|site| source_owner(site.owner(), prepared, facts))
+    if representations.world_plan().is_jvm()
+        || !prepared.is_some_and(|prepared| prepared.matches_current_declaration_census(program))
     {
+        return;
+    }
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        if !emission.contains_exact_named_declaration(owner) || !source_owner(owner, prepared, facts) {
+            continue;
+        }
+        representations.select_native_source_output_stream(owner.name.clone());
         representations.require_canonical_native_primitive_array(&byte_array());
     }
 }

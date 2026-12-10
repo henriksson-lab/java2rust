@@ -1898,9 +1898,9 @@ fn build_batch_translation_context_with_world(
         &support_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
     );
-    native_output_stream_call::require_canonical_byte_arrays(
+    native_output_stream_call::plan_source_representations(
         &support_program, source_symbols.prepared_original_type_replay(),
-        &semantic.facts, &mut representations,
+        &semantic.facts, &mut representations, &source_emission,
     );
     representations.admit_authenticated_abstract_templates(
         &support_program, &semantic.facts, source_symbols.prepared_original_type_replay(),
@@ -2521,9 +2521,9 @@ fn translate_parsed_source_with_context(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
     );
-    native_output_stream_call::require_canonical_byte_arrays(
+    native_output_stream_call::plan_source_representations(
         &semantic_program, source_symbols.prepared_original_type_replay(),
-        &semantic.facts, &mut representations,
+        &semantic.facts, &mut representations, &source_emission,
     );
     representations.admit_authenticated_abstract_templates(
         &semantic_program, &semantic.facts, source_symbols.prepared_original_type_replay(),

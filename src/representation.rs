@@ -78,6 +78,7 @@ pub struct RepresentationPlan {
     /// Stateful abstract owners retaining only statically bound construction
     /// support on the raw root; full instance bodies live on descendants.
     construction_only_abstract_owners: HashSet<String>,
+    native_source_output_streams: HashSet<String>,
     abstract_source_types: BTreeSet<String>,
     types: HashMap<String, TypeRepresentation>,
     /// Finite carriers for source-interface existentials such as
@@ -2473,6 +2474,16 @@ impl RepresentationPlan {
         if !self.world_plan.is_jvm() {
             self.canonical_primitive_arrays.select_type(ty);
         }
+    }
+
+    pub(crate) fn select_native_source_output_stream(&mut self, name: String) {
+        if !self.world_plan.is_jvm() {
+            self.native_source_output_streams.insert(name);
+        }
+    }
+
+    pub(crate) fn has_native_source_output_stream(&self, name: &str) -> bool {
+        !self.world_plan.is_jvm() && self.native_source_output_streams.contains(name)
     }
 
     pub(crate) fn canonical_native_primitive_array_descriptor(&self, descriptor: &str) -> bool {

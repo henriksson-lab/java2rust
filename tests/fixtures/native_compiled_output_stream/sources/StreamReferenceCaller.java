@@ -36,7 +36,7 @@ public final class StreamReferenceCaller extends OutputStream {
         delegate.original = new byte[] {1, 2};
         boolean exact = false;
         try { output.write(257); } catch (IOException thrown) { exact = thrown == delegate.failure; }
-        output.write(delegate.original);
+        stream.write(delegate.original);
         output.write(null, -4, 7);
         output.flush();
         output.close();

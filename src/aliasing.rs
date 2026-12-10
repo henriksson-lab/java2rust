@@ -195,6 +195,7 @@ pub(crate) fn report_observable_aliases(
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
             || source_same_type_reference_copy_is_represented(&alias, representations)
+            || source_output_stream_alias_is_represented(&alias, representations, facts)
             || source_iterator_alias_mutation_is_represented(
                 &alias,
                 support_program,
@@ -221,6 +222,34 @@ pub(crate) fn report_observable_aliases(
             None,
         );
     }
+}
+
+fn source_output_stream_alias_is_represented(
+    alias: &ObservableAlias,
+    representations: &RepresentationPlan,
+    facts: &FactSet,
+) -> bool {
+    use crate::{rust_ir::RustType, slot_shape::{DispatchShape, OwnershipShape}};
+
+    let Some((actual, target)) = &alias.source_transfer_shapes else { return false; };
+    let JavaType::Named { name, args } = crate::types::without_nullable(&actual.java_ty) else { return false; };
+    let placement = crate::storage_strategy::effective_storage_placement(
+        facts.storage_placement_for(name), representations.storage_placement_for(name),
+    );
+    if !args.is_empty() || actual.dispatch != DispatchShape::Concrete
+        || !representations.has_native_source_output_stream(name)
+        || placement != crate::storage_strategy::StoragePlacement::new(true, true, true)
+    {
+        return false;
+    }
+    let mut target = target.clone();
+    target.ownership = OwnershipShape::Owned;
+    let carrier = crate::slot_render::rust_type_for_slot_with_facts_and_representations(&target, facts, representations);
+    let carrier = match &carrier {
+        RustType::Option(child) => child.as_ref(),
+        carrier => carrier,
+    };
+    matches!(carrier, RustType::Named(name) if matches!(name.as_str(), "OutputStream" | "JavaIoOutputStream"))
 }
 
 fn source_parent_reference_copy_is_represented(

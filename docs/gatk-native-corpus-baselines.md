@@ -1189,6 +1189,13 @@ repeated closes and the deferred null-delegate failure.
 The same translator build also reproduced the complete CircularByteBuffer,
 PeekableIterator and CompressedDataList reference outputs with empty stderr.
 
+A follow-up ran the focused whole-array write through the concrete source
+type while keeping the OutputStream alias live. The call retains the
+field's array handle until the original overload returns. The alias audit
+uses the same authenticated owner and storage plan as the lowering.
+The focused packet generated and passed Cargo check with no alias error,
+and the Native output matched the same Java digest with empty stderr.
+
 | Original declarations | Native disposition |
 | --- | --- |
 | `LocationAware`, `getPosition` | Interface metadata and executable source-backed dispatch |

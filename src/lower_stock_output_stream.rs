@@ -1,15 +1,14 @@
 //! Lexical operations on the original stateless JDK OutputStream base.
 use super::*;
-use crate::native_output_stream_call::{OutputOperation, OWNER, byte_array, source_owner};
+use crate::native_output_stream_call::{OutputOperation, OWNER, byte_array};
 use crate::original_java_authority::{
     ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, OriginalHierarchySelectedOwner,
     ReceiverRole,
 };
 
 pub(super) fn compiled_source(owner: &TypeDecl, ctx: LowerCtx<'_>) -> bool {
-    !ctx.representations.world_plan().is_jvm()
+    ctx.representations.has_native_source_output_stream(&owner.name)
         && ctx.source_emission.contains_exact_named_declaration(owner)
-        && source_owner(owner, ctx.prepared_original_types, ctx.facts)
 }
 
 pub(super) fn owns_operation(owner: &TypeDecl, method: &MethodDecl, ctx: LowerCtx<'_>) -> bool {
