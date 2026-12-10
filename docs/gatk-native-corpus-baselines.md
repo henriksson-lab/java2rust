@@ -325,3 +325,23 @@ requires an executable public no-argument method catalogue and dispatch
 thunk. A later untranslated class has no such Native executable definition
 available to the fallback. Its deployment needs a pretranslated class or
 an explicit compatible Native capability registration.
+
+### HTSJDK CoordMath
+
+The authenticated production packet generated, compiled, and ran the
+standalone Native caller. All 15 rows matched both Java runs with empty
+stderr at the CoordMath digest above. The probe calls every original static
+method, including reversed intervals, zero-length results, signed 32-bit
+arithmetic boundaries and strand-specific cycle calculations.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `CoordMath` | Native source owner and Java binary name |
+| `getLength(II)I` | Inclusive width with wrapping arithmetic |
+| `getStart(II)I` | Inclusive start from width and end |
+| `getEnd(II)I` | Inclusive end from start and width |
+| `overlaps(IIII)Z` | Signed comparisons and original short-circuit order |
+| `encloses(IIII)Z` | Inclusive signed containment |
+| `getOverlap(IIII)I` | Original max/min endpoints and inclusive width |
+| `getCycle(ZII)I` | Original strand branch and wrapping arithmetic |
+| Derived `CoordMath()` | Native payload constructor. Erased reference ingress and compiled subclass construction still need coverage |
