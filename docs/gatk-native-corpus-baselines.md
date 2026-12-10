@@ -842,20 +842,48 @@ probe matches four Java 17 rows with empty stderr for a merge, an aliased
 self-merge, a null count that throws on unboxing, and an Object query on a
 String collision tree. Its digest is
 `b65f9a4de1c78e5de35e9df15a5f83d1ec772acffdd642ca5583d5c97371da7a`.
-The pinned entry loop now emits this form. The pinned string-concatenation
-path still needs to retain the selected Object query through its lowering.
+The pinned entry loop emits this form. The string concatenation now
+rejoins the original `Map.get(Object)` selection and retains the original
+Object key header.
+
+The exact one-file packet generated, passed Cargo check and matched both
+independent OpenJDK 17 oracle runs for all eight rows. Its Native output
+SHA-256 is `3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8`.
+The observer ran with empty stderr, an empty `PATH`, an unusable
+`JAVA_HOME` and `RUST_MIN_STACK=8388608`. The immutable normal CLI and
+regular library SHA-256 digests were
+`999d5ba372035710f3cd728478d41998d5963016e4921528f7b7d136d77b236d`
+and `825aace0d8417edc597eac0de11916967afe0a9480fe67fc3eed6d0e9b58806e`.
+The same generated crate matched four more Java 17 rows for a live
+count update, the cursor state after failed count unboxing, failed
+initial count unboxing and null-key handling. That output digest is
+`fb62705208b1c77d579380a7356a0b7d534de47100fd4746766735448bf86375`.
+The existing stateless anonymous-class observer also matched at
+`9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa`.
+
+The Native cursor owns the same enclosing reference and keeps one sorted
+key snapshot. Each count read observes the live map at the original
+transition. The cursor owner loan ends before invoking the inner cursor
+or a key callback. The checked map key capability belongs to the
+anonymous constructor, `next()` and the factory that wires the callbacks.
 
 | Original declaration | Current disposition |
 | --- | --- |
 | `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |
 | `valueCounts` and `getValueCounts()` | Checked Native map with nullable keys and boxed values. The getter returns a live alias |
-| `isEmpty()` | Emitted read of the retained backing map |
-| `iterator()`, anonymous class, and derived anonymous constructor | Original owners and declarations accounted for. The allocation needs a checked stateful lift and its actual enclosing reference |
-| Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Field initializers need ordered replay against the original outer map and its checked sorted key snapshot |
-| Anonymous `hasNext()`, `next()`, and `remove()` | Need checked source bodies over one cursor allocation, including nullable and repeated exhausted results and the remove exception |
-| `toString()` | Fresh key array and checked sort emitted for bootstrap values and verified direct compiled Comparable implementations. Other Comparable shapes and checked Object lookup on the pinned map remain pending |
-| `add(T)` and `add(T,int)` | Forwarding and count operations emitted on the legacy map. Preserve checked contains, lookup, unboxing, and replacement in source order |
-| `add(CompressedDataList<T>)` | Scoped retained entry traversal emitted. Exact packaged replay depends on the remaining packet fixes |
+| `isEmpty()` | Reads the retained backing map |
+| `iterator()`, anonymous class, and derived anonymous constructor | Retained source allocation and three checked callable endpoints. The named method preserves its immediately returned Java local |
+| Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Ordered source field initialization using the enclosing map and the detached sorted key cursor |
+| Anonymous `hasNext()`, `next()`, and `remove()` | Source bodies preserve nullable and repeated exhausted results and the original remove exception |
+| `toString()` | Fresh Object array, checked natural sort, source-order formatting, and original Object-key map lookup |
+| `add(T)` and `add(T,int)` | Checked map presence test, count lookup and unboxing before replacement, or insertion with the new count |
+| `add(CompressedDataList<T>)` | Immediate checked entry traversal with alias-safe count updates |
+
+The exact packet's observer exercises boxed Integer keys. The checked map
+currently admits Integer and String. Compiled source key ingress,
+additional boxed keys and checked propagation from a source key's
+`toString()` remain to be verified. Hash and equality callbacks that mutate
+the active map remain a separate runtime case.
 
 ### HTSJDK PeekableIterator
 

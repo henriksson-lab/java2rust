@@ -10762,6 +10762,15 @@ fn push_constructor_with_outer_handle_companion(
     ctx: LowerCtx,
 ) {
     if let Some(outer_type) = ctx.facts.captures.outer_this_type_for_type(&ty.name) {
+        if ty.compiler_anonymous_origin.is_some()
+            && let Some(outer) = find_preferred_emitted_context_type_by_key(ctx, outer_type)
+                .or_else(|| SourceContextOwnerKey::new(outer_type).find_context_type(ctx))
+            && let Some(binder) = crate::signature::retained_checked_map_key_binder(
+                ty, outer, ctx.signatures, ctx.facts,
+            )
+        {
+            function.where_bounds.push(format!("{binder}: JavaCheckedHashMapKey"));
+        }
         for stmt in &mut function.body {
             wrap_same_outer_inner_constructor_calls_for_storage(stmt, outer_type, ctx);
         }
@@ -14160,6 +14169,9 @@ fn field_initializer_lexical_env(owner:&TypeDecl,field:&FieldDecl,source:&ShapeE
     seed_inherited_instance_fields(&mut env,owner,ctx.signatures,ctx.support_local_type_program);
     seed_external_inherited_instance_fields(&mut env,owner,ctx.signatures,ctx.facts);
     seed_live_native_map_instance_fields(&mut env,owner,ctx.representations);
+    if owner.compiler_anonymous_origin.as_ref().is_some_and(|origin| origin.retained_iterator_binder().is_some()) {
+        seed_outer_this_capture_fields(&mut env, owner, ctx);
+    }
     // Alias lookup remains guarded by the original TYPE source/physical scope;
     // this only installs the lexical import names into the new environment.
     seed_imported_static_type_aliases_from_imports(&mut env,&imports,true);
@@ -20310,6 +20322,11 @@ fn lower_method_with_exception_owner(
     seed_inherited_method_declaring_fields(&mut env, ty, method_ctx);
     seed_external_inherited_instance_fields(&mut env, ty, method_ctx.signatures, method_ctx.facts);
     seed_anonymous_lexical_static_fields(&mut env,ty,method_ctx);
+    if ty.compiler_anonymous_origin.as_ref().is_some_and(|origin| {
+        origin.retained_iterator_binder().is_some()
+    }) {
+        seed_outer_this_capture_fields(&mut env, ty, method_ctx);
+    }
     record_lowering_profile_detail(
         profile_lowering,
         &mut profile_phase_start,
@@ -84714,6 +84731,7 @@ fn adapt_optional_instance_receiver_with_slot_plan_impl(
                 .is_some_and(|ty| ty == receiver_ty)
         })
         .expect("receiver type was selected from receiver_shapes");
+    let lowered = materialize_optional_iterator_field_receiver(receiver, lowered, env, ctx);
     apply_known_optional_receiver_with_slot_plan(
         lowered,
         option_shape,
@@ -84860,6 +84878,7 @@ fn adapt_fallible_optional_instance_receiver_with_slot_plan_impl(
                 .is_some_and(|ty| ty == receiver_ty)
         })
         .expect("receiver type was selected from receiver_shapes");
+    let lowered = materialize_optional_iterator_field_receiver(receiver, lowered, env, ctx);
     let plan =
         optional_receiver_plan_for_physical_shape(&option_shape, receiver_ty, mutable, false, ctx);
     let projection_plan = plan.projection_plan_for_option_shape(option_shape, ctx.facts);
@@ -84870,6 +84889,35 @@ fn adapt_fallible_optional_instance_receiver_with_slot_plan_impl(
         projection_plan.conversion(),
         ctx.receiver_null_failure.cloned(),
     ))
+}
+
+fn materialize_optional_iterator_field_receiver(
+    receiver: &Expr,
+    lowered: RustExpr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> RustExpr {
+    if ctx.current_self_handle.is_none() {
+        return lowered;
+    }
+    let Some(field) = current_instance_field_shape_with_env(receiver, env, ctx) else {
+        return lowered;
+    };
+    let RustType::Option(carrier) = rust_type_for_slot_with_facts_and_representations(
+        &field, ctx.facts, ctx.representations,
+    ) else {
+        return lowered;
+    };
+    if !matches!(carrier.as_ref(), RustType::Generic { base, .. } if base == "JavaIterator") {
+        return lowered;
+    }
+    // The local owns the same iterator header. End the owner guard before
+    // projecting the nullable receiver and calling its callback.
+    let saved = env.fresh_local_name("__java_iterator_receiver");
+    RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&saved, apply_clone_projection(lowered))],
+        tail: Some(Box::new(RustExpr::Var(saved))),
+    }
 }
 
 fn propagated_native_list_get_receiver_is_already_required(

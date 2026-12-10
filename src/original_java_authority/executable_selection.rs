@@ -20,6 +20,7 @@ pub(crate) enum ReceiverRole {
 pub(super) struct OwnedExecutableEdge {
     source: PathBuf,
     context: Option<OriginalExecutableContext>,
+    anonymous_field_initializer: Option<(Span, String)>,
     site: Span,
     method_site: Option<OriginalCallSiteId>,
     edge: String,
@@ -524,6 +525,8 @@ pub(super) fn parse_observation(
     };
     Ok(OwnedExecutableEdge {
         source,
+        anonymous_field_initializer: (context.is_none() && caller_owner.is_none() && f[1] == "FIELD_INITIALIZER")
+            .then(|| (context_span, f[5].clone())),
         context,
         site,
         method_site,
@@ -554,6 +557,57 @@ pub(super) fn parse_observation(
     })
 }
 impl VerifiedOriginalEnvironment {
+    pub(super) fn anonymous_stock_sorted_key_initializer(
+        &self,
+        anonymous: &VerifiedAnonymousClass,
+        field: &OriginalDeclarationId,
+        iterator: Span,
+        allocation: Span,
+        key_view: Span,
+    ) -> bool {
+        let owner = anonymous.original();
+        if !owner.has_direct_field(field)
+            || iterator.start() <= field.start || iterator.end() > field.end
+            || allocation.start() != iterator.start() || allocation.end() >= iterator.end()
+            || key_view.start() <= allocation.start() || key_view.end() >= allocation.end()
+            || self.validate_unchanged().is_err()
+        {
+            return false;
+        }
+        let find = |span| {
+            let mut rows = self.executable_edges.iter().filter(|row| {
+                row.site == span && row.context.is_none()
+                    && row.caller_binary == anonymous.binary_owner()
+                    && row.anonymous_field_initializer.as_ref().is_some_and(|(root, name)| {
+                        *root == iterator && name == field.original_name()
+                    })
+                    && self.sources.get(&row.source).is_some_and(|source| source.as_str() == owner.unit.as_ref())
+            });
+            let row = rows.next()?;
+            (rows.next().is_none()
+                && row.target_origin == "CLASS" && row.target_module == "java.base"
+                && row.owner.is_none() && row.declaration.is_none() && !row.varargs)
+                .then_some(row)
+        };
+        let (Some(next), Some(new), Some(keys)) = (find(iterator), find(allocation), find(key_view))
+        else { return false; };
+        next.edge == "METHOD" && next.name == "iterator" && next.target_binary == "java.util.TreeSet"
+            && next.mode == InvocationMode::Virtual && next.receiver_role == ReceiverRole::Expression
+            && next.receiver_span == Some(allocation) && next.argument_descriptors.is_empty()
+            && next.descriptor == "()Ljava/util/Iterator;"
+            && next.instantiated_descriptor == next.descriptor && next.result_descriptor == "Ljava/util/Iterator;"
+            && new.edge == "NEW" && new.name == "<init>" && new.target_binary == "java.util.TreeSet"
+            && new.mode == InvocationMode::Constructor && new.receiver_role == ReceiverRole::None
+            && new.receiver_span.is_none() && new.argument_descriptors == ["Ljava/util/Set;"]
+            && new.descriptor == "(Ljava/util/Collection;)V"
+            && new.instantiated_descriptor == new.descriptor && new.result_descriptor == "Ljava/util/TreeSet;"
+            && keys.edge == "METHOD" && keys.name == "keySet" && keys.target_binary == "java.util.Map"
+            && keys.mode == InvocationMode::Interface && keys.receiver_role == ReceiverRole::Expression
+            && keys.receiver_span.is_some() && keys.argument_descriptors.is_empty()
+            && keys.descriptor == "()Ljava/util/Set;"
+            && keys.instantiated_descriptor == keys.descriptor && keys.result_descriptor == "Ljava/util/Set;"
+    }
+
     /// The caller is a verified anonymous frame with no named class
     /// declaration key. Join its allocation attribution, direct Java method,
     /// and exact nested constructor site to the original executable edge.

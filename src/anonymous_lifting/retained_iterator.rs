@@ -15,8 +15,7 @@ pub(super) struct RetainedIteratorReceipt {
     binder: String,
     members: Arc<Vec<Member>>,
     methods: Vec<OriginalDeclarationId>,
-    enclosing_field: OriginalDeclarationId,
-    enclosing_test: OriginalDeclarationId,
+    enclosing_fields: Vec<OriginalDeclarationId>,
 }
 
 impl RetainedIteratorReceipt {
@@ -38,6 +37,21 @@ impl RetainedIteratorReceipt {
 
     pub(super) fn members(&self) -> Arc<Vec<Member>> {
         Arc::clone(&self.members)
+    }
+
+    pub(super) fn matches_field_initializer(&self, field: &FieldDecl, current: &Expr) -> bool {
+        let Some(declaration) = field.original_type_use.as_ref().map(|origin| origin.declaration())
+        else { return false; };
+        let mut members = self.members.iter().filter_map(|member| {
+            let Member::Field(original) = member else { return None; };
+            (original.original_type_use.as_ref()?.declaration() == declaration).then_some(original)
+        });
+        let Some(original) = members.next() else { return false; };
+        members.next().is_none()
+            && normalized_field(field) == normalized_field(original)
+            && field.initializer.as_ref().is_some_and(|initializer| {
+                crate::original_java_authority::exact_expr_image(initializer, current)
+            })
     }
 
     /// The caller holds the complete bound unit and checks the actual named
@@ -71,10 +85,7 @@ impl RetainedIteratorReceipt {
         {
             return None;
         }
-        let [Stmt::Return(Some(returned))] = method.body.as_ref()?.statements.as_slice() else {
-            return None;
-        };
-        if returned != current {
+        if !std::ptr::eq(returned_allocation(method)?, current) {
             return None;
         }
         let Expr::New {
@@ -108,7 +119,7 @@ impl RetainedIteratorReceipt {
         if shape.binder != binder {
             return None;
         }
-        for field in [shape.saved, shape.phase] {
+        for field in &shape.fields {
             if !original.has_direct_field(field.original_type_use.as_ref()?.declaration()) {
                 return None;
             }
@@ -121,17 +132,14 @@ impl RetainedIteratorReceipt {
                 original.has_direct_method(id).then(|| id.clone())
             })
             .collect::<Option<Vec<_>>>()?;
-        let enclosing_field =
-            direct_enclosing_field(enclosing, shape.outer_value, &shape.saved.ty)?;
-        let enclosing_test = direct_enclosing_field(enclosing, shape.outer_test, &BOOLEAN)?;
+        let enclosing_fields = shape.enclosing_fields(enclosing)?;
         Some(Self {
             enclosing_declaration: enclosing_declaration.clone(),
             enclosing_callable: enclosing_callable.clone(),
             binder: binder.clone(),
             members: origin.original_members()?,
             methods,
-            enclosing_field: enclosing_field.clone(),
-            enclosing_test: enclosing_test.clone(),
+            enclosing_fields,
         })
     }
 
@@ -152,10 +160,7 @@ impl RetainedIteratorReceipt {
                 matches!(member, Member::Method(method) if is_public_instance_method(method, "iterator")
                     && method_declaration(method) == Some(&self.enclosing_callable))
             }).count() == 1
-            && direct_enclosing_field(enclosing, shape.outer_value, &shape.saved.ty)
-                == Some(&self.enclosing_field)
-            && direct_enclosing_field(enclosing, shape.outer_test, &BOOLEAN)
-                == Some(&self.enclosing_test)
+            && shape.enclosing_fields(enclosing).as_ref() == Some(&self.enclosing_fields)
     }
 
     pub(super) fn build_lifted_type(
@@ -216,13 +221,38 @@ impl RetainedIteratorReceipt {
                 .iter()
                 .zip(self.members.iter())
                 .all(|(actual, original)| match (actual, original) {
-                    (Member::Field(actual), Member::Field(original)) => actual == original,
+                    (Member::Field(actual), Member::Field(original)) =>
+                        normalized_field(actual) == normalized_field(original),
                     (Member::Method(actual), Member::Method(original)) => {
                         method_declaration(actual) == method_declaration(original)
                             && normalized_method(actual) == normalized_method(original)
                     }
                     _ => false,
                 })
+    }
+}
+
+fn normalized_field(field: &FieldDecl) -> FieldDecl {
+    let mut field = field.clone();
+    if let Some(initializer) = &mut field.initializer {
+        super::exclude_resolution_metadata(initializer);
+    }
+    field
+}
+
+pub(super) fn returned_allocation(method: &MethodDecl) -> Option<&Expr> {
+    match method.body.as_ref()?.statements.as_slice() {
+        [Stmt::Return(Some(allocation @ Expr::New { .. }))] => Some(allocation),
+        [
+            Stmt::VarDecl {
+                ty, name, source_name, initializer: Some(allocation @ Expr::New { .. }),
+                ..
+            },
+            Stmt::Return(Some(Expr::Var(returned, _))),
+        ] if ty == &method.return_type && returned == name && name == source_name => {
+            Some(allocation)
+        }
+        _ => None,
     }
 }
 
@@ -234,14 +264,52 @@ pub(crate) fn snapshot_shape(members: &[Member]) -> bool {
 
 struct BodyShape<'a> {
     binder: &'a str,
-    saved: &'a FieldDecl,
-    phase: &'a FieldDecl,
+    fields: Vec<&'a FieldDecl>,
     methods: [&'a MethodDecl; 3],
-    outer_value: &'a str,
-    outer_test: &'a str,
+    enclosing: EnclosingFields<'a>,
+}
+
+enum EnclosingFields<'a> {
+    Values { value: &'a str, value_type: &'a JavaType, enabled: &'a str },
+    Map(&'a str),
+}
+
+impl BodyShape<'_> {
+    fn enclosing_fields(&self, owner: &TypeDecl) -> Option<Vec<OriginalDeclarationId>> {
+        match self.enclosing {
+            EnclosingFields::Values { value, value_type, enabled } => Some(vec![
+                direct_enclosing_field(owner, value, value_type)?.clone(),
+                direct_enclosing_field(owner, enabled, &BOOLEAN)?.clone(),
+            ]),
+            EnclosingFields::Map(name) => {
+                let id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+                let mut candidates = owner.members.iter().filter_map(|member| {
+                    let Member::Field(field) = member else { return None; };
+                    (field.name == name).then_some(field)
+                });
+                let field = candidates.next()?;
+                let JavaType::Named { name, args } = &field.ty else { return None; };
+                let [JavaType::Named { name: key, args: key_args },
+                     JavaType::Named { name: value, args: value_args }] = args.as_slice()
+                else { return None; };
+                let declaration = field.original_type_use.as_ref()?.declaration();
+                (candidates.next().is_none()
+                    && crate::native_checked_hash_map_field::declaration_candidate(owner, field)
+                    && declaration.is_direct_field_of(id)
+                    && matches!(name.as_str(), "Map" | "java.util.Map")
+                    && key == self.binder && key_args.is_empty()
+                    && matches!(value.as_str(), "Integer" | "java.lang.Integer") && value_args.is_empty())
+                    .then(|| vec![declaration.clone()])
+            }
+        }
+    }
 }
 
 fn body_shape(members: &[Member]) -> Option<BodyShape<'_>> {
+    scalar_body(members).or_else(|| map_body(members))
+}
+
+fn scalar_body(members: &[Member]) -> Option<BodyShape<'_>> {
     let [
         Member::Field(saved),
         Member::Field(phase),
@@ -273,12 +341,134 @@ fn body_shape(members: &[Member]) -> Option<BodyShape<'_>> {
     }
     Some(BodyShape {
         binder,
-        saved,
-        phase,
+        fields: vec![saved, phase],
         methods: [has_next, next, remove],
-        outer_value,
-        outer_test,
+        enclosing: EnclosingFields::Values { value: outer_value, value_type: &saved.ty, enabled: outer_test },
     })
+}
+
+fn map_body(members: &[Member]) -> Option<BodyShape<'_>> {
+    let [
+        Member::Field(keys),
+        Member::Field(saved),
+        Member::Field(index),
+        Member::Field(count),
+        Member::Method(has_next),
+        Member::Method(next),
+        Member::Method(remove),
+    ] = members else { return None; };
+    let fields = [keys, saved, index, count];
+    if fields.iter().any(|field| field.modifiers != [Modifier::Private])
+        || fields.iter().enumerate().any(|(i, field)| {
+            fields[..i].iter().any(|previous| previous.name == field.name)
+        })
+    {
+        return None;
+    }
+    let JavaType::Named { name: binder, args } = &saved.ty else { return None; };
+    if !args.is_empty()
+        || !is_instantiation(&keys.ty, "Iterator", "java.util.Iterator", binder)
+        || index.ty != INT || count.ty != INT
+        || !matches!(index.initializer, Some(Expr::Literal(Literal::Int(0))))
+    {
+        return None;
+    }
+    let tree = crate::native_checked_map_key_tree::operands(keys.initializer.as_ref()?)?;
+    let map = bare_name(tree.map)?;
+    if fields.iter().any(|field| field.name == map) {
+        return None;
+    }
+    let Expr::Ternary { condition, then_expr, else_expr, .. } = saved.initializer.as_ref()?
+    else { return None; };
+    if !call_on(condition, map, "isEmpty", &[])
+        || !matches!(then_expr.as_ref(), Expr::Literal(Literal::Null))
+        || !call_on(else_expr, &keys.name, "next", &[])
+    {
+        return None;
+    }
+    let Expr::Ternary { condition, then_expr, else_expr, .. } = count.initializer.as_ref()?
+    else { return None; };
+    if !call_on(condition, map, "isEmpty", &[])
+        || !matches!(then_expr.as_ref(), Expr::Literal(Literal::Int(0)))
+        || !call_on(else_expr, map, "get", &[&saved.name])
+        || !map_has_next_matches(has_next, map, &keys.name, &index.name, &count.name)
+        || !map_next_matches(next, map, keys, saved, index, count)
+        || !remove_matches(remove)
+    {
+        return None;
+    }
+    Some(BodyShape {
+        binder, fields: fields.to_vec(), methods: [has_next, next, remove],
+        enclosing: EnclosingFields::Map(map),
+    })
+}
+
+fn call_on(expr: &Expr, receiver_name: &str, method: &str, arguments: &[&str]) -> bool {
+    matches!(expr, Expr::Call { receiver: Some(receiver), name, args, type_args, .. }
+        if bare_name(receiver) == Some(receiver_name) && name == method && type_args.is_empty()
+            && args.len() == arguments.len()
+            && args.iter().zip(arguments).all(|(value, expected)| bare_name(value) == Some(*expected)))
+}
+
+fn binary_operands(expr: &Expr, operation: BinaryOp) -> Option<(&Expr, &Expr)> {
+    let Expr::Binary { op, left, right } = expr else { return None; };
+    (*op == operation).then_some((left.as_ref(), right.as_ref()))
+}
+
+fn map_has_next_matches(method: &MethodDecl, map: &str, keys: &str, index: &str, count: &str) -> bool {
+    let Some(body) = &method.body else { return false; };
+    let [Stmt::Return(Some(expr))] = body.statements.as_slice() else { return false; };
+    let Some((Expr::Unary { op: UnaryOp::Not, expr: map_empty }, rest)) =
+        binary_operands(expr, BinaryOp::And)
+    else { return false; };
+    let Some((cursor, range)) = binary_operands(rest, BinaryOp::Or) else { return false; };
+    is_public_instance_method(method, "hasNext")
+        && method.return_type == BOOLEAN
+        && call_on(map_empty, map, "isEmpty", &[])
+        && call_on(cursor, keys, "hasNext", &[])
+        && binary_operands(range, BinaryOp::Lt).is_some_and(|(left, right)| {
+            bare_name(left) == Some(index) && bare_name(right) == Some(count)
+        })
+}
+
+fn map_next_matches(
+    method: &MethodDecl, map: &str, keys: &FieldDecl, saved: &FieldDecl,
+    index: &FieldDecl, count: &FieldDecl,
+) -> bool {
+    let Some(body) = &method.body else { return false; };
+    let [
+        Stmt::VarDecl { ty, name, source_name, initializer: Some(original), .. },
+        Stmt::Expr(Expr::Unary { op: UnaryOp::PostInc, expr: increment }),
+        Stmt::If { condition, then_block, else_block: None },
+        Stmt::Return(Some(returned)),
+    ] = body.statements.as_slice() else { return false; };
+    let [Stmt::If { condition: has_next, then_block: advance, else_block: None }] =
+        then_block.statements.as_slice()
+    else { return false; };
+    let [replace_key, reset_index, replace_count] = advance.statements.as_slice()
+    else { return false; };
+    is_public_instance_method(method, "next")
+        && method.return_type == saved.ty && *ty == saved.ty && name == source_name
+        && ![&keys.name, &saved.name, &index.name, &count.name].contains(&name)
+        && name != map && bare_name(returned) == Some(name.as_str())
+        && bare_name(original) == Some(saved.name.as_str())
+        && bare_name(increment) == Some(index.name.as_str())
+        && binary_operands(condition, BinaryOp::Eq).is_some_and(|(left, right)| {
+            bare_name(left) == Some(index.name.as_str()) && bare_name(right) == Some(count.name.as_str())
+        })
+        && call_on(has_next, &keys.name, "hasNext", &[])
+        && assigned_value(replace_key, &saved.name).is_some_and(|value| call_on(value, &keys.name, "next", &[]))
+        && matches!(assigned_value(reset_index, &index.name), Some(Expr::Literal(Literal::Int(0))))
+        && assigned_value(replace_count, &count.name).is_some_and(|value| call_on(value, map, "get", &[&saved.name]))
+}
+
+fn assigned_value<'a>(stmt: &'a Stmt, name: &str) -> Option<&'a Expr> {
+    match stmt {
+        Stmt::Assign { target, value } if bare_name(target) == Some(name) => Some(value),
+        Stmt::Expr(Expr::Binary { op: BinaryOp::Assign, left, right })
+            if bare_name(left) == Some(name) => Some(right),
+        _ => None,
+    }
 }
 
 fn has_next_outer_test<'a>(method: &'a MethodDecl, phase: &str) -> Option<&'a str> {

@@ -14,49 +14,23 @@ pub(super) fn lower_sorted_keys(
         return None;
     }
     let key = native_collection_child_result_shape(&parent, 0, ctx)?.optional_element_type()?;
-    let prepared = ctx.prepared_original_types?;
-    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
-    let context = native_charset_coders::context(expr, owner, ctx)?;
-    let default = crate::native_operation_backend::default_owner;
-    let selected = [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
-        let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return false; };
-        let Ok(Some(ctor)) = scope.new_selection_for_type(owner, tree.allocation) else {
-            return false;
-        };
-        let ctor = ctor.original_selection();
-        let constructor_is_stock = ctor.kind() == ConstructorEdgeKind::New
-            && ctor.context() == &context
-            && ctor.target_origin() == ConstructorTargetOrigin::Class
-            && ctor.target_binary_owner() == "java.util.TreeSet"
-            && ctor.target_module() == "java.base"
-            && ctor.declared_erasure_descriptor() == "(Ljava/util/Collection;)V"
-            && default("java.util.TreeSet", ctx.facts)
-            && crate::native_operation_backend::default_member("java.util.TreeSet", "new", 1,
-                &[JavaType::Named { name: "java.util.Collection".into(), args: vec![] }], ctx.facts);
-        let method_is_stock = |call, name, descriptor, allowed: &[&str]| {
-            scope.method_selection(owner, call).ok().flatten().is_some_and(|selected| {
-                let original = selected.original_selection();
-                let binary = original.target_binary_owner();
-                original.context() == &context
-                    && allowed.contains(&binary)
-                    && original.target_module() == "java.base"
-                    && original.target_origin() == "CLASS"
-                    && original.receiver_role() == ReceiverRole::Expression
-                    && matches!(original.invocation_mode(), InvocationMode::Virtual | InvocationMode::Interface)
-                    && original.java_name() == name
-                    && original.declared_erasure_descriptor() == descriptor
-                    && original.argument_descriptors().is_empty()
-                    && !original.declared_varargs()
-                    && default(binary, ctx.facts)
-                    && crate::native_operation_backend::default_member(binary, name, 0, &[], ctx.facts)
+    let stock_tree_set = crate::native_operation_backend::default_owner("java.util.TreeSet", ctx.facts)
+        && crate::native_operation_backend::default_member(
+            "java.util.TreeSet", "new", 1,
+            &[JavaType::Named { name: "java.util.Collection".into(), args: vec![] }], ctx.facts,
+        );
+    if !stock_tree_set { return None; }
+    let anonymous = ctx.current_field_initializer.is_some_and(|(owner, field)| {
+        current_field_initializer_origin_is_valid(owner, field, ctx)
+            && ctx.source_emission.contains_declaration(owner)
+            && owner.compiler_anonymous_origin.as_ref().is_some_and(|origin| {
+                origin.stocks_retained_sorted_key_initializer(field, expr)
             })
-        };
-        constructor_is_stock
-            && method_is_stock(tree.key_view, "keySet", "()Ljava/util/Set;",
-                &["java.util.Map", "java.util.HashMap"])
-            && method_is_stock(expr, "iterator", "()Ljava/util/Iterator;", &["java.util.TreeSet"])
+            && crate::native_operation_backend::default_owner("java.util.Map", ctx.facts)
+            && crate::native_operation_backend::default_member("java.util.Map", "keySet", 0, &[], ctx.facts)
+            && crate::native_operation_backend::default_member("java.util.TreeSet", "iterator", 0, &[], ctx.facts)
     });
-    if !selected {
+    if !anonymous && !selected_named_sorted_keys(expr, &tree, ctx).unwrap_or(false) {
         return None;
     }
 
@@ -86,6 +60,51 @@ pub(super) fn lower_sorted_keys(
         stmts: vec![ordered_assignment_let_stmt(&retained, map)],
         tail: Some(Box::new(value)),
     }), result))
+}
+
+fn selected_named_sorted_keys(
+    expr: &Expr,
+    tree: &crate::native_checked_map_key_tree::KeyTree<'_>,
+    ctx: LowerCtx<'_>,
+) -> Option<bool> {
+    let prepared = ctx.prepared_original_types?;
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let context = native_charset_coders::context(expr, owner, ctx)?;
+    Some([ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+        let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return false; };
+        let Ok(Some(ctor)) = scope.new_selection_for_type(owner, tree.allocation) else {
+            return false;
+        };
+        let ctor = ctor.original_selection();
+        let constructor_is_stock = ctor.kind() == ConstructorEdgeKind::New
+            && ctor.context() == &context
+            && ctor.target_origin() == ConstructorTargetOrigin::Class
+            && ctor.target_binary_owner() == "java.util.TreeSet"
+            && ctor.target_module() == "java.base"
+            && ctor.declared_erasure_descriptor() == "(Ljava/util/Collection;)V";
+        let method_is_stock = |call, name, descriptor, allowed: &[&str]| {
+            scope.method_selection(owner, call).ok().flatten().is_some_and(|selected| {
+                let original = selected.original_selection();
+                let binary = original.target_binary_owner();
+                original.context() == &context
+                    && allowed.contains(&binary)
+                    && original.target_module() == "java.base"
+                    && original.target_origin() == "CLASS"
+                    && original.receiver_role() == ReceiverRole::Expression
+                    && matches!(original.invocation_mode(), InvocationMode::Virtual | InvocationMode::Interface)
+                    && original.java_name() == name
+                    && original.declared_erasure_descriptor() == descriptor
+                    && original.argument_descriptors().is_empty()
+                    && !original.declared_varargs()
+                    && crate::native_operation_backend::default_owner(binary, ctx.facts)
+                    && crate::native_operation_backend::default_member(binary, name, 0, &[], ctx.facts)
+            })
+        };
+        constructor_is_stock
+            && method_is_stock(tree.key_view, "keySet", "()Ljava/util/Set;",
+                &["java.util.Map", "java.util.HashMap"])
+            && method_is_stock(expr, "iterator", "()Ljava/util/Iterator;", &["java.util.TreeSet"])
+    }))
 }
 
 pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> Option<RustExpr> {
@@ -249,7 +268,17 @@ pub(super) fn lower(
                 );
             }
         }
-        let value = lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx);
+        let value = if current_instance_field_shape_with_env(argument, env, ctx).is_some_and(|field| {
+            field.java_ty == stored.java_ty && field.view == stored.view
+                && field.ownership == OwnershipShape::Owned
+        }) {
+            // A Java field read copies its reference. Finish that read before
+            // a key callback can reenter code using the original object.
+            let field = lower_expr_with_refinements(argument, env, ctx, refinements);
+            apply_clone_projection(field)
+        } else {
+            lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx)
+        };
         statements.push(ordered_assignment_let_stmt(&argument_name, value));
         let argument = RustExpr::Var(argument_name);
         lowered.push(if method == NativeCollectionMethod::MapInsert
@@ -331,7 +360,24 @@ fn default_object_query_selected(
     let Some(owner) = find_context_type_decl_by_erased_name(ctx, lexical) else {
         return false;
     };
-    let Some(context) = native_charset_coders::context(expr, owner, ctx) else {
+    let actual_method_context = || {
+        let current = ctx.current_method_decl?;
+        let id = current.original_type_context.as_ref()?.named_declaration_at(
+            current.span, "method_declaration",
+        )?;
+        let matching = owner.members.iter().filter(|member| {
+            matches!(member, Member::Method(method) if method == current
+                && method.body.as_ref().zip(current.body.as_ref()).is_some_and(|(left, right)| {
+                    crate::original_java_authority::exact_block_image(left, right)
+                }))
+        }).count();
+        (matching == 1).then(|| crate::original_java_authority::OriginalExecutableContext::NamedCallable(id.clone()))
+    };
+    // Concatenation can stage an exact cloned operand. Scope replay still
+    // requires one unchanged image of that operand in this original body.
+    let Some(context) = native_charset_coders::context(expr, owner, ctx)
+        .or_else(actual_method_context)
+    else {
         return false;
     };
     [ctx.support_local_type_program, ctx.program]

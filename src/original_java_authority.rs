@@ -852,6 +852,19 @@ impl VerifiedAnonymousClassContext {
         self.classes.contains(anonymous)
             && self.environment.anonymous_stock_remove_constructor(anonymous, method, site)
     }
+    pub(crate) fn anonymous_stock_sorted_key_initializer(
+        &self,
+        anonymous: &VerifiedAnonymousClass,
+        field: &OriginalDeclarationId,
+        iterator: crate::diagnostics::Span,
+        allocation: crate::diagnostics::Span,
+        key_view: crate::diagnostics::Span,
+    ) -> bool {
+        self.classes.contains(anonymous)
+            && self.environment.anonymous_stock_sorted_key_initializer(
+                anonymous, field, iterator, allocation, key_view,
+            )
+    }
     pub(crate) fn validate_companion_contexts(&self,facts:&crate::facts::FactSet)->Result<(),String>{
         if facts.original_object_equals_context.as_ref().is_some_and(|other|!self.compatible_named(other))
             ||facts.original_raw_collection_context.as_ref().is_some_and(|other|!self.compatible_raw(other))

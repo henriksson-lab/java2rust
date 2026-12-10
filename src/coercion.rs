@@ -2465,7 +2465,11 @@ fn normalize_optional_constructed_string_view_element(expr: RustExpr) -> RustExp
 }
 
 pub(crate) fn unwrap_some_expr(expr: &RustExpr) -> Option<RustExpr> {
-    match expr.unshaped() {
+    match expr {
+        RustExpr::Shaped { expr, .. } => unwrap_some_expr(expr),
+        RustExpr::WithRuntime { expr, needs } => {
+            unwrap_some_expr(expr).map(|value| needs.clone().preserve(value))
+        }
         RustExpr::Call { function, args }
             if rust_expr_is_single_segment_name(function.as_ref(), "Some") && args.len() == 1 =>
         {

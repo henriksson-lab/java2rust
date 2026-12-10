@@ -15427,11 +15427,42 @@ impl SignaturePlan {
     }
 }
 
+/// A checked counted cursor reads its captured map at construction and during
+/// next(). The owning factory commits those same callable requirements when
+/// it closes over the newly allocated iterator.
+pub(crate) fn retained_checked_map_key_binder<'a>(
+    child: &'a TypeDecl,
+    outer: &TypeDecl,
+    plan: &SignaturePlan,
+    facts: &FactSet,
+) -> Option<&'a str> {
+    let origin = child.compiler_anonymous_origin.as_ref()?;
+    let binder = origin.retained_iterator_binder()?;
+    if !origin.matches_retained_enclosing_type(outer)
+        || !["java.util.Map", "java.util.TreeSet"].iter().all(|owner| {
+            crate::native_operation_backend::default_owner(owner, facts)
+        })
+    {
+        return None;
+    }
+    child.members.iter().find_map(|member| {
+        let Member::Field(field) = member else { return None; };
+        let initializer = field.initializer.as_ref()?;
+        let tree = crate::native_checked_map_key_tree::operands(initializer)?;
+        let Expr::Var(map_field, _) = tree.map else { return None; };
+        let map = plan.field_shape(&outer.name, map_field)?;
+        (map.view == ViewShape::CheckedHashMap && !map.native_allocation.sync()
+            && origin.stocks_retained_sorted_key_initializer(field, initializer))
+            .then_some(binder)
+    })
+}
+
 fn checked_map_query_binders(
     owner: &TypeDecl,
     method: &MethodDecl,
     plan: &SignaturePlan,
     context: crate::expr_shape::ExprShapeContext<'_>,
+    lexical_outer: Option<&TypeDecl>,
 ) -> std::collections::BTreeSet<String> {
     use crate::call_plan::{CallTargetPlan, NativeCollectionMethod};
     use crate::expr_shape::ShapeEnv;
@@ -15442,7 +15473,10 @@ fn checked_map_query_binders(
     }
     let (Some(body), Some(signature)) = (&method.body, plan.method_signature(owner, method))
     else { return keys.into_inner(); };
-    let env = crate::expr_shape::shape_env_for_method(owner, method, signature, plan);
+    let mut env = crate::expr_shape::shape_env_for_method(owner, method, signature, plan);
+    if let Some(outer) = lexical_outer {
+        env.seed_lexical_outer_instance_fields(&crate::expr_shape::shape_env_for_type(outer, plan));
+    }
     let locals = plan.method_local_shapes_or_empty(owner, method);
     let learn = |stmt: &Stmt, env: &mut ShapeEnv| {
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, plan, Some(context));
@@ -15481,7 +15515,9 @@ fn checked_map_query_binders(
         Some(())
     };
     let expression = |expr: &Expr, env: &ShapeEnv| {
-        collect(expr, env);
+        crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |child| {
+            collect(child, env);
+        });
         false
     };
     crate::exception_plan::block_has_unhandled_expression_effect(
@@ -15519,12 +15555,24 @@ fn publish_generic_query_requirements(
     let external_index = facts.external_lookup_index();
     let context = crate::expr_shape::ExprShapeContext::new(Some(plan), Some(representations), Some(facts))
         .with_external_index(&external_index);
+    let owners: HashMap<_, _> = program.types.iter().flat_map(signature_constant_owner_tree)
+        .map(|owner| (owner.name.as_str(), owner)).collect();
     let checked_keys = declarations.iter().filter_map(|(key, &(owner, method))| {
         let mut binders = if has_checked_fields {
-            checked_map_query_binders(owner, method, plan, context)
+            let lexical_outer = owner.compiler_anonymous_origin.as_ref().and_then(|origin| {
+                let outer = *owners.get(facts.captures.outer_this_type_for_type(&owner.name)?)?;
+                origin.matches_retained_enclosing_type(outer).then_some(outer)
+            });
+            checked_map_query_binders(owner, method, plan, context, lexical_outer)
         } else {
             std::collections::BTreeSet::new()
         };
+        binders.extend(owner.members.iter().filter_map(|member| {
+            let Member::Type(child) = member else { return None; };
+            let origin = child.compiler_anonymous_origin.as_ref()?;
+            if !origin.matches_retained_iterator_factory(method) { return None; }
+            retained_checked_map_key_binder(child, owner, plan, facts).map(str::to_owned)
+        }));
         binders.extend(constraints.checked_map_collector_keys.get(key).cloned());
         (!binders.is_empty()).then(|| (key.clone(), binders))
     }).collect();

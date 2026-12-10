@@ -70,6 +70,36 @@ impl AnonymousTypeOrigin {
         self.retained_iterator.as_ref().is_some_and(|receipt| receipt.matches_enclosing(enclosing))
     }
 
+    pub(crate) fn matches_retained_iterator_factory(&self, factory: &MethodDecl) -> bool {
+        let Some(receipt) = &self.retained_iterator else { return false; };
+        let Some(allocation @ Expr::New { origin, .. }) = retained_iterator::returned_allocation(factory)
+        else { return false; };
+        crate::original_java_authority::VerifiedObjectEqualsContext::source_method_matches(
+            receipt.enclosing_callable(), factory,
+        ) && origin.ready_lifted(allocation) == Some(self)
+    }
+
+    pub(crate) fn stocks_retained_sorted_key_initializer(&self, field: &FieldDecl, initializer: &Expr) -> bool {
+        let Some(retained) = &self.retained_iterator else { return false; };
+        if !retained.matches_field_initializer(field, initializer) {
+            return false;
+        }
+        let Some(declaration) = field.original_type_use.as_ref().map(|origin| origin.declaration())
+        else { return false; };
+        let Some(tree) = crate::native_checked_map_key_tree::operands(initializer) else { return false; };
+        let (
+            Expr::Call { origin: iterator, .. },
+            Expr::New { origin: allocation, .. },
+            Expr::Call { origin: key_view, .. },
+        ) = (initializer, tree.allocation, tree.key_view) else { return false; };
+        let (Some(iterator), Some(allocation), Some(key_view)) =
+            (iterator.source_span(), allocation.source_span(), key_view.source_span())
+        else { return false; };
+        self.universe.anonymous_stock_sorted_key_initializer(
+            &self.verified, declaration, iterator, allocation, key_view,
+        )
+    }
+
     pub(crate) fn stocks_retained_iterator_remove(&self, method: &MethodDecl, constructor: &Expr) -> bool {
         let Some(retained) = &self.retained_iterator else {
             return false;
@@ -117,13 +147,21 @@ impl AnonymousTypeOrigin {
             &&ctor.body.as_ref().is_some_and(|body|body.statements.is_empty()))
     }
 }
+fn exclude_resolution_metadata(value: &mut Expr) {
+    match value {
+        Expr::Call { resolved, .. } => *resolved = None,
+        Expr::New { resolved, .. } => *resolved = None,
+        _ => {}
+    }
+    walk_expr_children(value, &mut exclude_resolution_metadata);
+}
+
 fn normalized_method(method:&MethodDecl)->MethodDecl{
-    fn expr(value:&mut Expr){match value{Expr::Call{resolved,..}=>*resolved=None,Expr::New{resolved,..}=>*resolved=None,_=>{}}walk_expr_children(value,&mut expr);}
     fn block(value:&mut Block){for stmt in &mut value.statements{match stmt{
-        Stmt::VarDecl{binding,initializer,..}=>{*binding=None;if let Some(e)=initializer{expr(e);}},
-        Stmt::Return(e)=>if let Some(e)=e{expr(e);},Stmt::Expr(e)|Stmt::Throw(e)=>expr(e),
-        Stmt::Assign{target,value}=>{expr(target);expr(value);},
-        Stmt::If{condition,then_block,else_block}=>{expr(condition);block(then_block);if let Some(b)=else_block{block(b);}},
+        Stmt::VarDecl{binding,initializer,..}=>{*binding=None;if let Some(e)=initializer{exclude_resolution_metadata(e);}},
+        Stmt::Return(e)=>if let Some(e)=e{exclude_resolution_metadata(e);},Stmt::Expr(e)|Stmt::Throw(e)=>exclude_resolution_metadata(e),
+        Stmt::Assign{target,value}=>{exclude_resolution_metadata(target);exclude_resolution_metadata(value);},
+        Stmt::If{condition,then_block,else_block}=>{exclude_resolution_metadata(condition);block(then_block);if let Some(b)=else_block{block(b);}},
         Stmt::Block(b)=>block(b),_=>{},
     }}}
     let mut method=method.clone();method.rust_name=None;method.original_type_context=None;
@@ -421,9 +459,7 @@ fn lift_retained_iterator_return(
     method: &mut MethodDecl,
     universe: &Arc<VerifiedAnonymousClassContext>,
 ) -> Option<TypeDecl> {
-    let [Stmt::Return(Some(expression))] = method.body.as_ref()?.statements.as_slice() else {
-        return None;
-    };
+    let expression = retained_iterator::returned_allocation(method)?;
     let verified = universe.class_for_new(expression)?.clone();
     let retained = retained_iterator::RetainedIteratorReceipt::prepare(
         owner, method, expression, &verified,
@@ -447,8 +483,11 @@ fn lift_retained_iterator_return(
     });
     let child = origin.retained_iterator.as_ref()?
         .build_lifted_type(&wire_owner, origin.clone());
-    let [Stmt::Return(Some(Expr::New { origin: site, ty, body, resolved, .. }))] =
-        method.body.as_mut()?.statements.as_mut_slice()
+    let allocation = match method.body.as_mut()?.statements.first_mut()? {
+        Stmt::Return(Some(allocation)) | Stmt::VarDecl { initializer: Some(allocation), .. } => allocation,
+        _ => return None,
+    };
+    let Expr::New { origin: site, ty, body, resolved, .. } = allocation
     else {
         return None;
     };
