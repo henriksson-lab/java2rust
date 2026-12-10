@@ -305,7 +305,7 @@ fn malformed_constructor_records_reject_descriptors_spans_origins_and_implicit_s
     row[29] = "java.lang.Object".into();
     row[30] = "TOP_LEVEL".into();
     row[31] = "DECLARED_ERASURE".into();
-    assert!(parse_observation(&row, &sources, &mut BTreeMap::new()).is_ok());
+    assert!(parse_observation(false, &row, &sources, &mut BTreeMap::new()).is_ok());
     for (column, value) in [
         (16, "(Ljava.lang.String;)V"),
         (16, "(V)V"),
@@ -324,12 +324,12 @@ fn malformed_constructor_records_reject_descriptors_spans_origins_and_implicit_s
         let mut malformed = row.clone();
         malformed[column] = value.into();
         assert!(
-            parse_observation(&malformed, &sources, &mut BTreeMap::new()).is_err(),
+            parse_observation(false, &malformed, &sources, &mut BTreeMap::new()).is_err(),
             "column {column}: {value}"
         );
     }
     let mut missing = row;
     missing.pop();
-    assert!(parse_observation(&missing, &sources, &mut BTreeMap::new()).is_err());
+    assert!(parse_observation(false, &missing, &sources, &mut BTreeMap::new()).is_err());
     std::fs::remove_dir_all(work).unwrap();
 }

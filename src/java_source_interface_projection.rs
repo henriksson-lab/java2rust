@@ -154,29 +154,6 @@ pub fn java_sync_erased_reference_header_from_transport(
     }
 }
 
-/// Recover an owning SOURCE class view proved by its exact generated factory.
-/// A missing factory alone cannot disprove Java class membership.
-pub fn java_checked_source_class_view<T, B>(value: &B, target: &'static str) -> Result<T, JavaException>
-where
-    T: std::any::Any,
-    B: JavaErasedObjectBorrow + ?Sized,
-{
-    if let Some(view) = java_source_interface_projection::<T, B>(value) {
-        return Ok(view);
-    }
-
-    let actual = java_erased_any_class_known(value.java_erased_object_borrow())
-        .expect("unsupported SOURCE class view cast: original class metadata is unavailable");
-    match JavaClass::<()>::literal(target).is_assignable_from(&actual) {
-        Ok(false) => Err(JavaException::new(
-            "ClassCastException",
-            format!("cannot cast {} to {target}", actual.get_name()),
-        )),
-        Ok(true) => panic!("unsupported SOURCE class view cast: owning projection is unavailable"),
-        Err(error) => panic!("unsupported SOURCE class view cast: {error:?}"),
-    }
-}
-
 pub fn java_source_interface_projection<T: std::any::Any, B: JavaErasedObjectBorrow + ?Sized>(
     value: &B,
 ) -> Option<T> {
