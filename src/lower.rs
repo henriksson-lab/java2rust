@@ -89326,7 +89326,7 @@ fn lower_stream_plan(
         )
         .with_representations(ctx.representations)
         .with_comparator_lowering(StreamComparatorLoweringContext(ctx))
-        .with_checked_string_integer_collector(checked_string_integer_collector_in_frame(expr, plan, ctx).is_some())
+        .with_checked_string_integer_collector(checked_string_integer_collector_in_frame(expr, plan, ctx))
         .with_local_shapes(ctx.current_local_shapes);
     if let Some(rendered) = render_stream_plan_with_optional_sequence_context(
         plan, source, render_context, source_optional_sequence, materialization_target,
@@ -89347,11 +89347,11 @@ fn lower_stream_plan(
     render_stream_plan_with_optional_sequence_context(&opaque, source, render_context, optional, materialization_target)
 }
 
-fn checked_string_integer_collector_in_frame(
+fn checked_string_integer_collector_in_frame<'a>(
     expr: &Expr,
     plan: &StreamPlan<'_>,
-    ctx: LowerCtx<'_>,
-) -> Option<()> {
+    ctx: LowerCtx<'a>,
+) -> Option<crate::stream::CheckedCollectorIntegerValue<'a>> {
     if !matches!(plan.terminal(), crate::stream::StreamTerminal::CollectToMap { .. }) { return None; }
     let prepared = ctx.prepared_original_types?;
     let Expr::Call { origin, .. } = expr else { return None; };
@@ -89361,7 +89361,7 @@ fn checked_string_integer_collector_in_frame(
     if origin.original_site()?.executable_context() != &emitting { return None; }
     [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
         let scope = prepared.constructor_body_scope(program).ok().flatten()?;
-        plan.checked_string_integer_collector(expr, ctx.facts, Some(ctx.representations), &scope, owner).then_some(())
+        plan.checked_string_integer_collector(expr, ctx.facts, Some(ctx.representations), &scope, owner)
     })
 }
 

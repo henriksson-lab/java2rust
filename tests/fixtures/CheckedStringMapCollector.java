@@ -8,6 +8,18 @@ public final class CheckedStringMapCollector {
                 key -> key, value -> Integer.valueOf(12 / (value.length() - 2))));
     }
 
+    public static Map<String, Integer> lengths(List<String> words) {
+        return words.stream().collect(Collectors.toMap(key -> key, label -> label.length()));
+    }
+
+    public static Map<String, Integer> scores(List<String> words) {
+        return words.stream().collect(Collectors.toMap(key -> key, label -> score(label)));
+    }
+
+    private static int score(String label) {
+        return 12 / (label.length() - 2);
+    }
+
     public static String caught(List<String> words) {
         try {
             words.stream().collect(Collectors.toMap(

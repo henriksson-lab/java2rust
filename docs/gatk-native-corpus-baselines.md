@@ -519,6 +519,19 @@ A second observer confirms that the first mapper or duplicate failure
 stops later items and that the original Java catch sees the duplicate.
 Its five rows matched at
 `fcf70a140b390f9aaffcbbcb829c38cb7bfc28347919ee2ea5d58805020db2ca`.
+The checked String-key collector now accepts primitive `int` mapper
+calls when the exact original direct return supplies a bootstrap
+`Map<…, Integer>` target. It boxes inside the checked value mapper,
+after invoking either the original platform `String.length` or the
+selected compiled source method. The latter is checked again against
+the emitted `i32` return ABI after binding the lambda input. A Native
+observer reproduced both Java runs for all four rows, including mapper
+failure before discovery of a later duplicate and duplicate failure
+before a later failing mapper. Output SHA-256 is
+`557b844c69bf8615631d168677c56a8de669aabdb8b75904ae1307318ac135f9`.
+The observer recorded empty stderr, no JVM linkage, an empty `PATH`,
+and `RUST_MIN_STACK=8388608`. The generated Cargo regression passed
+with the same stack setting for both implicit and explicit boxing.
 Another observer distinguishes an unpaired UTF-16 unit from the
 replacement character in stored keys and preserves the original unit
 in the duplicate exception text. The UTF-16 observer matched both Java
@@ -545,6 +558,21 @@ list length after exceptions from each of the two searches, and
 the operation order through a duplicate-key exception. Both Java
 references matched all five rows with empty stderr at
 `55d7fdda5b772c9899c5abc1c7ca8e7a7ed166010ed07ff94f7297e232bad94a`.
+
+A second Java observer passes 16 distinct comparable keys with the same
+hash through the pinned graph. Collection calls `compareTo` 59 times.
+Looking up a fresh equal key calls it four more times. The key view
+retains the original reference. Changing its hash makes it unreachable
+until the original hash is restored. Both runs matched four rows with
+empty stderr at
+`4ed7749fc6e58ed75ec769382094441a76fea771275b8edb19d5f7e2b7dbe732`.
+Checked map storage therefore needs both stored insertion hashes and
+the original comparison behavior when a bucket becomes a tree.
+[OpenJDK HashMap](https://github.com/openjdk/jdk19u/blob/master/src/java.base/share/classes/java/util/HashMap.java)
+
+A standalone arena diagnostic reproduced these four rows with the same
+hash and comparison counts. It covers the measured same-class collision
+case and provides a check on the tree layout for the production runtime.
 
 The checked list-query capability now follows the exact lexical
 generic binder and selected forwarding calls. It supplies the existing

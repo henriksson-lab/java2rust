@@ -200,6 +200,36 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         let original = catalogue.selection_for_call_snapshot(site)?;
         Ok(original.map(|original| PreparedCurrentMethodSelection { original }))
     }
+
+    /// The invocation is itself a direct return operand in the current
+    /// method. Its original declared result gives the target-typing context
+    /// independently of the invocation's erased result descriptor.
+    pub(crate) fn original_direct_method_return(
+        &self, owner: &TypeDecl, current: &Expr,
+    ) -> Option<(JavaType, OwnedClassTypeMask)> {
+        let Expr::Call { origin, .. } = current else { return None; };
+        let context @ OriginalExecutableContext::NamedCallable(id) =
+            origin.original_site()?.executable_context() else { return None; };
+        if !self.contains_current_type(owner) { return None; }
+        let Member::Method(method) = owner.members.iter()
+            .find(|member| named_executable_context(member).as_ref() == Some(context))?
+        else { return None; };
+        if !method.body.as_ref()?.statements.iter().any(|stmt| {
+            matches!(stmt, Stmt::Return(Some(value)) if exact_expr_image(value, current))
+        }) {
+            return None;
+        }
+        let original = self.replay.selected_original_method(id)?;
+        if original.owner.source_names != owner.source_names { return None; }
+        let member = original.owner.members.iter().find(|member| {
+            matches!(member, Member::Method(saved) if std::ptr::eq(saved, original.method))
+        })?;
+        let java = &original.method.return_type;
+        let mask = self.replay.member_type_transport_scope(original.unit)?
+            .member_type_transport(original.owner, member, MemberTypePosition::MethodReturn, java)?;
+        Some((java.clone(), mask))
+    }
+
     pub(crate) fn default_super_selection_for_type(&self, owner: &TypeDecl)
         -> Result<Option<crate::original_java_authority::PreparedDefaultSuperSelection<'a>>, String> {
         if owner.members.iter().any(|member| matches!(member, Member::Constructor(_)))

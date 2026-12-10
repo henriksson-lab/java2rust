@@ -2851,7 +2851,7 @@ fn block_has_unhandled_retained_stream(
                                 collect_type_decls(root, &mut owners);
                             }
                             found |= owners.into_iter().any(|owner|
-                                plan.checked_string_integer_collector(node, facts, ctx.representations(), scope, owner));
+                                plan.checked_string_integer_collector(node, facts, ctx.representations(), scope, owner).is_some());
                         }
                     }
                 });

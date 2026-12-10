@@ -35,9 +35,15 @@ fn checked_string_map_collector_keeps_mapper_and_duplicate_errors_in_order() {
         let error = CheckedStringMapCollector::divide(&words).unwrap_err();
         assert!(error.is_instance(&["java.lang.ArithmeticException"]));
         assert_eq!(message(error.get_message()), "/ by zero");
+        let error = CheckedStringMapCollector::scores(&words).unwrap_err();
+        assert!(error.is_instance(&["java.lang.ArithmeticException"]));
+        assert_eq!(message(error.get_message()), "/ by zero");
 
         let words = ["a", "a", "xx"].map(JavaString::fresh);
         let error = CheckedStringMapCollector::divide(&words).unwrap_err();
+        assert!(error.is_instance(&["java.lang.IllegalStateException"]));
+        assert_eq!(message(error.get_message()), "Duplicate key a (attempted merging values -12 and -12)");
+        let error = CheckedStringMapCollector::scores(&words).unwrap_err();
         assert!(error.is_instance(&["java.lang.IllegalStateException"]));
         assert_eq!(message(error.get_message()), "Duplicate key a (attempted merging values -12 and -12)");
 
@@ -46,6 +52,12 @@ fn checked_string_map_collector_keeps_mapper_and_duplicate_errors_in_order() {
         assert_eq!(result[&words[0]].primitive_value(), -12);
         assert_eq!(result[&words[1]].primitive_value(), 12);
         assert!(result.keys().any(|key| key.identity_ptr() == words[0].identity_ptr()));
+        let lengths = CheckedStringMapCollector::lengths(&words).unwrap();
+        assert_eq!(lengths[&words[0]].primitive_value(), 1);
+        assert_eq!(lengths[&words[1]].primitive_value(), 3);
+        let scores = CheckedStringMapCollector::scores(&words).unwrap();
+        assert_eq!(scores[&words[0]].primitive_value(), -12);
+        assert_eq!(scores[&words[1]].primitive_value(), 12);
 
         let words = ["a", "a"].map(JavaString::fresh);
         assert_eq!(message(CheckedStringMapCollector::caught(&words).unwrap()),
