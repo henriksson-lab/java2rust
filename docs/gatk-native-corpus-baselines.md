@@ -936,6 +936,16 @@ and regular library SHA-256 digests were
 `60ffae8dcdfcdaa05a9dae4143414db36fb65c6c40bac13a024a6019ef65d09f`
 and `bf364da873b70819fa5c414c18089da48ae6c8a9020f86eb42f61e4e1c814975`.
 
+The following authenticated replay selects the inherited JDK
+`Iterator.next()` operation using the original call and the retained
+field's Native cursor slot. The exact packet now emits the checked cursor
+call in `advance()`. Its Rust compile error count fell from 37 to 33.
+The reduced seven-row cursor and exact eight-row CompressedDataList
+observers both matched their independent Java 17 runs with empty stderr.
+The CLI and regular library SHA-256 digests were
+`46156c386baab9a85af85f618aebeb6651e8ee62144bcf2e78a2418be5f7bfb0`
+and `97182fec1869ff6fba1699571e8e8a089c931184cbd300649492dd0069c43e3d`.
+
 The CloseableIterator defaults need inherited traversal through that same
 header and a zero-argument checked callback for Stream.close. CloserUtil
 must preserve the IOException-only catch on direct Closeable calls and

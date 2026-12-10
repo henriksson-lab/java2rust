@@ -36034,6 +36034,56 @@ fn initializer_selected_native_static_method(
     }
 }
 
+fn selected_retained_iterator_next(
+    receiver: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> bool {
+    use crate::original_java_authority::{InvocationMode, ReceiverRole};
+    let Some(prepared) = ctx.prepared_original_types else { return false; };
+    if ctx.representations.world_plan().is_jvm()
+        || !crate::native_operation_backend::default_owner("java.util.Iterator", ctx.facts)
+        || !crate::native_operation_backend::default_member("java.util.Iterator", "next", 0, &[], ctx.facts)
+    {
+        return false;
+    }
+    let Some(field) = current_instance_field_shape_with_env(receiver, env, ctx) else {
+        return false;
+    };
+    let physical = rust_type_for_slot_with_facts_and_representations(&field, ctx.facts, ctx.representations);
+    let carrier = match &physical { RustType::Option(inner) => inner.as_ref(), other => other };
+    if !matches!(carrier, RustType::Generic { base, .. } if base == "JavaIterator") {
+        return false;
+    }
+    let Some(owner) = ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+    else { return false; };
+    let Some(body) = ctx.current_method_decl.and_then(|method| method.body.as_ref()) else {
+        return false;
+    };
+    let mut matching_calls = Vec::new();
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        if matches!(expr, Expr::Call { receiver: Some(actual), name, args, .. }
+            if name == "next" && args.is_empty()
+                && crate::original_java_authority::exact_expr_image(actual, receiver))
+        {
+            matching_calls.push(expr.clone());
+        }
+    });
+    let [call] = matching_calls.as_slice() else { return false; };
+    [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+        let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return false; };
+        let Ok(Some(selection)) = scope.method_selection(owner, call) else { return false; };
+        let original = selection.original_selection();
+        original.target_binary_owner() == "java.util.Iterator"
+            && original.target_module() == "java.base" && original.target_origin() == "CLASS"
+            && original.invocation_mode() == InvocationMode::Interface
+            && original.receiver_role() == ReceiverRole::Expression
+            && original.java_name() == "next" && !original.declared_varargs()
+            && original.declared_erasure_descriptor() == "()Ljava/lang/Object;"
+            && original.argument_descriptors().is_empty()
+    })
+}
+
 fn plan_call_expr_with_lower_context<'a>(
     receiver: Option<&'a Expr>,
     name: &'a str,
@@ -36042,6 +36092,14 @@ fn plan_call_expr_with_lower_context<'a>(
     ctx: LowerCtx<'_>,
     env: &ShapeEnv,
 ) -> CallExprPlan<'a> {
+    if name == "next" && args.is_empty()
+        && let Some(receiver) = receiver
+        && selected_retained_iterator_next(receiver, env, ctx)
+    {
+        return CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {
+            receiver, method: NativeJavaInstanceMethod::IteratorNext,
+        });
+    }
     if let Some(target) = native_byte_buffer_static::plan(receiver, name, args, resolved, env, ctx) {
         return CallExprPlan::Target(target);
     }

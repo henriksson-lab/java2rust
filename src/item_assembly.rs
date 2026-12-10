@@ -4941,12 +4941,21 @@ fn expr_java_type(
     fields: &HashMap<String, JavaType>,
     lexical_types: &TypeEnv,
 ) -> Option<JavaType> {
+    let field_type = |field: &str| {
+        fields.get(field).cloned().or_else(|| {
+            let mut matching = fields.iter().filter(|(name, _)| crate::parser::to_snake_case(name) == field);
+            let (_, ty) = matching.next()?;
+            matching.next().is_none().then(|| ty.clone())
+        })
+    };
     match expr {
         Expr::Var(name, _) if lexical_types.local_type(name).is_none() => {
-            fields.get(name.strip_prefix("this.").unwrap_or(name)).cloned()
+            field_type(name.strip_prefix("this.").unwrap_or(name))
         }
-        Expr::FieldAccess(receiver, field, _) if matches!(receiver.as_ref(), Expr::This) => {
-            fields.get(field).cloned()
+        Expr::FieldAccess(receiver, field, _)
+            if matches!(receiver.as_ref(), Expr::This) || matches!(receiver.as_ref(), Expr::Var(name, _) if name == "this") =>
+        {
+            field_type(field)
         }
         _ => None,
     }
