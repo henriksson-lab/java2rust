@@ -87,12 +87,12 @@ fn main() {
         let hash = Murmur3::new(seed);
         for (index, units) in cases.iter().enumerate() {
             let input = JavaLocalCharSequence::from_native(JavaString::from_units(units.to_vec()));
-            let result = hash.hash_unencoded_chars(&input).unwrap();
+            let result = hash.hash_unencoded_chars(Some(&input)).unwrap();
             println!("text={seed},{index},{result}");
         }
         let traced = probe::TracedSequence::new(vec![97, 0xd83d, 0xde00], None);
         let input = JavaLocalCharSequence::from_source(traced.clone());
-        let result = hash.hash_unencoded_chars(&input).unwrap();
+        let result = hash.hash_unencoded_chars(Some(&input)).unwrap();
         println!("sequence={seed},{result},{}", traced.trace());
         for value in [0, -1, i32::MIN, 0x1020_3040] {
             println!("int={seed},{value},{}", hash.hash_int(value));
@@ -104,10 +104,14 @@ fn main() {
     let exception = translated::JavaException::new("IllegalStateException", "stop at charAt(1)");
     let traced = probe::TracedSequence::new(vec![97, 98, 99], Some(exception.clone()));
     let input = JavaLocalCharSequence::from_source(traced.clone());
-    let error = Murmur3::new(0).hash_unencoded_chars(&input).unwrap_err();
+    let error = Murmur3::new(0)
+        .hash_unencoded_chars(Some(&input))
+        .unwrap_err();
     println!(
         "failure={},{}",
         error.reference_identity() == exception.reference_identity(),
         traced.trace()
     );
+    let null = Murmur3::new(0).hash_unencoded_chars(None).unwrap_err();
+    println!("null={}", null.get_class().get_name());
 }

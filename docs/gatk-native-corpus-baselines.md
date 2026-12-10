@@ -160,7 +160,33 @@ out-of-range distances and a source method with the same name. The exact
 Murmur3 packet generated and compiled using a separate opt0 diagnostic build.
 Its Native observer matched all 91 non-null Java rows with empty stderr at
 `8e268d95f1b5f99a048e5b8d71d2c5835d6092a58b6838c2eef18026d580029d`.
-The nullable ABI and final authenticated replay remain open.
+
+A second opt0 diagnostic producer emitted a nullable borrowed CharSequence
+entry and passed the full 92-row replay with empty stderr. The JDK
+NullPointerException is raised at the requested length call. Focused
+contracts also passed for a deferred null dereference, a translated String
+and a translated CharSequence implementation. The exact output is the
+92-row Java digest above. The executable's dependency and linkage audit
+found no production JVM path. The final authenticated replay is pending.
+
+The original javac census has ten declarations and no derived member rows.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `Murmur3` | Emitted source type and final class metadata, with the original Serializable and Object ancestry |
+| `serialVersionUID:J` | Emitted static constant with value 1 for the serialization marker metadata |
+| `seed:I` | Retained signed 32-bit field |
+| `Murmur3(I)V` | Native constructor stores the original seed |
+| `hashUnencodedChars(Ljava/lang/CharSequence;)I` | Checked UTF-16 length and code-unit dispatch, nullable input, and native mix and finalize calls |
+| `hashInt(I)I` | Executable original zero fast path and signed-width mix |
+| `hashLong(J)I` | Executable original zero fast path and low/high word mixing |
+| `mixK1(I)I` | Wrapping products and 32-bit rotate |
+| `mixH1(II)I` | XOR, 32-bit rotate and wrapping affine mix |
+| `fmix(II)I` | Executable unsigned shifts and wrapping avalanche |
+
+Serializable is retained as class metadata. Murmur3 declares no read or
+write hooks. An application that needs Java object-stream compatibility
+must separately include and verify a Native serialization provider.
 
 ## Picard UnsignedTypeUtil
 

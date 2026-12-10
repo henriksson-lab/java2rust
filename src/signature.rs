@@ -19504,14 +19504,14 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
     constraints
 }
 
-// A closed source class can expose an ordinary Java null boundary even
-// without translated calls. Start with the two reference inputs whose
-// dereferences are handled by the existing field and array loop lowering.
+// Closed source entry points can receive Java null even without translated
+// callers. These carriers have checked dereference lowering.
 fn final_source_method_requires_nullable_ingress(
     owner: &TypeDecl,
     method: &MethodDecl,
     param: &Param,
     body_facts: &MethodParamBodyConstraintFacts,
+    facts: &FactSet,
 ) -> bool {
     if owner.kind != TypeKind::Class
         || owner.source_names.is_none()
@@ -19531,6 +19531,19 @@ fn final_source_method_requires_nullable_ingress(
     };
     if lexical_self(&param.ty) {
         return body_facts.field_receiver_read_names.contains(&param.source_name);
+    }
+    if matches!(&param.ty, JavaType::Named { name, args }
+        if args.is_empty() && matches!(name.as_str(), "CharSequence" | "java.lang.CharSequence"))
+        && EffectiveFacts::new(facts).native_sequence_reference_carrier(&param.ty)
+        && crate::native_operation_backend::default_owner("java.lang.CharSequence", facts)
+        && [("length", 0), ("charAt", 1), ("subSequence", 2), ("toString", 0)]
+            .into_iter().all(|(name, arity)| {
+                let indices = [JavaType::Primitive(PrimitiveType::Int), JavaType::Primitive(PrimitiveType::Int)];
+                crate::native_operation_backend::default_member(
+                    "java.lang.CharSequence", name, arity, &indices[..arity], facts)
+            })
+    {
+        return true;
     }
     let JavaType::Array(element) = &param.ty else { return false; };
     if !param.is_varargs() || !(matches!(element.as_ref(), JavaType::Primitive(_)) || lexical_self(element)) {
@@ -22945,7 +22958,7 @@ fn collect_type_signature_constraints(
                         }
                         if let Some(representations) = representations {
                             if !representations.world_plan().is_jvm()
-                                && final_source_method_requires_nullable_ingress(ty, method, param, &param_body_facts)
+                                && final_source_method_requires_nullable_ingress(ty, method, param, &param_body_facts, facts)
                             {
                                 push_unique_signature_constraints(&mut constraints, &[
                                     SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
