@@ -10,14 +10,9 @@ struct JavaDateProcess {
 fn java_date_process() -> &'static JavaDateProcess {
     static PROCESS: std::sync::OnceLock<JavaDateProcess> = std::sync::OnceLock::new();
     PROCESS.get_or_init(|| {
-        use java_date_boot::JavaDateNativeDiscovery;
         let discovery = std::sync::Arc::new(java_date_boot::JavaDateLinuxDiscovery);
-        let properties = java_native_process_properties_if_configured().unwrap_or_else(|| {
-            let properties = java_date_boot::JavaDatePropertyStore::new();
-            let native = discovery.locale_inputs().unwrap_or_else(|error|
-                panic!("unsupported native Java date boot configuration: {error:?}"));
-            properties.initialize_native_properties(&native);
-            properties
+        let properties = java_native_locale_properties().unwrap_or_else(|error| {
+            panic!("unsupported native Java date boot configuration: {error:?}")
         });
         let source = std::sync::Arc::new(java_date_boot::JavaDateBootSource::new(properties.clone(), discovery));
         let timezone = java_date_environment::JavaDateTimezoneDefaults::new(source.clone());

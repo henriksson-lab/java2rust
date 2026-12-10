@@ -67,6 +67,22 @@ impl LocaleDefaults {
             .get_or_insert(candidate)
             .clone()
     }
+    pub fn category_with<E>(
+        &self,
+        category: Category,
+        resolve: impl FnOnce(&Locale) -> Result<Locale, E>,
+    ) -> Result<Locale, E> {
+        if let Some(locale) = self.category_if_initialized(category) {
+            return Ok(locale);
+        }
+        let candidate = resolve(&self.generic());
+        // Honor an installed value even when computing a candidate failed.
+        if let Some(locale) = self.category_if_initialized(category) {
+            return Ok(locale);
+        }
+        Ok(self.initialize_category_if_unset(category, candidate?))
+    }
+
     pub fn set_generic(&self, locale: Option<Locale>) -> Result<(), NullDefault> {
         let locale = locale.ok_or(NullDefault::Locale)?;
         let mut state = self.state.lock().unwrap();
@@ -126,6 +142,32 @@ mod tests {
         drop(defaults);
         assert_eq!(escaped.language(), [116, 114]);
     }
+    #[test]
+    fn lazy_category_lookup_honors_a_reentrant_setter_and_skips_later_resolution() {
+        let defaults = LocaleDefaults::new(Locale::US);
+        let selected = defaults
+            .category_with(Category::Format, |generic| {
+                assert!(generic.java_identity_eq(&Locale::US));
+                defaults
+                    .set_category(Some(Category::Format), Some(Locale::GERMAN))
+                    .unwrap();
+                Err("invalid property")
+            })
+            .unwrap();
+        assert!(selected.java_identity_eq(&Locale::GERMAN));
+        let selected = defaults
+            .category_with::<()>(Category::Format, |_| {
+                panic!("FORMAT is already initialized")
+            })
+            .unwrap();
+        assert!(selected.java_identity_eq(&Locale::GERMAN));
+        assert!(
+            defaults
+                .category_if_initialized(Category::Display)
+                .is_none()
+        );
+    }
+
     #[test]
     fn property_computation_runs_without_guards_and_racing_setter_wins() {
         let defaults = std::sync::Arc::new(LocaleDefaults::new(Locale::US));

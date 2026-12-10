@@ -162,15 +162,9 @@ impl JavaDateEnvironment {
         self.locales.category_if_initialized(category)
     }
     pub fn format_locale_snapshot(&self) -> Result<Locale, JavaDateConfigurationError> {
-        if let Some(locale) = self.locales.category_if_initialized(Category::Format) {
-            return Ok(locale);
-        }
-        let candidate = self.source.format_locale_candidate(&self.locales.generic());
-        if let Some(locale) = self.locales.category_if_initialized(Category::Format) {
-            return Ok(locale);
-        }
-        let candidate = candidate?;
-        Ok(self.locales.initialize_category_if_unset(Category::Format, candidate))
+        self.locales.category_with(Category::Format, |generic| {
+            self.source.format_locale_candidate(generic)
+        })
     }
     pub fn current_default_timezone(&self)
         -> Result<JavaDateZoneSelection, JavaDateConfigurationError>

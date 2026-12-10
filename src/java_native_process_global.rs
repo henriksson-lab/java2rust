@@ -101,6 +101,30 @@ fn java_native_process_properties_if_configured()
     })
 }
 
+/// Date and the Locale consumers share the startup property and default owners.
+fn java_native_locale_properties() -> Result<
+    java_process_locale::JavaProcessProperties<JavaString>,
+    java_process_locale::JavaProcessBootError,
+> {
+    use java_process_locale::{JavaProcessBootError, JavaProcessProperties};
+
+    static FALLBACK: std::sync::OnceLock<
+        Result<JavaProcessProperties<JavaString>, JavaProcessBootError>,
+    > = std::sync::OnceLock::new();
+    if let Some(properties) = java_native_process_properties_if_configured() {
+        return Ok(properties);
+    }
+    FALLBACK
+        .get_or_init(|| {
+            let properties = JavaProcessProperties::new();
+            properties.initialize_native_properties(
+                &java_process_locale_linux::native_locale_inputs()?,
+            );
+            Ok(properties)
+        })
+        .clone()
+}
+
 fn java_native_system_property_read(key: Option<JavaString>) -> Result<Option<JavaString>, JavaException> {
     let key = key.ok_or_else(|| JavaException::new("NullPointerException", "key can't be null"))?;
     if key.units().is_empty() {
