@@ -6,6 +6,7 @@ use crate::original_java_authority::{
     OriginalSelectedTypeOrigin, ReceiverRole,
 };
 use crate::original_string_type_binding::{PreparedConstructorBodyScope, named_executable_context};
+use crate::storage_strategy::{StoragePlacement, effective_storage_placement};
 
 const SUPPLIER: &str = "java.util.function.Supplier";
 const GET: &str = "()Ljava/lang/Object;";
@@ -14,7 +15,71 @@ pub(super) fn seed(
     program: &Program,
     facts: &FactSet,
     prepared: Option<&PreparedOriginalTypeReplay>,
+    representations: &RepresentationPlan,
     constraints: &mut SignatureConstraintState,
+) {
+    for_each_store(program, facts, prepared, |owner, scope, supplier, cache| {
+        let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+        let mut supplier_constraints = vec![SignatureConstraint::NullableValueAtPath(vec![0])];
+        let placement = effective_storage_placement(
+            facts.storage_placement_for(&owner.name),
+            representations.storage_placement_for(&owner.name),
+        );
+        if placement.sync() {
+            supplier_constraints.push(SignatureConstraint::RequiredNativeAllocation(
+                StoragePlacement::new(true, false, true),
+            ));
+        }
+        let forwarded: Vec<_> = owner
+            .members
+            .iter()
+            .filter_map(|member| forwarding_constructor(owner, scope, member, supplier))
+            .collect();
+        if !forwarded.is_empty() {
+            supplier_constraints.push(nullable.clone());
+        }
+        if let Some(slot) = constraints
+            .fields
+            .get_mut(&FieldKey::source_field(owner, supplier))
+        {
+            push_unique_signature_constraints(slot, &supplier_constraints);
+        }
+        if let Some(slot) = constraints
+            .fields
+            .get_mut(&FieldKey::source_field(owner, cache))
+        {
+            push_unique_signature_constraints(slot, &[nullable]);
+        }
+        for (key, param) in forwarded {
+            for requirement in &supplier_constraints {
+                add_constructor_param_constraint(
+                    constraints,
+                    &key,
+                    &param.name,
+                    requirement.clone(),
+                );
+            }
+        }
+    });
+}
+
+pub(super) fn synchronized_owners(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> std::collections::BTreeSet<String> {
+    let mut owners = std::collections::BTreeSet::new();
+    for_each_store(program, facts, prepared, |owner, _, _, _| {
+        owners.insert(owner.name.clone());
+    });
+    owners
+}
+
+fn for_each_store<'a>(
+    program: &'a Program,
+    facts: &FactSet,
+    prepared: Option<&'a PreparedOriginalTypeReplay>,
+    mut visit: impl FnMut(&'a TypeDecl, &PreparedConstructorBodyScope<'a>, &'a FieldDecl, &'a FieldDecl),
 ) {
     let Some(prepared) = prepared else {
         return;
@@ -60,35 +125,7 @@ pub(super) fn seed(
             else {
                 return;
             };
-            let nullable =
-                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
-            let result = SignatureConstraint::NullableValueAtPath(vec![0]);
-            if let Some(slot) = constraints
-                .fields
-                .get_mut(&FieldKey::source_field(owner, supplier))
-            {
-                push_unique_signature_constraints(slot, &[result.clone()]);
-            }
-            if let Some(slot) = constraints
-                .fields
-                .get_mut(&FieldKey::source_field(owner, cache))
-            {
-                push_unique_signature_constraints(slot, &[nullable.clone()]);
-            }
-            for ctor in &owner.members {
-                let Some((key, param)) = forwarding_constructor(owner, &scope, ctor, supplier)
-                else {
-                    continue;
-                };
-                if let Some(slot) = constraints
-                    .fields
-                    .get_mut(&FieldKey::source_field(owner, supplier))
-                {
-                    push_unique_signature_constraints(slot, &[nullable.clone()]);
-                }
-                add_constructor_param_constraint(constraints, &key, &param.name, nullable.clone());
-                add_constructor_param_constraint(constraints, &key, &param.name, result.clone());
-            }
+            visit(owner, &scope, supplier, cache);
         });
     }
 }

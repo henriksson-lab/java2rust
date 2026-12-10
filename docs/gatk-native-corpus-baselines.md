@@ -422,6 +422,40 @@ forwarded null result, and the legacy default method at
 An independent resolver probe verified both an imported Supplier parent
 and a qualified Supplier parent with a sibling interface.
 
+The exact one-file package now generates, compiles, and matches all
+twelve original Java rows with empty stderr at
+`2f9327aba4de3ff8944c5f3d717a5f461667bc4844318ee53e3a0d6d657f78e2`.
+The Native caller runs with an empty PATH, an unusable JAVA_HOME and
+no JVM libraries in its dynamic dependencies. The emitted owning getter
+holds the original Java monitor, retains the Supplier header under a
+short payload loan, and releases that loan before invoking the callback.
+The Native replay covers both reentrant outcomes and two concurrent
+readers. The same producer passed the three-row source-interface
+interop probe and the package regression for concurrent calls and a
+reentrant null result with `RUST_MIN_STACK=8388608`.
+
+All ten explicit original declarations have Native dispositions.
+
+| Source declaration | Native disposition |
+| --- | --- |
+| `Lazy<T>` | Source class metadata and a retained `Arc<Mutex<Lazy<T>>>` allocation for Java calls. |
+| `initializer` | Optional synchronized Supplier with a separately nullable checked result. |
+| `isInitialized` field | Shared state starts false and changes after callback success. |
+| `instance` | Cache stores the original nullable result header. |
+| `Lazy(Supplier)` | Constructor retains the supplied callback or null. |
+| `Lazy.get()` | Executable synchronized getter with checked invocation, retry and reentry. |
+| `Lazy.isInitialized()` | Executable read of the shared initialization flag. |
+| `Lazy$LazyInitializer<T>` | Interface metadata and the instantiated JDK Supplier parent contract. |
+| `LazyInitializer.make()` | Abstract callback declaration with an executable entry for admitted implementors. |
+| `LazyInitializer.get()` | Executable default bridge to the implementor's `make`. |
+
+`Lazy(Supplier)`, `get()` and the legacy default bridge require an
+executable callback implementation. An arbitrary Java Supplier or
+LazyInitializer added after translation has no Native body available
+to those entry points. Deploy a pretranslated implementor or provide
+a compatible checked Native Supplier with the same nullable result
+and exception behavior.
+
 ### Picard GraphUtils
 
 The authenticated crate fails to compile. A Rust Range reaches the checked

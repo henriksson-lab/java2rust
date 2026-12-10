@@ -2698,7 +2698,14 @@ fn solve_signatures_and_provider_storage_impl(
     // rejected by the translation boundary; they confer no executable ABI.
     let mut requirements = emission.and_then(|scope|
         scope.native_constructor_header_requirements(support_program).ok()).unwrap_or_default();
-    let mut reflection_storage_pending = !requirements.is_empty();
+    // The published monitor admits reentrant and concurrent calls. Keep the
+    // original owner in a transferable header so callback execution can occur
+    // outside the payload loan while the Java monitor remains held.
+    for owner in retained_supplier_presence::synchronized_owners(support_program, facts, prepared) {
+        let placement = requirements.entry(owner).or_default();
+        *placement = placement.join(crate::storage_strategy::StoragePlacement::new(true, true, true));
+    }
+    let mut initial_storage_pending = !requirements.is_empty();
     let throwable_owners = crate::source_throwable_authority::plan(support_program, prepared, emission, facts);
     loop {
         let mut solved = solve_signatures_with_source_protocol_context(
@@ -2706,7 +2713,7 @@ fn solve_signatures_and_provider_storage_impl(
         );
         solved.plan.native_contracts.source_throwable_owners = throwable_owners.clone();
         let inventory = &solved.plan.native_contracts;
-        let mut grew = std::mem::take(&mut reflection_storage_pending);
+        let mut grew = std::mem::take(&mut initial_storage_pending);
         for result in &inventory.source_producer_result_domains {
             // Provisional selected bodies request their genuine owner/result
             // headers before physical publication. This is demand, not proof.
@@ -2956,7 +2963,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_checksum_array_parameters(declarations, &mut constraints);
         seed_native_bit_set_parameter_presence(facts, &mut constraints);
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
-        retained_supplier_presence::seed(support_program, facts, prepared, &mut constraints);
+        retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC

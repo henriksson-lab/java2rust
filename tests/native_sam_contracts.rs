@@ -30,8 +30,11 @@ public final class RetainedSupplierPresenceProbe<T> {
 "#;
     let probe = r#"
 mod retained_supplier_probe {
-    use std::{cell::Cell, rc::Rc};
+    use std::sync::{Arc, Barrier, Mutex};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use translated::*;
+
+    type Probe = RetainedSupplierPresenceProbe<JavaString>;
 
     pub fn check() {
         assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
@@ -42,24 +45,39 @@ mod retained_supplier_probe {
         JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().unwrap();
         java_class_initialization_register_current_thread_name("main".into());
 
-        let mut missing = RetainedSupplierPresenceProbe::<JavaString>::new(None);
-        let error = missing.read().unwrap_err();
+        let missing = Arc::new(Mutex::new(Probe::new(None)));
+        let error = Probe::read_with_outer(missing.clone()).unwrap_err();
         assert!(error.is_instance(&["java.lang.NullPointerException"]));
-        assert!(!missing.was_initialized());
+        assert!(!Probe::was_initialized_with_outer(missing));
 
-        let calls = Rc::new(Cell::new(0));
-        let source = Supplier::from_shared_fallible_fn({
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cached = Arc::<Mutex<Probe>>::new_cyclic(|receiver| {
+            let receiver = receiver.clone();
             let calls = calls.clone();
-            move || {
-                calls.set(calls.get() + 1);
+            let source = __JavaSyncSupplier::from_shared_fallible_fn(move || {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    assert!(Probe::read_with_outer(receiver.upgrade().unwrap())?.is_none());
+                }
                 Ok(None)
-            }
+            });
+            Mutex::new(Probe::new(Some(source)))
         });
-        let mut cached = RetainedSupplierPresenceProbe::<JavaString>::new(Some(source));
-        assert!(cached.read().unwrap().is_none());
-        assert!(cached.was_initialized());
-        assert!(cached.read().unwrap().is_none());
-        assert_eq!(calls.get(), 1);
+        let start = Arc::new(Barrier::new(3));
+        let peers = [(), ()].map(|()| {
+            let start = start.clone();
+            let cached = cached.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                assert!(Probe::read_with_outer(cached).unwrap().is_none());
+            })
+        });
+        start.wait();
+        for peer in peers {
+            peer.join().unwrap();
+        }
+        assert!(Probe::was_initialized_with_outer(cached.clone()));
+        assert!(Probe::read_with_outer(cached).unwrap().is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }
 
