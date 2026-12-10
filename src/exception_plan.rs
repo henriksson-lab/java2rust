@@ -83,6 +83,7 @@ pub enum FallibilityReason {
     NativeSpliteratorCallThrow,
     NativeChecksumCallThrow,
     NativePublicMethodReflectionThrow,
+    NativeMonitorWaitThrow,
     NativeNumericTextThrow,
     /// Compiler-provided enum lookup rejects unknown names and null inputs.
     EnumLookupThrow,
@@ -823,6 +824,33 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.returns_result = true;
         if !entry.reasons.contains(&FallibilityReason::NativeThrowableVirtualTextThrow) {
             entry.reasons.push(FallibilityReason::NativeThrowableVirtualTextThrow);
+        }
+    }
+    if prepared.is_some() && !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
+            crate::native_monitor_call::is_original_wait(expr, prepared, facts)
+        };
+        let effect = ExpressionEffect {
+            expression: &expression,
+            handles: &|types| catches_intrinsic_exception(types, "InterruptedException"),
+            learn: None,
+        };
+        for declaration in crate::original_java_authority::source_declaration_sites(program) {
+            let owner = declaration.owner();
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                if crate::native_monitor_call::method_waits(method, prepared, facts)
+                    && method.body.as_ref().is_some_and(|body| {
+                        block_has_unhandled_expression_effect(
+                            body, &crate::expr_shape::ShapeEnv::new(), &effect,
+                        )
+                    })
+                {
+                    let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::NativeMonitorWaitThrow);
+                }
+            }
         }
     }
     if prepared.is_some() && !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {

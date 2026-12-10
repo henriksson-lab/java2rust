@@ -1181,16 +1181,36 @@ The original oracle also checks a waiting writer and an interrupted
 reader. Its two eight-row runs match at
 `166484f7702a2b36b504cc6bc2b97dfc866bf54bea659e7a1c630106e2ccf40a`.
 
-The emitted receiver uses a local array and exclusive methods, so a peer
-cannot enter the same instance while an operation waits. The Native
-translation needs one shared instance with both its monitor and buffer
-state. End payload loans before waiting and reacquire state after the
-monitor is reacquired. The monitor needs separate entry and Java wait
-sets, interruption tied to the registered thread, and checked delivery of
-`InterruptedException` to the translated `PicardException` handler.
-The eventual Native caller must observe actual wait registration before
-releasing or interrupting the worker. Array access also needs checked
-Java null and bounds behavior at the original call sites.
+The baseline held an exclusive borrow of the buffer throughout each
+method. The repaired translation retains one shared owner for the buffer
+state and monitor. A waiting method releases its payload loan and the
+monitor's full reentrant depth before sleeping. It reacquires the monitor
+before it examines state or delivers `InterruptedException` to the
+original `PicardException` handler. Monitor entry and wait notifications
+use separate queues. Checked primitive array copying retains the caller's
+array identity across the wait and checks null and bounds before copying.
+The checked failures preserve the Java exception classes. The copy
+runtime supplies no OpenJDK-specific bounds diagnostic text.
+
+Both pinned production files generated and compiled on the normal Native
+CLI at `60a254a7fd1621a11ce278c5577f7c1bcba7b4c4295fda49bece085c8e9b65ba`
+with regular library
+`7add7ca797dc1dc3b3489fae3061cde9c7630a080b73164d4fc217b610ca5b38`.
+The Native observer matched both eight-row Java 17 runs with empty stderr.
+It also confirmed that a waiting writer sees a mutation to the caller's
+array and that null and bounds failures leave the destination unchanged.
+The caller uses the Native thread handle to observe wait registration
+before it releases the writer or interrupts the reader. Both producer
+roles and the pinned inputs matched before and after the runs.
+The same build also matched the ten PeekableIterator rows and the eight
+CompressedDataList rows with empty stderr.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `CircularByteBuffer` and its constructor | Executable shared owner and constructor |
+| `bytes`, `capacity`, `nextWritePos`, `bytesAvailableToWrite`, `nextReadPos`, `bytesAvailableToRead`, `closed` | Retained buffer and instance fields |
+| `write`, `read`, `close`, `isClosed`, `getCapacity`, `getBytesAvailableToRead` | Executable instance methods on the shared owner |
+| `PicardException` and both constructors | Executable Native throwable and constructors, retaining the original cause |
 
 ### HTSJDK DateParser
 

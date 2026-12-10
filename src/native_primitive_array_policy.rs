@@ -89,7 +89,7 @@ impl NativePrimitiveArrayPolicy {
         policy
     }
 
-    fn select_type(&mut self, ty: &JavaType) {
+    pub(crate) fn select_type(&mut self, ty: &JavaType) {
         if let Some(descriptor) = descriptor(ty) { self.descriptors.insert(descriptor); }
     }
 

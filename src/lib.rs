@@ -82,6 +82,7 @@ mod original_binder_body_scopes;
 mod original_string_type_binding;
 mod native_jdk_string;
 mod native_operation_backend;
+mod native_monitor_call;
 mod native_map_object_query;
 mod native_checked_hash_map_field;
 mod native_checked_map_key_tree;
@@ -1853,9 +1854,17 @@ fn build_batch_translation_context_with_world(
     // type-aware discovery of Java String reference comparisons.
     semantic.facts.java_string_identity_representation |=
         external_facts.java_string_identity_representation;
+    let mut native_storage_requirements =
+        native_header_requirements.as_ref().cloned().unwrap_or_default();
+    if !world.is_jvm() {
+        native_monitor_call::extend_storage_requirements(
+            &support_program, source_symbols.prepared_original_type_replay(),
+            &semantic.facts, &mut native_storage_requirements,
+        );
+    }
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &support_program, &semantic.usage, &resolved_context.facts,
-        &native_header_requirements.as_ref().cloned().unwrap_or_default(), &[],
+        &native_storage_requirements, &[],
     );
     timings.global_semantic_ms = semantic_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -1880,6 +1889,10 @@ fn build_batch_translation_context_with_world(
             source_symbols.current_prepared_source_aliases(&support_program).as_ref(),
         );
     representations = representations.with_world_plan(world.clone());
+    native_monitor_call::require_canonical_array_arguments(
+        &support_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations,
+    );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     timings.global_representation_ms = representation_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -2475,13 +2488,22 @@ fn translate_parsed_source_with_context(
     // *every* place that renders a type, or a struct field and a parameter of
     // the same Java type get different Rust spellings and the output does not
     // compile. The fact set is the only thing all of them already have.
+    let mut native_header_requirements = native_header_requirements.unwrap_or_default();
+    native_monitor_call::extend_storage_requirements(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut native_header_requirements,
+    );
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &semantic_program, &semantic.usage, &semantic_resolved_facts,
-        &native_header_requirements.unwrap_or_default(), &[],
+        &native_header_requirements, &[],
     );
     let mut representations = representation::plan_representations_with_prepared_source_aliases(
         &semantic_program, &semantic.facts,
         source_symbols.current_prepared_source_aliases(&semantic_program).as_ref(),
+    );
+    native_monitor_call::require_canonical_array_arguments(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations,
     );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let empty_summary_program = Program::default();

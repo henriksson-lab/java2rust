@@ -23523,58 +23523,7 @@ impl BufferedReader {
 /// separately from translated object fields, making nested acquisition by the
 /// owning thread reentrant and releasing the acquisition through RAII.
 pub(crate) fn java_monitor_support_item() -> crate::rust_ir::RustItem {
-    crate::rust_ir::RustItem::Raw(
-        r#"#[derive(Default)]
-pub struct JavaMonitorState { owner: Option<std::thread::ThreadId>, depth: usize }
-pub struct JavaMonitor { state: std::sync::Mutex<JavaMonitorState>, changed: std::sync::Condvar }
-impl Default for JavaMonitor { fn default() -> Self { Self::new() } }
-// A monitor is runtime metadata, not part of an object's Java value.  Generated
-// source structs may derive these traits, so make an embedded `Arc<JavaMonitor>`
-// observationally neutral for those derives.  Object identity is represented by
-// the surrounding source-object handle, never by its monitor.
-impl std::fmt::Debug for JavaMonitor { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("JavaMonitor") } }
-impl PartialEq for JavaMonitor { fn eq(&self, _other: &Self) -> bool { true } }
-impl Eq for JavaMonitor {}
-impl std::hash::Hash for JavaMonitor { fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {} }
-impl JavaMonitor {
-    pub const fn new() -> Self { Self { state: std::sync::Mutex::new(JavaMonitorState { owner: None, depth: 0 }), changed: std::sync::Condvar::new() } }
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, JavaMonitorState> { self.state.lock().unwrap_or_else(|p| p.into_inner()) }
-    pub fn enter(&self) -> JavaMonitorGuard<'_> {
-        let current = std::thread::current().id(); let mut state = self.lock_state();
-        while state.owner.is_some_and(|owner| owner != current) { state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner()); }
-        state.owner = Some(current); state.depth += 1; JavaMonitorGuard { monitor: self, active: true }
-    }
-    fn notify_one(&self) { self.changed.notify_one(); }
-    fn notify_all(&self) { self.changed.notify_all(); }
-}
-pub struct JavaMonitorGuard<'a> { monitor: &'a JavaMonitor, active: bool }
-impl JavaMonitorGuard<'_> {
-    fn assert_owner(&self, state: &JavaMonitorState) { assert!(self.active && state.owner == Some(std::thread::current().id()), "Java monitor operation without ownership"); }
-    pub fn wait(&self) {
-        let current = std::thread::current().id(); let mut state = self.monitor.lock_state(); self.assert_owner(&state);
-        let depth = state.depth; state.owner = None; state.depth = 0; self.monitor.changed.notify_all();
-        state = self.monitor.changed.wait(state).unwrap_or_else(|p| p.into_inner());
-        while state.owner.is_some_and(|owner| owner != current) { state = self.monitor.changed.wait(state).unwrap_or_else(|p| p.into_inner()); }
-        state.owner = Some(current); state.depth = depth;
-    }
-    pub fn wait_millis(&self, millis: i64) {
-        assert!(millis >= 0, "Java Object.wait timeout must be non-negative");
-        if millis == 0 { self.wait(); return; }
-        let current = std::thread::current().id(); let mut state = self.monitor.lock_state(); self.assert_owner(&state);
-        let depth = state.depth; state.owner = None; state.depth = 0; self.monitor.changed.notify_all();
-        let timeout = std::time::Duration::from_millis(millis as u64);
-        state = self.monitor.changed.wait_timeout(state, timeout).unwrap_or_else(|p| p.into_inner()).0;
-        while state.owner.is_some_and(|owner| owner != current) { state = self.monitor.changed.wait(state).unwrap_or_else(|p| p.into_inner()); }
-        state.owner = Some(current); state.depth = depth;
-    }
-    pub fn notify(&self) { let state = self.monitor.lock_state(); self.assert_owner(&state); drop(state); self.monitor.notify_one(); }
-    pub fn notify_all(&self) { let state = self.monitor.lock_state(); self.assert_owner(&state); drop(state); self.monitor.notify_all(); }
-}
-impl Drop for JavaMonitorGuard<'_> {
-    fn drop(&mut self) { if !self.active { return; } let mut state = self.monitor.lock_state(); self.assert_owner(&state); state.depth -= 1; if state.depth == 0 { state.owner = None; self.monitor.changed.notify_all(); } self.active = false; }
-}
-"#.to_string(),
-    )
+    crate::rust_ir::RustItem::Raw(include_str!("java_monitor.rs").into())
 }
 
 pub(crate) fn java_string_format_support_item(facts: &FactSet) -> crate::rust_ir::RustItem {

@@ -2469,6 +2469,12 @@ impl RepresentationPlan {
         self.canonical_primitive_arrays.allocation(ty)
     }
 
+    pub(crate) fn require_canonical_native_primitive_array(&mut self, ty: &JavaType) {
+        if !self.world_plan.is_jvm() {
+            self.canonical_primitive_arrays.select_type(ty);
+        }
+    }
+
     pub(crate) fn canonical_native_primitive_array_descriptor(&self, descriptor: &str) -> bool {
         !self.world_plan.is_jvm() && self.canonical_primitive_arrays.contains_descriptor(descriptor)
     }

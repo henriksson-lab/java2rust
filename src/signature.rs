@@ -2986,6 +2986,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
+        seed_monitored_primitive_array_presence(support_program, facts, prepared, &mut constraints);
         seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
@@ -3778,6 +3779,32 @@ fn seed_source_interface_cursor_defaults(
         }
     }
     constraints.source_interface_cursors = cursors;
+}
+
+fn seed_monitored_primitive_array_presence(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
+    else { return; };
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if !crate::native_monitor_call::method_waits(method, Some(prepared), facts) {
+                continue;
+            }
+            let key = MethodKey::source_method(owner, method);
+            for parameter in &method.params {
+                if crate::native_primitive_array_policy::descriptor(&parameter.ty).is_some() {
+                    add_method_param_constraint(constraints, &key, &parameter.name,
+                        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+                }
+            }
+        }
+    }
 }
 
 fn seed_reflective_void_return_presence(

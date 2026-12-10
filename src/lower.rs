@@ -8,6 +8,8 @@ mod native_public_method;
 mod native_closeable;
 #[path = "lower_iterator_object.rs"]
 mod iterator_object;
+#[path = "lower_sync_primitive_arraycopy.rs"]
+mod sync_primitive_arraycopy;
 #[path = "lower_native_coder_values.rs"]
 mod native_coder_values;
 #[path = "lower_native_charset_coders.rs"]
@@ -1853,6 +1855,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeIteratorObject) {
         file.items.push(RustItem::Raw(include_str!("java_iterator_original_object.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::SyncPrimitiveArrayCopy) {
+        file.items.push(RustItem::Raw(include_str!("java_sync_primitive_arraycopy.rs").into()));
     }
     if uses_character_reference_runtime {
         file.items.push(RustItem::Raw(include_str!("java_boxed_character.rs").to_string()));
@@ -20148,7 +20153,10 @@ fn outer_this_handle_method_companion(
         ..ctx
     };
     let mut companion = lower_method(program, ty, method, companion_ctx);
-    let companion_requires_outer_handle = companion.body != function.body;
+    let companion_requires_outer_handle = companion.body != function.body
+        || crate::native_monitor_call::method_waits(
+            method, ctx.prepared_original_types, ctx.facts,
+        );
     if !companion_requires_outer_handle
         && !source_method_body_is_receiver_independent(ty, method, ctx)
         && shared_guard_delegation_is_safe(ty, method, function.receiver, ctx)
@@ -42447,6 +42455,9 @@ fn lower_expr_with_refinements(
     if let Some((value, _)) = native_closeable::lower(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some(value) = sync_primitive_arraycopy::lower(expr, env, ctx, refinements) {
+        return value;
+    }
 
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return value;
@@ -43372,6 +43383,7 @@ fn lower_call_expr_variant_with_refinements(
                 return expr;
             }
             if let Some(expr) = lower_active_synchronized_monitor_operation(
+                expr,
                 receiver.as_deref(),
                 name,
                 args,
@@ -48070,6 +48082,7 @@ fn super_ready_uses_platform_reader_model(resolved: Option<&ResolvedCall>, ctx: 
 /// by an instance synchronized method.  The guard owns an Arc clone, so this
 /// remains valid across nested synchronized calls and Rust early returns.
 fn lower_active_synchronized_monitor_operation(
+    expression: &Expr,
     receiver: Option<&Expr>,
     name: &str,
     args: &[Expr],
@@ -48087,6 +48100,28 @@ fn lower_active_synchronized_monitor_operation(
     }) || !receiver.is_none_or(is_this_receiver_expr)
     {
         return None;
+    }
+    if ctx.current_method_decl
+        .is_some_and(crate::native_monitor_call::synchronized_instance_method)
+        && crate::native_monitor_call::is_original_wait(expression, ctx.prepared_original_types, ctx.facts)
+        && let Some(prepared) = ctx.prepared_original_types
+        && let Some(owner) = ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+        && [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+            prepared.constructor_body_scope(program).ok().flatten().is_some_and(|scope| {
+                scope.method_selection(owner, expression).ok().flatten().is_some_and(|current| {
+                    crate::native_monitor_call::is_wait_selection(current.original_selection(), ctx.facts)
+                })
+            })
+        })
+    {
+        let value = RustExpr::raw_leaf(
+            "__java_monitor_guard.wait_result().map_err(|error| match error { \
+             JavaMonitorWaitError::Interrupted => JavaException::from_open_cause_constructor(\
+                \"java.lang.InterruptedException\", None), \
+             JavaMonitorWaitError::InvalidTimeout => unreachable!(\"Object.wait() has no timeout argument\"), \
+            })",
+        );
+        return Some(apply_result_value_policy_from_ctx(value, ctx));
     }
     let (method, arguments) = match (name, args) {
         ("wait", []) => ("wait", Vec::new()),
@@ -75649,6 +75684,7 @@ fn source_method_transitively_needs_outer_handle(
         native_receiver_needs_owner |= native_charset_coders::current_receiver_needs_owner(expr, method_owner, ctx);
     });
     let direct = captures_receiver
+        || crate::native_monitor_call::method_waits(method, ctx.prepared_original_types, ctx.facts)
         || default_equals_needs_identity
         || native_receiver_needs_owner
         || (if receiver_mutation_requires_handle {
