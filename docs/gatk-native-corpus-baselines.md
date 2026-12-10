@@ -807,6 +807,18 @@ Reading the counts after sorting also needs a checked Object key query
 on this packet's backing map that preserves the snapshot's reference
 headers.
 
+A reduced two-file package now translates a private final `Map<K,Integer>`
+initialized by the original no-argument `HashMap` constructor. Field reads,
+returns and cross-file aliases retain the same map allocation. Only the
+methods that run checked key operations or call those methods acquire the
+checked key bound. Its two Native rows match both Java 17 runs with empty
+stderr at `63b288f96688d73d9d68fad0315bc9e821a69a03771428414c97c6d6e013cd47`.
+The additional `getOrDefault` case uses a generic local alias and keeps a
+stored null distinct from a missing key. All three rows match at
+`38b3cd84c9f9c319a1f710caa7ecdb4539276796b0031ec6837baf3650e1657e`.
+The pinned protected field and its sorted-key cursor still need their own
+translation.
+
 | Original declaration | Current disposition |
 | --- | --- |
 | `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |

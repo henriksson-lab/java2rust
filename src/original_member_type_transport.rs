@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberTypePosition {
+    Field,
     MethodReturn,
     MethodParameter(usize),
     ConstructorParameter(usize),
@@ -73,6 +74,7 @@ pub(super) struct MemberTypeTransports {
 
 fn member_id(member: &Member) -> Option<&OriginalDeclarationId> {
     let (context, span, kind) = match member {
+        Member::Field(field) => return Some(field.original_type_use.as_ref()?.declaration()),
         Member::Method(m) => (
             m.original_type_context.as_ref()?,
             m.span,
@@ -89,6 +91,7 @@ fn member_id(member: &Member) -> Option<&OriginalDeclarationId> {
 }
 fn slot(member: &Member, position: MemberTypePosition) -> Option<&JavaType> {
     match (member, position) {
+        (Member::Field(field), MemberTypePosition::Field) => Some(&field.ty),
         (Member::Method(m), MemberTypePosition::MethodReturn) => Some(&m.return_type),
         (Member::Method(m), MemberTypePosition::MethodParameter(i)) => Some(&m.params.get(i)?.ty),
         (Member::Constructor(c), MemberTypePosition::ConstructorParameter(i)) => {
@@ -172,6 +175,14 @@ pub(super) fn capture(
                     });
                 };
                 match member {
+                    Member::Field(field)
+                        if field.modifiers.contains(&Modifier::Private)
+                            && field.modifiers.contains(&Modifier::Final)
+                            && !field.modifiers.contains(&Modifier::Static)
+                            && matches!(&field.ty, JavaType::Named { args, .. } if args.len() == 2) =>
+                    {
+                        add(MemberTypePosition::Field, unit.field(field));
+                    }
                     Member::Method(m) => {
                         add(MemberTypePosition::MethodReturn, unit.method_return(m));
                         for i in 0..m.params.len() {

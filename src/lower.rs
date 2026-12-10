@@ -13406,7 +13406,7 @@ fn wrap_live_native_map_field_value(
     ctx: LowerCtx,
 ) -> RustExpr {
     if signature_field_shape_for_type_aliases(ctx.signatures, &owner.name, field_name)
-        .is_some_and(|shape| shape.native_allocation.shared())
+        .is_some_and(|shape| shape.native_allocation.shared() || shape.view == ViewShape::CheckedHashMap)
     {
         // The solved allocation payload already selects its equality carrier.
         // A value-level From adapter must not wrap the physical handle.
@@ -24076,7 +24076,7 @@ fn wrap_java_semantic_hash_field_assignment_value_if_needed(
         env,
         ctx.expr_shape_context(),
     )
-    .is_some_and(|shape| shape.native_allocation.shared())
+    .is_some_and(|shape| shape.native_allocation.shared() || shape.view == ViewShape::CheckedHashMap)
     {
         return lowered;
     }
@@ -57722,6 +57722,24 @@ fn lower_map_get_primitive_arithmetic_operand_info(
     let native_wrapper = crate::effective_facts::EffectiveFacts::new(ctx.facts)
         .native_boxed_number_primitive(&value_ty).is_some();
     let value_ty = map_get_arithmetic_primitive_value_type(value_ty)?;
+    if let Some((value, actual)) = checked_hash_map::lower(expr, env, ctx, refinements) {
+        let value = if actual.optional_element_type().is_some() {
+            unwrap_required_java_value(value, ctx)
+        } else {
+            value
+        };
+        let value = if native_wrapper {
+            receiver_method_call_projection_exact(value, "primitive_value", vec![])
+        } else {
+            value
+        };
+        let lowered = RustExpr::shaped_as(
+            RustExprShape::ResultPropagated,
+            Some(RustSlotShape::for_storage(value_ty.clone())),
+            value,
+        );
+        return Some(MapGetPrimitiveArithmeticOperand { lowered, value_ty });
+    }
     let plan =
         plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env);
     let CallExprPlan::Target(
@@ -98847,6 +98865,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = checked_hash_map::lower_field_birth(expr, &slot, ctx) {
+        return value;
+    }
     if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
         return value;
     }
@@ -113910,6 +113931,7 @@ fn lower_map_get_or_default_with_actual(
         plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
     else { return None; };
     let parent = physical_call_value_shape(receiver, env, ctx);
+    if parent.view == ViewShape::CheckedHashMap { return None; }
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     effective.retained_native_map_kind(&parent.java_ty)?;
     if !map_default_receiver_is_default(&parent.java_ty, env, ctx) { return None; }
@@ -124189,6 +124211,9 @@ fn lower_map_get_call_expr_for_slot(
     };
     if name != "get" || args.len() != 1 {
         return None;
+    }
+    if let Some((value, actual)) = checked_hash_map::lower(expr, env, ctx, refinements) {
+        return Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts));
     }
     let receiver = receiver.as_deref()?;
     let plan =

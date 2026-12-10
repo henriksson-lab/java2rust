@@ -83,6 +83,7 @@ mod original_string_type_binding;
 mod native_jdk_string;
 mod native_operation_backend;
 mod native_map_object_query;
+mod native_checked_hash_map_field;
 mod native_reference_array_sort;
 mod native_throwable_constructor_operation;
 mod native_charset_constructor_effect;

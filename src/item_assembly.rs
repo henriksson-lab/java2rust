@@ -4824,7 +4824,7 @@ fn rust_clone_shields_arguments(ty: &RustType) -> bool {
                     rust_clone_shields_arguments(&rust_type_arg_projection_or_raw(inner))
                 })
         }
-        RustType::Generic { base, args } if unconditional_clone_carrier(base) => args.len() == 1,
+        RustType::Generic { base, args } if unconditional_clone_carrier(base, args.len()) => true,
         RustType::Generic { base, args } if matches!(base.as_str(), "Box" | "std::boxed::Box") => {
             matches!(args.as_slice(), [RustType::DynTrait(name)] if raw_dyn_trait_supports_box_clone_adapter(name))
         }
@@ -4836,18 +4836,22 @@ fn rust_clone_shields_arguments(ty: &RustType) -> bool {
     }
 }
 
-fn unconditional_clone_carrier(base: &str) -> bool {
-    matches!(
-        base,
-        "std::rc::Rc"
+fn unconditional_clone_carrier(base: &str, arity: usize) -> bool {
+    match (base, arity) {
+        (
+            "std::rc::Rc"
             | "Rc"
             | "std::sync::Arc"
             | "Arc"
             | "std::marker::PhantomData"
             | "PhantomData"
             | "JavaListView"
-            | "JavaClass"
-    )
+            | "JavaClass",
+            1,
+        )
+        | ("JavaCheckedHashMap", 2) => true,
+        _ => false,
+    }
 }
 
 fn rust_clone_requires_parameter(ty: &RustType, type_param: &str) -> bool {
@@ -4867,11 +4871,7 @@ fn rust_clone_requires_parameter(ty: &RustType, type_param: &str) -> bool {
                 rust_clone_requires_parameter(&parsed, type_param)
             }
         }
-        RustType::Generic { base, args }
-            if unconditional_clone_carrier(base) && args.len() == 1 =>
-        {
-            false
-        }
+        RustType::Generic { base, args } if unconditional_clone_carrier(base, args.len()) => false,
         RustType::Generic { base, args }
             if matches!(base.as_str(), "Box" | "std::boxed::Box")
                 && matches!(args.as_slice(), [RustType::DynTrait(name)] if raw_dyn_trait_supports_box_clone_adapter(name)) =>
@@ -5382,6 +5382,11 @@ fn function_type_params_with_clone_cache(
             && context.signatures.requires_generic_list_query(owner, method, name)
         {
             bounds.push("JavaListQueryReference".to_owned());
+        }
+        if let (Some(owner), Some(method), Some(context)) = (owner, method, cache.storage_context)
+            && context.signatures.requires_generic_checked_map_key(owner, method, name)
+        {
+            bounds.push("JavaCheckedHashMapKey".to_owned());
         }
         let needs_any = {
             let mut memo = cache.search.borrow_mut();
@@ -9884,14 +9889,9 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
             }) {
                 bounds.push("JavaListQueryReference");
             }
-            if cache.storage_context.and_then(|context| {
-                let result = context.signatures.method_signature(ty, method)?.return_shape()?;
-                (result.view == crate::slot_shape::ViewShape::CheckedHashMap)
-                    .then(|| crate::slot_shape::RustSlotShape::native_child_type_at_path(&result.java_ty, &[0]))
-                    .flatten()
-            }).is_some_and(|key| matches!(crate::types::without_nullable(&key),
-                JavaType::Named { name, args } if name == type_param && args.is_empty()))
-            {
+            if cache.storage_context.is_some_and(|context| {
+                context.signatures.requires_generic_checked_map_key(ty, method, type_param)
+            }) {
                 bounds.push("JavaCheckedHashMapKey");
             }
             for (capability, bound) in [
@@ -11870,6 +11870,9 @@ fn rust_type_for_instance_field(
     representations: Option<&RepresentationPlan>,
 ) -> RustType {
     let rust_ty = rust_type_for_slot_maybe_with_representations(shape, facts, representations);
+    if shape.view == crate::slot_shape::ViewShape::CheckedHashMap {
+        return rust_ty;
+    }
     let rust_ty = if let Some(semantic_base) =
         java_semantic_hash_collection_for_source_field(owner, field_name)
     {
@@ -12527,7 +12530,7 @@ fn rust_type_supports_struct_derive_clone(
                 visiting,
             )
         }
-        RustType::Generic { base, args } if unconditional_clone_carrier(base) => args.len() == 1,
+        RustType::Generic { base, args } if unconditional_clone_carrier(base, args.len()) => true,
         RustType::Tuple(items) => items.iter().all(|item| {
             rust_type_supports_struct_derive_clone(
                 item,

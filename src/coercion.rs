@@ -10140,6 +10140,14 @@ pub(crate) fn clone_native_allocation_reference_for_evaluation(
     value: RustExpr,
     shape: &RustSlotShape,
 ) -> RustExpr {
+    if shape.view == ViewShape::CheckedHashMap {
+        return RustExpr::shaped(
+            RustExprShape::OwnedRecovery,
+            clone_reference_carrier_for_evaluation(
+                value, shape, RustExpr::path(["JavaCheckedHashMap", "clone"]),
+            ),
+        );
+    }
     // Rc::clone/Arc::clone can still be ambiguous when Java interfaces bring
     // a method named `clone` into scope. Qualify the Rust trait and handle
     // type: plain Clone::clone could clone an extra reference layer instead

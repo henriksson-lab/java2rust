@@ -3279,6 +3279,7 @@ fn block_has_unhandled_retained_native_effect(
                     {
                         found = match thrown {
                             "Throwable" => matches!(method, NativeCollectionMethod::MapGet
+                                | NativeCollectionMethod::MapGetOrDefault
                                 | NativeCollectionMethod::MapContainsKey | NativeCollectionMethod::MapInsert),
                             "NullPointerException" => shape.optional_element_type().is_some(),
                             _ => false,

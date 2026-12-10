@@ -1,6 +1,38 @@
 //! Calls on a published checked HashMap keep its own reference header.
 use super::*;
 
+pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    if target.view != ViewShape::CheckedHashMap || !matches!(expr, Expr::New { .. }) {
+        return None;
+    }
+    let (owner, field) = ctx.current_field_initializer?;
+    let proved = !target.native_allocation.sync()
+        && ctx.source_emission.contains_declaration(owner)
+        && current_field_initializer_origin_is_valid(owner, field, ctx)
+        && field.initializer.as_ref().is_some_and(|root| {
+            crate::original_java_authority::exact_expr_image(root, expr)
+        })
+        && ctx.prepared_original_types.is_some_and(|prepared| {
+            [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+                prepared.constructor_body_scope(program).ok().flatten().is_some_and(|scope| {
+                    crate::native_checked_hash_map_field::selected(owner, field, prepared, &scope, ctx.facts)
+                        .is_some()
+                })
+            })
+        });
+    if !proved {
+        return Some(crate::unsupported::compile_error_expr(
+            "checked HashMap field requires its authenticated current allocation",
+        ));
+    }
+    let value = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "new"]), Vec::new());
+    let need = crate::runtime_support::RuntimeNeeds::one(
+        crate::runtime_support::RuntimeNeed::NativeCheckedHashMap,
+    );
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), need.preserve(value)))
+}
+
 pub(super) fn lower(
     expr: &Expr,
     env: &ShapeEnv,
@@ -51,6 +83,7 @@ pub(super) fn lower(
     };
     let (mut endpoint, checked) = match method {
         NativeCollectionMethod::MapGet => ("get_result", true),
+        NativeCollectionMethod::MapGetOrDefault => ("get_or_default_result", true),
         NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
         NativeCollectionMethod::MapInsert => ("put_result", true),
         NativeCollectionMethod::Len => ("len", false),
@@ -130,7 +163,9 @@ pub(super) fn lower(
         let value = lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx);
         statements.push(ordered_assignment_let_stmt(&argument_name, value));
         let argument = RustExpr::Var(argument_name);
-        lowered.push(if method == NativeCollectionMethod::MapInsert {
+        lowered.push(if method == NativeCollectionMethod::MapInsert
+            || method == NativeCollectionMethod::MapGetOrDefault && index == 1
+        {
             argument
         } else {
             force_shared_borrow_projection(argument)
@@ -151,6 +186,11 @@ pub(super) fn lower(
         call
     };
     let (call, result) = match method {
+        NativeCollectionMethod::MapGetOrDefault => {
+            let mut value = native_collection_child_result_shape(&parent, 1, ctx)?;
+            value.ownership = OwnershipShape::Owned;
+            (call, value)
+        }
         NativeCollectionMethod::MapGet | NativeCollectionMethod::MapInsert => {
             let mut value = native_collection_child_result_shape(&parent, 1, ctx)?;
             value.ownership = OwnershipShape::Owned;

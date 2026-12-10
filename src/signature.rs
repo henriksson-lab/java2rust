@@ -84,6 +84,7 @@ pub struct SignaturePlan {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     generic_list_queries: HashMap<MethodKey, std::collections::BTreeSet<String>>,
+    generic_checked_map_keys: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
@@ -1891,6 +1892,7 @@ pub struct SignatureConstraintState {
     field_java_types: HashMap<FieldKey, JavaType>,
     field_initializer_locals: HashMap<FieldKey, Vec<LocalConstraintSet>>,
     methods: HashMap<MethodKey, MethodConstraintSet>,
+    checked_map_collector_keys: HashMap<MethodKey, String>,
     constructors: HashMap<ConstructorKey, ConstructorConstraintSet>,
     fields: HashMap<FieldKey, Vec<SignatureConstraint>>,
     generic_binders: HashMap<(JavaOwnerKey, usize), Vec<SignatureConstraint>>,
@@ -2966,6 +2968,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
+        seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3508,10 +3511,43 @@ fn seed_checked_hash_map_returns(
                 Some(crate::stream::CheckedIntegerCollector::Object(_))) {
                 continue;
             }
-            let Some(set) = constraints.methods.get_mut(&MethodKey::source_method(owner, method)) else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            let Some(set) = constraints.methods.get_mut(&key) else { continue; };
             push_unique_signature_constraints(&mut set.return_constraints, &[
                 SignatureConstraint::RequiredView(ViewShape::CheckedHashMap),
                 SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+            ]);
+            if let Some(JavaType::Named { name, args }) =
+                RustSlotShape::native_child_type_at_path(&method.return_type, &[0])
+                && args.is_empty() && owner.type_params.contains(&name)
+            {
+                constraints.checked_map_collector_keys.insert(key, name);
+            }
+        }
+    }
+}
+
+fn seed_checked_hash_map_fields(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+        for member in &owner.members {
+            let Member::Field(field) = member else { continue; };
+            if crate::native_checked_hash_map_field::selected(owner, field, prepared, &scope, facts).is_none() {
+                continue;
+            }
+            let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field))
+            else { continue; };
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::RequiredView(ViewShape::CheckedHashMap),
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                SignatureConstraint::NullableMapKey,
+                SignatureConstraint::NullableValueAtPath(vec![1]),
             ]);
         }
     }
@@ -15267,8 +15303,8 @@ fn build_signature_plan_from_constraints(
     method_generic_projection::publish_erased_slots(program,support_program,representations,facts,constraints,&mut plan);
     erased_forwarding_flow::publish(constraints,usage,facts,representations,&mut plan);
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
-    publish_generic_list_queries(support_program, constraints, usage, representations, facts, &mut plan);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
+    publish_generic_query_requirements(support_program, constraints, usage, representations, facts, &mut plan);
     plan.source_callbacks =
         crate::source_callbacks::SourceCallbackPlan::build_with_native_protocols(
             support_program, facts, &plan.native_contracts.source_spliterator_plans,
@@ -15382,9 +15418,75 @@ impl SignaturePlan {
         self.generic_list_queries.get(&MethodKey::source_method(owner, method))
             .is_some_and(|binders| binders.contains(binder))
     }
+
+    pub(crate) fn requires_generic_checked_map_key(
+        &self, owner: &TypeDecl, method: &MethodDecl, binder: &str,
+    ) -> bool {
+        self.generic_checked_map_keys.get(&MethodKey::source_method(owner, method))
+            .is_some_and(|binders| binders.contains(binder))
+    }
 }
 
-fn publish_generic_list_queries(
+fn checked_map_query_binders(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    plan: &SignaturePlan,
+    context: crate::expr_shape::ExprShapeContext<'_>,
+) -> std::collections::BTreeSet<String> {
+    use crate::call_plan::{CallTargetPlan, NativeCollectionMethod};
+    use crate::expr_shape::ShapeEnv;
+
+    let keys = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    if owner.type_params.is_empty() && method.type_params.is_empty() {
+        return keys.into_inner();
+    }
+    let (Some(body), Some(signature)) = (&method.body, plan.method_signature(owner, method))
+    else { return keys.into_inner(); };
+    let env = crate::expr_shape::shape_env_for_method(owner, method, signature, plan);
+    let locals = plan.method_local_shapes_or_empty(owner, method);
+    let learn = |stmt: &Stmt, env: &mut ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, plan, Some(context));
+    };
+    let collect = |expr: &Expr, env: &ShapeEnv| -> Option<()> {
+        let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+        let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, context);
+        if shape.view != ViewShape::CheckedHashMap { return None; }
+        let facts = context.facts()?;
+        if crate::call_plan::facade_abi_for_receiver_call(
+            receiver, name, args, facts, context.external_index()?, env.type_env(),
+        ).is_some_and(|abi| matches!(abi.provenance,
+            crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+        {
+            return None;
+        }
+        let Some(CallTargetPlan::NativeCollectionMethod { method: operation, .. }) =
+            crate::call_plan::plan_native_collection_receiver_call_for_type(
+                receiver, name, Some(args), &shape.java_ty, env.type_env(),
+            ) else { return None; };
+        if matches!(operation, NativeCollectionMethod::MapGet
+            | NativeCollectionMethod::MapGetOrDefault | NativeCollectionMethod::MapContainsKey
+            | NativeCollectionMethod::MapInsert)
+            && let Some(key) = RustSlotShape::native_child_type_at_path(&shape.java_ty, &[0])
+            && let JavaType::Named { name, args } = crate::types::without_nullable(&key)
+            && args.is_empty() && (owner.type_params.contains(name) || method.type_params.contains(name))
+        {
+            keys.borrow_mut().insert(name.clone());
+        }
+        Some(())
+    };
+    let expression = |expr: &Expr, env: &ShapeEnv| {
+        collect(expr, env);
+        false
+    };
+    crate::exception_plan::block_has_unhandled_expression_effect(
+        body, &env, &crate::exception_plan::ExpressionEffect {
+            expression: &expression, handles: &|_| false, learn: Some(&learn),
+        },
+    );
+    keys.into_inner()
+}
+
+fn publish_generic_query_requirements(
     program: &Program,
     constraints: &SignatureConstraintState,
     usage: &UsageFacts,
@@ -15392,25 +15494,38 @@ fn publish_generic_list_queries(
     facts: &FactSet,
     plan: &mut SignaturePlan,
 ) {
-    if facts.original_object_equals_context.is_none() {
-        return;
-    }
     let bodies: Vec<_> = usage.method_entries().filter_map(|(key, body)| {
         Some((method_key_for_usage(constraints, key)?, body))
     }).collect();
-    for (key, body) in &bodies {
-        if !body.generic_list_query_binders().is_empty() {
-            plan.generic_list_queries.insert(key.clone(), body.generic_list_query_binders().clone());
+    if facts.original_object_equals_context.is_some() {
+        for (key, body) in &bodies {
+            if !body.generic_list_query_binders().is_empty() {
+                plan.generic_list_queries.insert(key.clone(), body.generic_list_query_binders().clone());
+            }
         }
-    }
-    if plan.generic_list_queries.is_empty() {
-        return;
     }
     let declarations: HashMap<_, _> = program.types.iter().flat_map(signature_constant_owner_tree)
         .flat_map(|owner| owner.members.iter().filter_map(move |member| {
             let Member::Method(method) = member else { return None; };
             Some((MethodKey::source_method(owner, method), (owner, method)))
         })).collect();
+    let has_checked_fields = plan.fields.values().any(|field| field.view == ViewShape::CheckedHashMap);
+    let external_index = facts.external_lookup_index();
+    let context = crate::expr_shape::ExprShapeContext::new(Some(plan), Some(representations), Some(facts))
+        .with_external_index(&external_index);
+    let checked_keys = declarations.iter().filter_map(|(key, &(owner, method))| {
+        let mut binders = if has_checked_fields {
+            checked_map_query_binders(owner, method, plan, context)
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        binders.extend(constraints.checked_map_collector_keys.get(key).cloned());
+        (!binders.is_empty()).then(|| (key.clone(), binders))
+    }).collect();
+    plan.generic_checked_map_keys = checked_keys;
+    if plan.generic_list_queries.is_empty() && plan.generic_checked_map_keys.is_empty() {
+        return;
+    }
     let mut edges = Vec::new();
     for (caller, body) in &bodies {
         for site in body.call_sites() {
@@ -15440,24 +15555,26 @@ fn publish_generic_list_queries(
     }
     // Close only over selected callable edges. Constructors, getters and
     // unrelated methods can still form the same physical generic owner.
-    loop {
-        let mut pending = Vec::new();
-        for (caller, body, callee, substitutions) in &edges {
-            let Some(required) = plan.generic_list_queries.get(callee) else { continue; };
-            for binder in required {
-                if let Some(ty) = substitutions.get(binder)
-                    && let JavaType::Named { name, args } = crate::types::without_nullable(ty)
-                    && args.is_empty() && body.type_params_in_scope().contains(name)
-                {
-                    pending.push(((*caller).clone(), name.clone()));
+    for requirements in [&mut plan.generic_list_queries, &mut plan.generic_checked_map_keys] {
+        loop {
+            let mut pending = Vec::new();
+            for (caller, body, callee, substitutions) in &edges {
+                let Some(required) = requirements.get(callee) else { continue; };
+                for binder in required {
+                    if let Some(ty) = substitutions.get(binder)
+                        && let JavaType::Named { name, args } = crate::types::without_nullable(ty)
+                        && args.is_empty() && body.type_params_in_scope().contains(name)
+                    {
+                        pending.push(((*caller).clone(), name.clone()));
+                    }
                 }
             }
+            let mut changed = false;
+            for (key, binder) in pending {
+                changed |= requirements.entry(key).or_default().insert(binder);
+            }
+            if !changed { break; }
         }
-        let mut changed = false;
-        for (key, binder) in pending {
-            changed |= plan.generic_list_queries.entry(key).or_default().insert(binder);
-        }
-        if !changed { break; }
     }
     for (_, body, callee, substitutions) in edges {
         let Some(required) = plan.generic_list_queries.get(&callee) else { continue; };

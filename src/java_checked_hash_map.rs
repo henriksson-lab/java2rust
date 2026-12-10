@@ -545,6 +545,10 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             .map(|id| self.0.borrow().entries[id].value.clone()))
     }
 
+    pub fn get_or_default_result(&self, key: &K, default: V) -> Result<V, JavaException> {
+        Ok(self.get_result(key)?.unwrap_or(default))
+    }
+
     pub fn contains_key_result(&self, key: &K) -> Result<bool, JavaException> {
         self.lookup(key).map(|entry| entry.is_some())
     }
