@@ -405,13 +405,30 @@ positive infinity. This leaves bin traversal, update order and percentile
 indexing intact.
 
 A diagnostic build of the emitted crate with that ordering matched both
-original Java runs for all five reference rows. The ordering experiment
-also visited both signed zeros, both infinities and two NaN payloads. A
-separate diagnostic with six decimal observations produced a one-bit
+original Java runs for all five reference rows. A fresh translator build
+with the boxed ordering repair then generated and compiled the exact
+production packet without changes to the emitted Rust. Its standalone
+observer again matched both Java runs with empty stderr at
+`f35fa9a61703b8e9a29496bebecc0f1cf8b0bc87b2dc7bb157b7bdf59d590514`.
+The observer also verifies ordering of both signed zeros, both infinities
+and two NaN payloads. A separate diagnostic with six decimal observations
+produced a one-bit
 standard-deviation difference at the square in the ordered variance fold.
 The pinned Java implementation multiplies the deviation by itself for
 exponent 2.0. The emitted Rust uses `powf`. The current oracle covers the
 original five cases.
+
+| Declaration | Native disposition |
+| --- | --- |
+| `SeriesStats` | Native source owner and Java binary name |
+| `last`, `sum`, `min`, `max`, `count` | Original initialization, accumulation and signed-width count |
+| `bins` | Ordered boxed Double keys and Native atomic counts |
+| `add(D)V` | Ordered state updates followed by bin insertion or increment |
+| `getLast()D`, `getCount()I`, `getMin()D`, `getMax()D` | Original state reads and empty results |
+| `getUniq()I`, `getMean()D` | Distinct bin count and accumulated mean |
+| `getMedian()D`, `getPercentile(D)D` | Ordered bin traversal and original percentile fallback |
+| `getStd()D` | Ordered variance fold and square root, with the numerical difference above |
+| Derived `SeriesStats()` | Native payload constructor exercised by the caller |
 
 ### HTSJDK PositionalOutputStream
 
@@ -431,3 +448,28 @@ the original signed value for `write(int)`; only the final byte sink
 narrows it. Repeated closes reach the delegate. Delegate failures propagate
 with their original identity. These requirements affect the source stream
 representation, virtual ABI and the subclass's entry points.
+
+### HTSJDK Histogram
+
+The authenticated crate fails in ordered-map construction and access,
+mutation of retained bins, generic Object operations, and JDK call
+selection. Both Java runs matched all 19 oracle rows. The frozen inline
+`BTreeMap` cannot retain a user comparator or produce a live descending
+key view. The emitted `values()` snapshots the bins and the emitted copy
+constructor cannot retain the original comparator and shared bin owners.
+
+Use shared ordered-map nodes with a retained nullable comparator and
+checked comparison. Preserve the originally stored key when a comparator
+treats another key as equal. Natural ordering validates the first key
+against itself, and a supplied comparator can admit null. The copy needs
+its own map structure. Its comparator, keys and bins retain their original
+identities. Bin mutation, live key and value iteration, and iterator
+removal need to address that retained storage. The existing boxed Double
+ordering repair also applies to the separate median-deviation map.
+
+`Bin.getIdValue()` must examine the actual key and preserve the original
+unsupported-operation exception for non-numbers. Rejoin raw Histogram
+and Bin equality casts to their erased objects and dispatch the original
+key, map and bin operations. Static Math imports and `Optional.ifPresent`
+are separate lowering failures. The key view's explicit `toArray()` in
+`trimByTailLimit` needs a retained Java reference-array snapshot.

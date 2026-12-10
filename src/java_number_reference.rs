@@ -390,3 +390,25 @@ java_boxed_numeric_reference!(JavaBoxedInteger, i32, Integer);
 java_boxed_numeric_reference!(JavaBoxedLong, i64, Long);
 java_boxed_numeric_reference!(JavaBoxedFloat, f32, Float);
 java_boxed_numeric_reference!(JavaBoxedDouble, f64, Double);
+
+impl PartialOrd for JavaBoxedDouble {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for JavaBoxedDouble {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let left = self.primitive_value();
+        let right = other.primitive_value();
+        match left.partial_cmp(&right) {
+            Some(ordering @ (std::cmp::Ordering::Less | std::cmp::Ordering::Greater)) => ordering,
+            _ => {
+                // Java compares canonical NaN and signed-zero bits as signed longs.
+                let left = JavaNumericPayload::double_bits(left) as i64;
+                let right = JavaNumericPayload::double_bits(right) as i64;
+                left.cmp(&right)
+            }
+        }
+    }
+}
