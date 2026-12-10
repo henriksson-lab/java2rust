@@ -39,6 +39,8 @@ java_checked_map_boxed_number_key!(JavaBoxedFloat, f32, |left, right| left.java_
 java_checked_map_boxed_number_key!(JavaBoxedDouble, f64, |left, right| left.java_tree_cmp(&right) as i32);
 
 type JavaCheckedMapLink = Option<usize>;
+const JAVA_CHECKED_MAP_DEFAULT_CAPACITY: usize = 16;
+const JAVA_CHECKED_MAP_MAX_CAPACITY: usize = 1 << 30;
 
 #[derive(Clone, Copy, Default)]
 struct JavaCheckedMapTreeLinks {
@@ -291,6 +293,9 @@ struct JavaCheckedMapState<K, V> {
     entries: Vec<Option<JavaCheckedMapEntry<K, V>>>,
     vacant_entries: Vec<usize>,
     bins: Vec<JavaCheckedMapBin>,
+    initial_capacity: usize,
+    load_factor: f32,
+    threshold: i32,
     size: usize,
     revision: usize,
     // Java HashIterator observes structural commits only. The internal
@@ -299,6 +304,26 @@ struct JavaCheckedMapState<K, V> {
 }
 
 impl<K, V> JavaCheckedMapState<K, V> {
+    fn threshold_for_capacity(&self, capacity: usize) -> i32 {
+        let next = capacity as f32 * self.load_factor;
+        if capacity < JAVA_CHECKED_MAP_MAX_CAPACITY && next < JAVA_CHECKED_MAP_MAX_CAPACITY as f32 {
+            next as i32
+        } else {
+            i32::MAX
+        }
+    }
+
+    fn allocate_initial_bins(&mut self) -> Result<(), JavaException> {
+        if self.bins.is_empty() {
+            self.bins.try_reserve_exact(self.initial_capacity).map_err(|_| {
+                JavaException::from_constructor("OutOfMemoryError", None, None)
+            })?;
+            self.bins.resize_with(self.initial_capacity, JavaCheckedMapBin::default);
+            self.threshold = self.threshold_for_capacity(self.initial_capacity);
+        }
+        Ok(())
+    }
+
     fn entry(&self, id: usize) -> &JavaCheckedMapEntry<K, V> {
         self.entries[id].as_ref().expect("live checked HashMap entry")
     }
@@ -343,11 +368,31 @@ impl<K, V> JavaReferenceIdentity for JavaCheckedHashMap<K, V> {
 
 impl<K, V> JavaCheckedHashMap<K, V> {
     pub fn new() -> Self {
+        Self::with_table_policy(JAVA_CHECKED_MAP_DEFAULT_CAPACITY, 0.75)
+    }
+
+    /// Validate the selected stock constructor without allocating the table.
+    pub fn with_capacity_and_load_result(capacity: i32, load_factor: f32) -> Result<Self, JavaException> {
+        if capacity < 0 {
+            return Err(JavaException::new("IllegalArgumentException", format!("Illegal initial capacity: {capacity}")));
+        }
+        if load_factor <= 0.0 || load_factor.is_nan() {
+            let load_factor = java_float_to_string(load_factor);
+            return Err(JavaException::new("IllegalArgumentException", format!("Illegal load factor: {load_factor}")));
+        }
+        let capacity = (capacity as usize).min(JAVA_CHECKED_MAP_MAX_CAPACITY).next_power_of_two();
+        Ok(Self::with_table_policy(capacity, load_factor))
+    }
+
+    fn with_table_policy(initial_capacity: usize, load_factor: f32) -> Self {
         Self(std::rc::Rc::new(std::cell::RefCell::new(
             JavaCheckedMapState {
                 entries: Vec::new(),
                 vacant_entries: Vec::new(),
                 bins: Vec::new(),
+                initial_capacity,
+                load_factor,
+                threshold: 0,
                 size: 0,
                 revision: 0,
                 structural_mod_count: 0,
@@ -595,11 +640,9 @@ enum JavaCheckedMapPut {
 }
 
 impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
-    const DEFAULT_CAPACITY: usize = 16;
     const MIN_TREE_CAPACITY: usize = 64;
     const TREEIFY_AFTER_NODES: usize = 8;
     const UNTREEIFY_AT_NODES: usize = 6;
-    const MAX_CAPACITY: usize = 1 << 30;
 
     fn verify_revision(&self, expected: usize) {
         assert_eq!(
@@ -887,12 +930,23 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         let pending = {
             let mut state = self.0.borrow_mut();
             let capacity = state.bins.len();
-            if capacity == Self::MAX_CAPACITY {
+            if capacity == JAVA_CHECKED_MAP_MAX_CAPACITY {
+                state.threshold = i32::MAX;
                 return Ok(());
             }
-            let mut grown: Vec<_> = (0..capacity * 2)
-                .map(|_| JavaCheckedMapBin::default())
-                .collect();
+            let new_capacity = capacity * 2;
+            let doubled = capacity >= JAVA_CHECKED_MAP_DEFAULT_CAPACITY
+                && new_capacity < JAVA_CHECKED_MAP_MAX_CAPACITY;
+            let threshold = if doubled && state.threshold != 0 {
+                state.threshold.wrapping_shl(1)
+            } else {
+                state.threshold_for_capacity(new_capacity)
+            };
+            let mut grown = Vec::new();
+            grown.try_reserve_exact(new_capacity).map_err(|_| {
+                JavaException::from_constructor("OutOfMemoryError", None, None)
+            })?;
+            grown.resize_with(new_capacity, JavaCheckedMapBin::default);
             let mut pending = Vec::new();
             for (bucket, old) in std::mem::take(&mut state.bins).into_iter().enumerate() {
                 let higher = bucket + capacity;
@@ -920,6 +974,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                 }
             }
             state.bins = grown;
+            state.threshold = threshold;
             pending
         };
         for bucket in pending {
@@ -933,11 +988,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         let query = self.query(key, revision)?;
         let bucket = {
             let mut state = self.0.borrow_mut();
-            if state.bins.is_empty() {
-                state
-                    .bins
-                    .resize_with(Self::DEFAULT_CAPACITY, JavaCheckedMapBin::default);
-            }
+            state.allocate_initial_bins()?;
             Self::bin_index(query.spread, state.bins.len())
         };
         let action = self.find_put(bucket, &query, revision)?;
@@ -998,7 +1049,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             // treeify attempt, before any size-triggered resize.
             state.structural_mod_count = state.structural_mod_count.wrapping_add(1);
             state.size += 1;
-            state.size > state.bins.len() * 3 / 4
+            (state.size as i32) > state.threshold
         };
         if grow {
             self.resize(revision)?;

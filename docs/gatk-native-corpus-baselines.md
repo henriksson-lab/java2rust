@@ -258,6 +258,14 @@ Two independent Java runs match at
 The 16 rows cover order, eviction, replacement, null access and constructor
 validation including integer overflow.
 
+The checked HashMap runtime now validates the stock capacity and load
+factor and uses the resulting thresholds on allocation and growth.
+A focused observer matched all fourteen Java 17 rows with empty stderr
+at `916d5288e8a4220c9e88b10cc136c1cadbc92f54ea96926263378dd891443116`.
+The rows include invalid constructor messages and iteration order across
+growth with two load factors. The checked removal and cursor regression
+also passed on that producer.
+
 ## HTSJDK Murmur3
 
 The authenticated production baseline generated and compiled. Both original
