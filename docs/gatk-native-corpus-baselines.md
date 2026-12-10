@@ -407,6 +407,18 @@ their own lexical parameters. Its Java 17 and Native outputs agree for
 the null rejection and reference-identity rows at
 `6d6361b68daae78e7c7d8f71adf742683c1f1455bb433f48888f9e9347a48d8b`.
 
+A separate frozen build reduces the exact packet's compile errors from 23
+to 12. The remaining errors involve `compareTo` and the Rust ordering
+bounds. The wildcard class view now retains reads of the original public
+final fields and the direct checked Object operations.
+
+A two-file Native regression matches seven Java 17 rows with empty stderr
+at `2d4344e83fb5910afcff32cca100f5dfcdf25e07f2d0b53c549caa44185bdfc2`.
+It covers a child that hides its parent's generic field, dispatch when two
+owners share one payload, `equals(null)` on a present payload, and virtual
+`hashCode`. The same producer preserves all thirteen compiled-payload KV
+rows.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with

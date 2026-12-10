@@ -6520,6 +6520,10 @@ fn callable_type_param_reaches_source_capability<'a>(
                 return;
             }
             if capability == SourceCallableCapability::JavaHashCode
+                && !search.storage_context.is_some_and(|context| {
+                    context.facts.native_generic_field_object.operation(expr, context.facts)
+                        == Some(crate::native_generic_field_object::Operation::HashCode)
+                })
                 && let Some(call) =
                     crate::java_hash_plan::plan_java_hash_call(expr, types, &FactSet::default())
             {

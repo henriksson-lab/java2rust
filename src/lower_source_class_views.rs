@@ -64,6 +64,7 @@ pub(super) fn local_storage_shape(
 fn captured_field<'a>(
     expr: &Expr,
     owner: &'a TypeDecl,
+    caller: &TypeDecl,
     method: &MethodDecl,
     ctx: LowerCtx<'_>,
 ) -> Option<&'a FieldDecl> {
@@ -72,19 +73,23 @@ fn captured_field<'a>(
     };
     let Expr::FieldAccess(_, _, _) = expr else { return None };
     let names = owner.source_names.as_ref()?;
+    let caller_names = caller.source_names.as_ref()?;
     let lexical = method.original_type_context.as_ref()?
         .named_declaration_at(method.span, "method_declaration")?;
     let emitting = OriginalExecutableContext::NamedCallable(lexical.clone());
     let prepared = ctx.prepared_original_types?;
     for program in [ctx.support_local_type_program, ctx.program] {
         let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else { continue };
-        let Some(selected) = scope.field_selection_in_context(owner, &emitting, expr).ok().flatten() else { continue };
+        let Some(selected) = scope.field_selection_in_context(caller, &emitting, expr).ok().flatten() else { continue };
         let original = selected.original_selection();
+        let private = caller_names == names && original.modifiers().iter().any(|flag| flag == "PRIVATE");
+        let public_final = ["PUBLIC", "FINAL"].iter().all(|wanted|
+            original.modifiers().iter().any(|flag| flag == wanted));
         if original.target_origin() != "SOURCE_DECLARED"
-            || original.caller_binary_owner() != names.binary
+            || original.caller_binary_owner() != caller_names.binary
             || original.target_source_owner() != names.original_declaration.as_ref()
             || original.is_static() || original.is_volatile()
-            || !original.modifiers().iter().any(|flag| flag == "PRIVATE")
+            || !(private || public_final)
             || original.receiver_role() != FieldReceiverRole::Value
             || original.declared_erasure_descriptor() != "Ljava/lang/Object;"
             || original.use_erasure_descriptor() != "Ljava/lang/Object;"
@@ -113,7 +118,10 @@ fn captured_field<'a>(
             let JavaType::Named { name, args } = &field.ty else { return None };
             let stored = ctx.signatures.field_shape_for_declared_field(owner, field)?;
             let slot = stored.optional_element_type()?;
-            (args.is_empty() && owner.type_params.contains(name)
+            let access = private && field.modifiers.contains(&Modifier::Private)
+                || public_final && field.modifiers.contains(&Modifier::Public)
+                    && field.modifiers.contains(&Modifier::Final);
+            (access && args.is_empty() && owner.type_params.contains(name)
                 && binder == &format!("{}:{name}", names.binary)
                 && stored.ownership == OwnershipShape::Owned && slot == field.ty
                 && original.target_source_declaration()
@@ -139,16 +147,38 @@ fn captured_field_accessor(field: &FieldDecl, owner: &TypeDecl) -> String {
 
 fn captured_field_demands<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'_>) -> BTreeMap<String, &'a FieldDecl> {
     let mut demanded = BTreeMap::new();
-    for member in &owner.members {
-        let Member::Method(method) = member else { continue };
-        let Some(body) = &method.body else { continue };
-        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-            if let Some(field) = captured_field(expr, owner, method, ctx) {
-                demanded.insert(captured_field_accessor(field, owner), field);
-            }
-        });
+    for declaration in crate::original_java_authority::source_declaration_sites(ctx.support_local_type_program) {
+        let caller = declaration.owner();
+        for member in &caller.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                if let Some(field) = captured_field(expr, owner, caller, method, ctx) {
+                    demanded.insert(captured_field_accessor(field, owner), field);
+                }
+            });
+        }
     }
     demanded
+}
+
+fn physical_field_name(
+    owner: &TypeDecl,
+    field: &FieldDecl,
+    emitted: &TypeDecl,
+    ctx: LowerCtx<'_>,
+) -> Option<String> {
+    if emitted.source_names == owner.source_names && emitted.name == owner.name {
+        return Some(source_instance_field_rust_name_for_type(owner, &field.name));
+    }
+    let program = ctx.support_local_type_program;
+    let declaration = field.original_type_use.as_ref()?.declaration();
+    let inherited = crate::inherited_members::inherited_instance_field_refs_for_type(emitted, program)
+        .into_iter().find(|candidate| candidate.field().original_type_use.as_ref()
+            .is_some_and(|origin| origin.declaration() == declaration))?;
+    Some(crate::inherited_members::inherited_instance_field_rust_name_for_type_in_programs(
+        emitted, &inherited, &[program],
+    ))
 }
 
 fn capture_field_read(
@@ -176,8 +206,9 @@ pub(super) fn lower_captured_field(
     let shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     let DispatchShape::SourceClassView { .. } = shape.dispatch else { return None };
     let plan = complete(&shape.java_ty, ctx).ok()?;
-    let method = ctx.current_method_decl?;
-    let field = captured_field(expr, plan.owner, method, ctx)?;
+    let method = ctx.current_inherited_method_decl.or(ctx.current_method_decl)?;
+    let caller = lexical_capture_owner(ctx)?;
+    let field = captured_field(expr, plan.owner, caller, method, ctx)?;
     let accessor = captured_field_accessor(field, plan.owner);
     let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
     let value = if shape.optional_element_type().is_some() {
@@ -207,8 +238,9 @@ pub(super) fn snapshot_lexical_capture_field(
     captured_peer: &Expr,
     ctx: LowerCtx<'_>,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
-    let field = captured_field(captured_peer, owner, ctx.current_method_decl?, ctx)?;
+    let owner = lexical_capture_owner(ctx)?;
+    let method = ctx.current_inherited_method_decl.or(ctx.current_method_decl)?;
+    let field = captured_field(captured_peer, owner, owner, method, ctx)?;
     snapshot_lexical_generic_field(expr, owner, Some(field), ctx)
 }
 
@@ -216,8 +248,12 @@ pub(super) fn snapshot_current_generic_field(
     expr: &Expr,
     ctx: LowerCtx<'_>,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let owner = lexical_capture_owner(ctx)?;
     snapshot_lexical_generic_field(expr, owner, None, ctx)
+}
+
+fn lexical_capture_owner(ctx: LowerCtx<'_>) -> Option<&TypeDecl> {
+    ctx.inherited_method_declaring_type.or_else(|| find_context_type_decl_by_erased_name(ctx, ctx.current_type?))
 }
 
 fn snapshot_lexical_generic_field(
@@ -234,7 +270,7 @@ fn snapshot_lexical_generic_field(
         _ => return None,
     };
     let names = owner.source_names.as_ref()?;
-    let method = ctx.current_method_decl?;
+    let method = ctx.current_inherited_method_decl.or(ctx.current_method_decl)?;
     let lexical = method.original_type_context.as_ref()?
         .named_declaration_at(method.span, "method_declaration")?;
     let emitting = OriginalExecutableContext::NamedCallable(lexical.clone());
@@ -273,9 +309,10 @@ fn snapshot_lexical_generic_field(
         {
             return None;
         }
-        let rust_field = source_instance_field_rust_name_for_type(owner, &field.name);
+        let emitted = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+        let rust_field = physical_field_name(owner, field, emitted, ctx)?;
         let value = if let Some(handle) = ctx.current_self_handle {
-            let placement = source_shared_storage_placement(&owner.name, ctx);
+            let placement = source_shared_storage_placement(&emitted.name, ctx);
             if !placement.is_implemented() || !placement.shared() || placement.sync() {
                 return None;
             }
@@ -307,14 +344,12 @@ fn capture_carrier<'a>(
     let entry = ctx.representations.type_representation(&owner.name)?;
     let ObjectRepresentation::SourceHierarchyCarrier { carrier_name, variants } =
         entry.representation() else { return None; };
-    if !crate::representation_lowering::source_hierarchy_carrier_uses_only_interior_mutable_handles(
-        &wildcard_type(owner), ctx.representations,
-    ) {
+    if variants.is_empty() || ctx.representations.anonymous_class_base_requires_virtual_carrier(&owner.name) {
         return None;
     }
     variants.iter().all(|variant| {
         let placement = source_shared_storage_placement(variant, ctx);
-        !placement.sync()
+        placement.shared() && placement.is_implemented() && !placement.sync()
             && find_context_type_decl_by_erased_name(ctx, variant)
                 .is_some_and(|ty| ctx.source_emission.contains_exact_named_declaration(ty))
     }).then_some((carrier_name, variants))
@@ -340,7 +375,22 @@ pub(super) fn append(owner:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_e
         signatures.push(format!("fn {accessor}(&self) -> {ty};"));
         let value = capture_field_read(plan.placement, "self.original", &rust_field);
         methods.push(format!("fn {accessor}(&self) -> {ty} {{ {value} }}"));
-        if carrier.is_some() {
+        if let Some((carrier_name, variants)) = carrier {
+            if field.modifiers.contains(&Modifier::Public) && field.modifiers.contains(&Modifier::Final) {
+                let mut arms = Vec::new();
+                for variant in variants {
+                    let emitted = find_context_type_decl_by_erased_name(ctx, variant)
+                        .ok_or("SOURCE class capture carrier lacks its selected variant")?;
+                    let field_name = physical_field_name(owner, field, emitted, ctx)
+                        .ok_or("SOURCE class capture carrier lacks inherited storage for the selected field")?;
+                    let value = capture_field_read(source_shared_storage_placement(variant, ctx), "value", &field_name);
+                    arms.push(format!("{carrier_name}::{variant}(value, ..) => {value},"));
+                }
+                let marker = crate::representation_lowering::source_hierarchy_type_marker_name(variants);
+                arms.push(format!("{carrier_name}::{marker}(never, _) => match *never {{}}"));
+                let arms = arms.join("\n");
+                carrier_methods.push(format!("fn {accessor}(&self) -> {ty} {{ match &self.original {{ {arms} }} }}"));
+            } else {
             let getter = crate::representation_lowering::source_hierarchy_carrier_field_access_name(
                 owner,
                 crate::representation_lowering::SourceCarrierFieldName::Java(&field.name),
@@ -349,6 +399,7 @@ pub(super) fn append(owner:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_e
             carrier_methods.push(format!(
                 "fn {accessor}(&self) -> {ty} {{ self.original.{getter}().as_ref().map(|value| java_retain_source_capture_field(value)) }}"
             ));
+            }
         }
         forwarders.push(format!("pub(crate) fn {accessor}(&self) -> {ty} {{ self.operations.{accessor}() }}"));
     }
@@ -680,11 +731,12 @@ pub(super) fn lower_root_erasure(
         }
         (plan, is_carrier)
     } else {
-        if is_carrier || !args.is_empty() || !source.type_params.is_empty()
+        if is_carrier || args.len() != source.type_params.len()
             || !rust_type_is_top_level_shared_handle(&header) {
             return None;
         }
         let program = ctx.support_local_type_program;
+        let substitutions = source.type_params.iter().cloned().zip(args.iter().cloned()).collect();
         let mut selected = ctx.representations.source_class_view_layouts().filter_map(|layout| {
             let owner = crate::source_class_views::declaration(program, &layout.owner)?;
             let plan = complete(&wildcard_type(owner), ctx).ok()?;
@@ -698,13 +750,41 @@ pub(super) fn lower_root_erasure(
             let parent_args = crate::inherited_members::source_class_ancestor_type_arguments(
                 program, source, owner,
             )?;
+            if !args.is_empty() {
+                let prepared = ctx.prepared_original_types?;
+                let names = source.source_names.as_ref()?;
+                let parent = owner.source_names.as_ref()?;
+                let count = 1 + source.implements.len();
+                let selected = prepared.original_selected_superclass_owner(names, count)?;
+                if !matches!(selected, crate::original_java_authority::OriginalHierarchySelectedOwner::Source { declaration, .. }
+                    if Some(declaration) == parent.original_declaration.as_ref())
+                {
+                    return None;
+                }
+                let (bound, original_args) = prepared.original_bound_parent(names, 0, count)?;
+                if !matches!(bound, crate::instantiated_native_ancestry::BoundOwner::Source(name) if name == &parent.canonical)
+                    || original_args.len() != owner.type_params.len()
+                {
+                    return None;
+                }
+                use crate::instantiated_native_ancestry::{BinderId, BinderOwner, BoundType};
+                for (parameter, original) in owner.type_params.iter().zip(original_args) {
+                    let BoundType::Binder(BinderId { owner: BinderOwner::Type(declaration), index }) = original else {
+                        return None;
+                    };
+                    let JavaType::Named { name, args } = parent_args.get(parameter)? else { return None; };
+                    if declaration != &names.canonical || !args.is_empty() || source.type_params.get(*index) != Some(name) {
+                        return None;
+                    }
+                }
+            }
             let type_args = owner.type_params.iter().map(|parameter| {
-                let actual = parent_args.get(parameter)?;
+                let actual = crate::resolve::substitute_method_type_variables(parent_args.get(parameter)?, &substitutions);
                 if matches!(actual, JavaType::Wildcard(_) | JavaType::Unknown(_)) {
                     return None;
                 }
                 let shape = crate::shape_projection::storage_shape_for_java_type(
-                    ctx.representations, actual.clone(),
+                    ctx.representations, actual,
                 );
                 Some(rust_type_for_slot_with_facts_and_representations(
                     &shape, ctx.facts, ctx.representations,

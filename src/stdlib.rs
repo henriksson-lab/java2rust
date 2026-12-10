@@ -19310,6 +19310,13 @@ pub fn java_erased_any_equals_result(left:&dyn std::any::Any,right:Option<&dyn s
     }}
 }}
 
+pub fn java_erased_direct_reference_equals_result(
+    receiver: Option<&JavaErasedValue>, argument: Option<&JavaErasedValue>,
+) -> Result<bool, JavaException> {{
+    let receiver = receiver.ok_or_else(|| JavaException::new("NullPointerException", "Java null receiver"))?;
+    java_erased_any_equals_result(receiver, argument.map(|value| value as &dyn std::any::Any))
+}}
+
 pub fn java_erased_any_equals(left: &dyn std::any::Any, right: &dyn std::any::Any) -> bool {{
     java_erased_any_equals_result(left, Some(right)).unwrap_or_else(|error| panic!("uncaught Java exception in equals: {{:?}}", error))
 }}

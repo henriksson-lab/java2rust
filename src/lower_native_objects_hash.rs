@@ -115,6 +115,7 @@ pub(crate) fn has_checked_effect(
     prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
 ) -> bool {
     observed(expr, facts, prepared).is_some()
+        || facts.native_generic_field_object.operation(expr, facts).is_some()
 }
 
 fn emitting_context(expr: &Expr, ctx: LowerCtx<'_>) -> Option<OriginalExecutableContext> {
@@ -138,7 +139,7 @@ fn emitting_context(expr: &Expr, ctx: LowerCtx<'_>) -> Option<OriginalExecutable
     if let Some(initializer) = ctx.current_initializer_type_scope {
         return initializer.proof?.method_call_context(expr);
     }
-    let method = ctx.current_method_decl.and_then(|method| {
+    let method = ctx.current_inherited_method_decl.or(ctx.current_method_decl).and_then(|method| {
         method
             .original_type_context
             .as_ref()
@@ -280,6 +281,12 @@ pub(super) fn lower(
     if ctx.representations.world_plan().is_jvm() {
         return None;
     }
+    if let Some(operation) = ctx.facts.native_generic_field_object.operation(expr, ctx.facts) {
+        return Some(lower_direct_field_call(expr, operation, env, ctx, refinements)
+            .unwrap_or_else(|| crate::unsupported::compile_error_expr(
+                "authenticated Object operation requires an owning generic field reference",
+            )));
+    }
     let original = observed(expr, ctx.facts, ctx.prepared_original_types)?;
     Some(
         match lower_selected(expr, original, env, ctx, refinements) {
@@ -287,6 +294,46 @@ pub(super) fn lower(
             Err(message) => crate::unsupported::compile_error_expr(message),
         },
     )
+}
+
+fn lower_direct_field_call(
+    expr: &Expr,
+    operation: crate::native_generic_field_object::Operation,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Call { receiver: Some(receiver), args, origin, .. } = expr else { return None; };
+    if &emitting_context(expr, ctx)? != origin.original_site()?.executable_context() { return None; }
+    let (left, _) = source_class_views::snapshot_current_generic_field(receiver, ctx)?;
+    let receiver_slot = env.fresh_local_name("__java_object_receiver");
+    let mut statements = vec![ordered_assignment_let_stmt(&receiver_slot, left)];
+    let left = receiver_method_call_projection_exact(RustExpr::Var(receiver_slot), "as_ref", vec![]);
+    let value = match operation {
+        crate::native_generic_field_object::Operation::HashCode => {
+            // The field's null check belongs to the invocation, after the receiver read.
+            function_call_projection(RustExpr::path(["java_erased_any_hash_code_result"]),
+                vec![unwrap_required_java_value(left, ctx)])
+        }
+        crate::native_generic_field_object::Operation::Equals => {
+            let [right] = args.as_slice() else { return None; };
+            let (right, _) = source_class_views::lower_captured_field(right, env, ctx, refinements)?;
+            let argument_slot = env.fresh_local_name("__java_object_argument");
+            statements.push(ordered_assignment_let_stmt(&argument_slot, right));
+            let right = receiver_method_call_projection_exact(RustExpr::Var(argument_slot), "as_ref", vec![]);
+            // Direct Object.equals dispatches even when both headers have the same identity.
+            function_call_projection(RustExpr::path(["java_erased_direct_reference_equals_result"]), vec![left, right])
+        }
+    };
+    let value = apply_result_value_policy_from_ctx(value, ctx);
+    let result = if operation == crate::native_generic_field_object::Operation::Equals {
+        PrimitiveType::Boolean
+    } else {
+        PrimitiveType::Int
+    };
+    Some(RustExpr::shaped_as(RustExprShape::ResultPropagated,
+        Some(RustSlotShape::for_storage(JavaType::Primitive(result))),
+        RustExpr::Block { stmts: statements, tail: Some(Box::new(value)) }))
 }
 
 fn lower_selected(
