@@ -31,7 +31,7 @@ pub(crate) fn decode(src: &str) -> Result<Literal, &'static str> {
     }
 }
 
-fn unicode_units(src: &str) -> Result<Vec<u16>, &'static str> {
+pub(crate) fn unicode_units(src: &str) -> Result<Vec<u16>, &'static str> {
     let raw: Vec<_> = src.encode_utf16().collect();
     let mut out = Vec::with_capacity(raw.len());
     visit_unicode_units(&raw, |unit, _, _| out.push(unit))?;

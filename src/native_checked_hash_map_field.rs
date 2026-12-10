@@ -4,6 +4,18 @@ use crate::java_ir::{Expr, FieldDecl, JavaType, Member, Modifier, TypeDecl, Type
 use crate::original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin, OriginalExecutableContext};
 use crate::original_string_type_binding::{MemberTypePosition, PreparedConstructorBodyScope, PreparedOriginalTypeReplay, TypeTransportStep};
 
+pub(crate) fn declaration_candidate(owner: &TypeDecl, field: &FieldDecl) -> bool {
+    owner.kind == TypeKind::Class
+        && !field.modifiers.contains(&Modifier::Static)
+        && (private_final(field)
+            || owner.modifiers.contains(&Modifier::Final)
+                && field.modifiers.contains(&Modifier::Protected))
+}
+
+fn private_final(field: &FieldDecl) -> bool {
+    field.modifiers.contains(&Modifier::Private) && field.modifiers.contains(&Modifier::Final)
+}
+
 pub(crate) fn selected(
     owner: &TypeDecl,
     field: &FieldDecl,
@@ -11,11 +23,8 @@ pub(crate) fn selected(
     scope: &PreparedConstructorBodyScope<'_>,
     facts: &FactSet,
 ) -> Option<()> {
-    if owner.kind != TypeKind::Class
+    if !declaration_candidate(owner, field)
         || !scope.contains_current_type(owner)
-        || !field.modifiers.contains(&Modifier::Private)
-        || !field.modifiers.contains(&Modifier::Final)
-        || field.modifiers.contains(&Modifier::Static)
         || !owner.members.iter().any(|member| {
             matches!(member, Member::Field(candidate) if std::ptr::eq(candidate, field))
         })
@@ -82,5 +91,23 @@ pub(crate) fn selected(
         && original.target_module() == "java.base"
         && original.target_source_owner().is_none()
         && original.target_source_declaration().is_none()
-        && original.declared_erasure_descriptor() == "()V").then_some(())
+        && original.declared_erasure_descriptor() == "()V"
+        && (private_final(field) || protected_field_stays_bound(prepared, declaration.original_name(), facts)))
+        .then_some(())
+}
+
+fn protected_field_stays_bound(
+    prepared: &PreparedOriginalTypeReplay,
+    name: &str,
+    facts: &FactSet,
+) -> bool {
+    let raw = prepared.raw_value_origin_policies();
+    !facts.captures.has_lifetime_observers
+        && !raw.is_empty()
+        && raw.len() == prepared.units().len()
+        // A final owner admits no inherited writers. Audit the entire owned
+        // source set, including ordinary same-package peers and nested bodies.
+        && raw.iter().all(|(source, _)| {
+            crate::parser::original_source_may_rebind_field(source, name) == Some(false)
+        })
 }

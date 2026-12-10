@@ -203,6 +203,65 @@ fn parse_tree(source: &str, diagnostics: &mut DiagnosticBag) -> Option<tree_sitt
     tree
 }
 
+/// Inspect the original syntax even inside a body that ordinary IR lowering
+/// cannot express. A same-spelling local is a conservative possible write.
+pub(crate) fn original_source_may_rebind_field(source: &str, field: &str) -> Option<bool> {
+    let decode = |text| String::from_utf16(&crate::java_literal::unicode_units(text).ok()?).ok();
+    let field = decode(field)?;
+    let decoded;
+    let source = if source.contains("\\u") {
+        decoded = decode(source)?;
+        &decoded
+    } else {
+        source
+    };
+    if !source.contains(&field) {
+        return Some(false);
+    }
+
+    fn terminal_field(node: tree_sitter::Node<'_>) -> Option<Option<tree_sitter::Node<'_>>> {
+        match node.kind() {
+            "identifier" => Some(Some(node)),
+            "field_access" => Some(Some(node.child_by_field_name("field")?)),
+            "array_access" => Some(None),
+            "parenthesized_expression" => {
+                let mut cursor = node.walk();
+                let mut values = node.named_children(&mut cursor).filter(|child| !child.is_extra());
+                let value = values.next()?;
+                values.next().is_none().then(|| terminal_field(value)).flatten()
+            }
+            _ => None,
+        }
+    }
+
+    let mut diagnostics = DiagnosticBag::new();
+    let tree = parse_tree(source, &mut diagnostics)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let target = match node.kind() {
+            "assignment_expression" => Some(node.child_by_field_name("left")?),
+            "update_expression" => {
+                let mut cursor = node.walk();
+                Some(node.named_children(&mut cursor).find(|child| !child.is_extra())?)
+            }
+            _ => None,
+        };
+        if let Some(target) = target
+            && let Some(name) = terminal_field(target)?
+            && source.get(name.byte_range())? == field
+        {
+            return Some(true);
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor).filter(|child| !child.is_extra()));
+    }
+    Some(false)
+}
+
 fn parse_package(root: tree_sitter::Node, source: &str) -> Option<String> {
     named_children(root)
         .into_iter()

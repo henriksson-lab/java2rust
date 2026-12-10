@@ -176,9 +176,7 @@ pub(super) fn capture(
                 };
                 match member {
                     Member::Field(field)
-                        if field.modifiers.contains(&Modifier::Private)
-                            && field.modifiers.contains(&Modifier::Final)
-                            && !field.modifiers.contains(&Modifier::Static)
+                        if crate::native_checked_hash_map_field::declaration_candidate(owner, field)
                             && matches!(&field.ty, JavaType::Named { args, .. } if args.len() == 2) =>
                     {
                         add(MemberTypePosition::Field, unit.field(field));

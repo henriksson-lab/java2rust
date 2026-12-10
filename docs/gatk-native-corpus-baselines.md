@@ -816,8 +816,12 @@ stderr at `63b288f96688d73d9d68fad0315bc9e821a69a03771428414c97c6d6e013cd47`.
 The additional `getOrDefault` case uses a generic local alias and keeps a
 stored null distinct from a missing key. All three rows match at
 `38b3cd84c9f9c319a1f710caa7ecdb4539276796b0031ec6837baf3650e1657e`.
-The pinned protected field and its sorted-key cursor still need their own
-translation.
+The exact pinned field now emits the same checked allocation. The final
+owner has no field reassignment in the enrolled original sources. A
+two-file Java 17 and Native probe preserves direct same-package map
+contents updates and the getter alias. An original peer that reassigns
+the field to a `TreeMap` prevents this specialization. That probe still
+needs polymorphic Map storage in the regular lowering path.
 
 A reduced generated package now builds a private natural `TreeSet` from a
 checked map's key view and returns its iterator. Its six Native rows match
@@ -835,7 +839,7 @@ String and Integer array-sort probe still matches all five Java rows.
 | Original declaration | Current disposition |
 | --- | --- |
 | `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |
-| `valueCounts` and `getValueCounts()` | Legacy retained map and its mutable alias. Checked key operations and nullable values need a shared map contract |
+| `valueCounts` and `getValueCounts()` | Checked Native map with nullable keys and boxed values. The getter returns a live alias |
 | `isEmpty()` | Emitted read of the retained backing map |
 | `iterator()`, anonymous class, and derived anonymous constructor | Original owners and declarations accounted for. The allocation needs a checked stateful lift and its actual enclosing reference |
 | Anonymous `keySetIterator`, `currentKey`, `currentValueIndex`, and `currentValueSize` | Field initializers need ordered replay against the original outer map and its checked sorted key snapshot |
