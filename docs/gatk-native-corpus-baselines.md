@@ -7,8 +7,9 @@ remain untouched because the runner reads the selected regular files from
 pinned Git objects. Original Java compilation uses JDK 19.0.2 with
 `--release 17`, disabled annotation processing and empty class and source paths.
 
-The first three production-only baselines used the authenticated regular
-Native build whose CLI SHA-256 is
+All 21 production-only baselines used the same authenticated regular
+Native build. Eight passed Cargo check and 13 recorded a failure.
+The source and producer guards matched in every run. The CLI SHA-256 is
 `ec5f71f368704517af3b9e337f7febe1740d23bc5be9e3092715accb6ff8b327`
 and whose regular library SHA-256 is
 `e1b3b6f40888aae1550a60412cf6312124ce0f69a31cadb31987de573919ffb7`.
@@ -530,6 +531,10 @@ cutover, and fresh Date creation from the selected instant. The existing
 hybrid calendar conversion can provide the field arithmetic. Normalize
 before applying each original hour or minute adjustment. The original
 parser treats the unseparated `-0030` offset as a 30-hour adjustment.
+A separate arithmetic probe used the existing Native conversion for
+nine cases including the cutover, leap-date normalization and signed
+offsets. Its fields and instants matched both Java Calendar runs at
+`d24e225b1dee80f75d7dd4fefe41650c06300470943dcb6a91b2ba5716451ff4`.
 
 StringTokenizer needs checked nullable UTF-16 ingress so null fails at
 the original constructor with its original message. Resolve typed
@@ -558,3 +563,21 @@ advance calls.
 The original calls and exception paths are covered by the matching Java
 oracle runs at
 `797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7`.
+
+### HTSJDK ListMap
+
+The frozen crate omits the HashMap state, rejects the superclass
+initialization dependency and emits unresolved `get` and `put` calls.
+Both Java reference runs agree across five rows at
+`5bacdeb78fcd6210fcd9bb1fa39ff8f19328d05ffc33a7db6c34ac713a426a60`.
+
+Establish the instantiated external superclass `HashMap<K, List<V>>`
+and retain one shared map through the source owner and its HashMap and
+Map projections. `add` looks up the key, retains the stored list, and
+releases the map loan before appending. When the result is null it
+creates and stores a new list before appending. The shared map engine
+needs the same checked hashing and equality used by CompressedDataList.
+Its lookup must distinguish an absent entry from a stored null for
+Map consumers. The list reference, element and key are each nullable.
+The Java probe also verifies that removing and replacing an entry
+leaves the previously retained list available with its original contents.
