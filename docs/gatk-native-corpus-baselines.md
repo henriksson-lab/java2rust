@@ -515,3 +515,46 @@ sets, interruption tied to the registered thread, and checked delivery of
 The eventual Native caller must observe actual wait registration before
 releasing or interrupting the worker. Array access also needs checked
 Java null and bounds behavior at the original call sites.
+
+### HTSJDK DateParser
+
+The authenticated packet fails in Calendar construction, field constants,
+field access and several Throwable paths. Both Java runs matched 20 rows
+with empty stderr at
+`c985b1622b64ed734d8780b3bca26e9697be5711a20f2d1f39b93c54e6139e40`.
+
+The parser constructs a GregorianCalendar with an explicit UTC TimeZone.
+It needs a typed Native calendar with shared mutable fields, zero-based
+month, lenient normalization at the default Julian and Gregorian
+cutover, and fresh Date creation from the selected instant. The existing
+hybrid calendar conversion can provide the field arithmetic. Normalize
+before applying each original hour or minute adjustment. The original
+parser treats the unseparated `-0030` offset as a 30-hour adjustment.
+
+StringTokenizer needs checked nullable UTF-16 ingress so null fails at
+the original constructor with its original message. Resolve typed
+`Calendar.get` calls before rechecking Throwable ancestry, because
+unresolved call types can withhold the compiler proof for both exception
+constructors. Then verify the nested binary name, original cause identity
+and inherited Throwable display.
+
+### HTSJDK AbstractIterator
+
+The frozen build reports an unresolved `java.util.Iterator`
+initialization dependency. The generated owner already has methods for
+the base algorithm. The new platform initialization contract has a
+focused passing test. A replay with a compiled source child still needs
+to verify dispatch and state.
+
+The current Native Iterator adapter selects methods declared directly on
+the concrete class. The Java probe's child declares only `advance()`,
+so the adapter must select the inherited `hasNext()`, `next()` and
+`remove()` virtual slots and invoke them on the same retained receiver.
+The base `next()` also calls virtual `hasNext()` and retains the current
+element before advancing. The base commits its state writes after a
+successful `advance()`. Mutations inside the override still take effect
+if it throws. After the null sentinel, base traversal makes no further
+advance calls.
+The original calls and exception paths are covered by the matching Java
+oracle runs at
+`797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7`.
