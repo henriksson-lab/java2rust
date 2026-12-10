@@ -1518,6 +1518,15 @@ the base retains `Option<E>` and the iteration flag and omits the
 invocable abstract slot. Both Native transcripts were unchanged with
 empty stderr. The concrete-child edge still requires an emission receipt.
 
+The concrete child now has an emission receipt joining the original
+`extends AbstractIterator<String>` selection to its specialized fields,
+initialization and executable virtual methods. The override probe also
+verifies the separate lexical `super.hasNext()` entry. Both child packages
+compiled and matched their original Native transcripts with empty stderr.
+The inheritance diagnostic cleared for both. The raw-superclass probe
+still reports unsupported inheritance because it requires a separate
+erased construction and dispatch contract.
+
 | Original declarations | Native disposition |
 | --- | --- |
 | `AbstractIterator<E>`, `next`, `iterating` | Generic construction template and retained state slots |

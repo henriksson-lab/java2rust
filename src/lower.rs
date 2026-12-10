@@ -1271,7 +1271,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         .collect::<Vec<_>>();
     if !native_contract_failures.is_empty() {
         push_hierarchy_diagnostics_after_source_emission(
-            program, representations, &[], &mut diagnostics,
+            program, representations, &[], &[], &mut diagnostics,
         );
         return LoweredProgram::new(
             RustFile {
@@ -1466,6 +1466,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let mut user_file = RustFile::default();
     let mut source_equals_emissions = Vec::new();
     let mut checksum_edges = Vec::new();
+    let mut abstract_template_edges = Vec::new();
 
     let suppressed_nested_type_simple_aliases =
         suppressed_nested_type_simple_aliases(program, &local_types);
@@ -1499,6 +1500,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             &suppressed_nested_type_simple_aliases,
             &mut source_equals_emissions,
             &mut checksum_edges,
+            &mut abstract_template_edges,
         );
     }
     for ty in &program.types {
@@ -1511,10 +1513,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             &suppressed_nested_type_simple_aliases,
             &mut source_equals_emissions,
             &mut checksum_edges,
+            &mut abstract_template_edges,
         );
     }
     push_hierarchy_diagnostics_after_source_emission(
-        program, representations, &checksum_edges, &mut diagnostics,
+        program, representations, &checksum_edges, &abstract_template_edges, &mut diagnostics,
     );
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_types");
     let occupied_inherent_methods = occupied_inherent_methods_for_items(&user_file.items);
@@ -3527,9 +3530,12 @@ fn push_hierarchy_diagnostics_after_source_emission(
     program: &Program,
     representations: &RepresentationPlan,
     checksum_edges: &[(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)],
+    abstract_template_edges: &[abstract_template_edge::Receipt],
     diagnostics: &mut DiagnosticBag,
 ) {
-    for diagnostic in representations.hierarchy_diagnostics_after_source_emission(program, checksum_edges) {
+    for diagnostic in representations.hierarchy_diagnostics_after_source_emission(
+        program, checksum_edges, abstract_template_edges,
+    ) {
         diagnostics.push(
             crate::diagnostics::Severity::Unsupported, diagnostic.code(),
             diagnostic.message().to_string(), None,
@@ -4316,6 +4322,9 @@ fn lower_type(
     );
 }
 
+#[path = "lower_abstract_template_edge.rs"]
+pub(crate) mod abstract_template_edge;
+
 fn lower_type_with_emission(
     program: &Program,
     ty: &TypeDecl,
@@ -4325,6 +4334,7 @@ fn lower_type_with_emission(
     suppressed_nested_type_simple_aliases: &HashSet<String>,
     source_equals_emissions: &mut Vec<SourceObjectEqualsEmission>,
     checksum_edges: &mut Vec<(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)>,
+    abstract_template_edges: &mut Vec<abstract_template_edge::Receipt>,
 ) {
     let checksum_edge = checksum_source_emission::diagnostic_edge(ty, ctx);
     let mut checksum_adapter_emitted = false;
@@ -4355,6 +4365,7 @@ fn lower_type_with_emission(
                 suppressed_nested_type_simple_aliases,
                 source_equals_emissions,
                 checksum_edges,
+                abstract_template_edges,
             );
             if let Some(item) =
                 nested_type_simple_alias_item(nested, suppressed_nested_type_simple_aliases)
@@ -4552,6 +4563,7 @@ fn lower_type_with_emission(
         }
         _ => None,
     };
+    let layout_index = file.items.len();
     file.items.push(struct_item);
     if let Some(clone_impl) = clone_impl {
         file.items.push(clone_impl);
@@ -4720,6 +4732,15 @@ fn lower_type_with_emission(
     static_functions.extend(static_storage_accessor_functions_for_type(ty, ctx));
     if !construction_only {
         functions.extend(abstract_interface_method_stubs(ty, ctx));
+    }
+    if let Some(receipt) = abstract_template_edge::prove(
+        ty, match file.items.get(layout_index) {
+            Some(RustItem::Struct(layout)) => Some(layout),
+            _ => None,
+        },
+        &functions, protocol_callables.as_ref(), ctx,
+    ) {
+        abstract_template_edges.push(receipt);
     }
     let associated_const_value_overrides = associated_const_value_overrides_for_type(ty, ctx);
     let emitted_method_names = functions.iter().map(|method| method.name.clone()).collect();

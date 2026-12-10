@@ -3676,6 +3676,7 @@ impl RepresentationPlan {
         &self,
         program: &Program,
         checksum_edges: &[(crate::native_checksum_plan::SourceChecksumInterfaceEdge, bool)],
+        abstract_template_edges: &[crate::lower::abstract_template_edge::Receipt],
     ) -> Vec<RepresentationDiagnostic> {
         if self.world_plan.is_jvm() { return Vec::new(); }
         all_types(program).into_iter().flat_map(|ty| {
@@ -3686,6 +3687,10 @@ impl RepresentationPlan {
                 input = input.with_checked_interface_representation(
                     names, *emitted && matching.next().is_none(),
                 );
+            }
+            let mut matching = abstract_template_edges.iter().filter(|edge| edge.matches(ty));
+            if let Some(edge) = matching.next() && matching.next().is_none() {
+                input = input.with_checked_extends_representation(edge.parent_names().map(str::to_owned).collect());
             }
             object_hierarchy_edge_diagnostic_policy(input).into_diagnostics()
         }).collect()

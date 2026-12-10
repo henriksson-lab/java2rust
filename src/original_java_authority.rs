@@ -3301,6 +3301,7 @@ struct OriginalHierarchyHeader {
     kind:crate::java_ir::TypeKind, parameters:Vec<String>, bounds:Vec<Option<crate::java_ir::JavaType>>,
     modifiers:Vec<crate::java_ir::Modifier>, extends:Option<String>, implements:Vec<String>, permits:Vec<String>,
     selections:Vec<(OriginalHierarchyRelation,usize,OriginalTypeUseId,Option<OriginalHierarchySelectedOwner>)>,
+    selected_string_super_argument: bool,
 }
 impl OriginalHierarchyHeader {
     fn matches(&self,ty:&crate::java_ir::TypeDecl,parents:&[OriginalDeclarationId])->bool{
@@ -3420,6 +3421,20 @@ impl VerifiedOriginalHierarchyOwners {
 mod local_hierarchy;
 pub(crate) use local_hierarchy::OriginalLocalHierarchyHeader;
 impl PreparedOriginalHierarchyOwners {
+    pub(crate) fn selected_string_super_argument(
+        &self, unit: &crate::java_ir::Program, ty: &crate::java_ir::TypeDecl,
+        written: &crate::java_ir::JavaType,
+    ) -> bool {
+        if !matches!(self.selected_owner(unit, ty, OriginalHierarchyRelation::Extends, 0, written),
+            Some(OriginalHierarchySelectedOwner::Source { .. }))
+        { return false; }
+        let Some(names) = ty.source_names.as_ref() else { return false; };
+        let mut rows = self.raw.units.iter().flat_map(|unit| &unit.headers)
+            .filter(|header| &header.names == names);
+        rows.next().is_some_and(|header| header.selected_string_super_argument)
+            && rows.next().is_none()
+    }
+
     pub(crate) fn selected_owner(&self,unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl,
         relation:OriginalHierarchyRelation,ordinal:usize,written:&crate::java_ir::JavaType)->Option<&OriginalHierarchySelectedOwner>{
         let mut units=self.inputs.iter().enumerate().filter(|(_,p)|exact_program_image(p,unit));
@@ -3906,9 +3921,29 @@ impl VerifiedOriginalEnvironment {
         for ty in types{
             let Some(names)=ty.source_names.as_ref()else{continue;};let Some(id)=names.original_declaration.as_ref()else{continue;};
             let selections=index.hierarchy_uses.iter().filter(|u|&u.original.declaration==id).map(|u|
-                (u.relation,u.ordinal,u.original.clone(),self.hierarchy_selected_owner(path,index,ty,u,units))).collect();
+                (u.relation,u.ordinal,u.original.clone(),self.hierarchy_selected_owner(path,index,ty,u,units))).collect::<Vec<_>>();
+            let selected_string_super_argument = selections.iter().any(|(relation, ordinal, use_, owner)| {
+                if *relation != OriginalHierarchyRelation::Extends || *ordinal != 0
+                    || ty.kind != crate::java_ir::TypeKind::Class
+                { return false; }
+                let Some(OriginalHierarchySelectedOwner::Source { binary, .. }) = owner else { return false; };
+                let role = format!("EXTENDS:{}", id.original_name());
+                let expected = format!(
+                    "DECLARED[{binary};module=;origin=SOURCE;args=[DECLARED[java.lang.String;module=java.base;origin=CLASS;args=[]]]]"
+                );
+                let mut candidates = self.bindings.iter().filter(|bind| {
+                    bind.source == path && bind.role == role
+                        && utf16_to_original_utf8(&index.unit, bind.start_utf16) == Some(use_.start)
+                        && utf16_to_original_utf8(&index.unit, bind.end_utf16) == Some(use_.end)
+                        && bind.slice == use_.original_slice()
+                        && bind.java_declaration == names.binary && bind.binder_kind == "CLASS"
+                });
+                candidates.next().is_some_and(|row| row.selected_type == expected)
+                    && candidates.next().is_none()
+            });
             out.push(OriginalHierarchyHeader{names:names.clone(),parents:parents.clone(),kind:ty.kind,parameters:ty.type_params.clone(),bounds:ty.type_param_bounds.clone(),
-                modifiers:ty.modifiers.clone(),extends:ty.extends.clone(),implements:ty.implements.clone(),permits:ty.permits.clone(),selections});
+                modifiers:ty.modifiers.clone(),extends:ty.extends.clone(),implements:ty.implements.clone(),permits:ty.permits.clone(),selections,
+                selected_string_super_argument});
             parents.push(id.clone());for member in &ty.members{if let crate::java_ir::Member::Type(child)=member{
                 self.collect_hierarchy_headers(path,index,std::slice::from_ref(child),parents,units,out);
             }}parents.pop();

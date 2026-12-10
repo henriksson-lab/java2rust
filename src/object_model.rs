@@ -164,6 +164,7 @@ pub struct ObjectHierarchyEdgeDiagnosticInput {
     edges: Vec<ObjectHierarchyEdge>,
     represented_super_names: BTreeSet<String>,
     checked_interface_representation: Option<(BTreeSet<String>, bool)>,
+    checked_extends_representation: BTreeSet<String>,
 }
 
 impl ObjectHierarchyEdgeDiagnosticInput {
@@ -181,6 +182,7 @@ impl ObjectHierarchyEdgeDiagnosticInput {
             edges,
             represented_super_names,
             checked_interface_representation: None,
+            checked_extends_representation: BTreeSet::new(),
         }
     }
 
@@ -195,6 +197,15 @@ impl ObjectHierarchyEdgeDiagnosticInput {
         self.checked_interface_representation.as_ref()
             .filter(|(names, _)| names.contains(name))
             .map_or_else(|| self.represented_super_names.contains(name), |(_, emitted)| *emitted)
+    }
+
+    pub(crate) fn with_checked_extends_representation(mut self, names: BTreeSet<String>) -> Self {
+        self.checked_extends_representation = names;
+        self
+    }
+
+    fn extends_is_represented(&self, name: &str) -> bool {
+        self.checked_extends_representation.contains(name) || self.represented_super_names.contains(name)
     }
 }
 
@@ -1590,12 +1601,12 @@ pub fn object_hierarchy_edge_diagnostic_policy(
     let mut outcomes = Vec::new();
     let has_unsupported_extends = input.edges.iter().any(|edge| {
         edge.kind() == ObjectHierarchyEdgeKind::Extends
-            && !input.represented_super_names.contains(edge.super_name())
+            && !input.extends_is_represented(edge.super_name())
     }) || (input.edges.is_empty()
         && input
             .declared_extends
             .as_ref()
-            .is_some_and(|super_name| !input.represented_super_names.contains(super_name)));
+            .is_some_and(|super_name| !input.extends_is_represented(super_name)));
     if has_unsupported_extends {
         outcomes.push(HierarchyEdgeDiagnosticOutcome::UnsupportedInheritance);
     }

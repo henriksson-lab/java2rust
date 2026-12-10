@@ -2017,6 +2017,7 @@ struct OriginalSelectedExtendsOwner {
     names: SourceTypeNames,
     parent_count: usize,
     forwards_interface_binder: bool,
+    string_argument: bool,
     // None is a captured decline, never permission to re-infer a leaf name.
     selected: Option<crate::original_java_authority::OriginalHierarchySelectedOwner>,
 }
@@ -2050,8 +2051,9 @@ fn capture_raw_selected_extends_owners(
             if ty.kind == TypeKind::Class || forwards_interface_binder {
                 let selected = scope.and_then(|scope| scope.selected_owner(unit, ty,
                     OriginalHierarchyRelation::Extends, 0, &written)).cloned();
+                let string_argument = scope.is_some_and(|scope| scope.selected_string_super_argument(unit, ty, &written));
                 out.push(OriginalSelectedExtendsOwner { names: names.clone(),
-                    parent_count, forwards_interface_binder, selected });
+                    parent_count, forwards_interface_binder, string_argument, selected });
             }
         }
         for member in &ty.members { if let Member::Type(child) = member { visit(unit, child, scope, out); } }
@@ -2276,6 +2278,19 @@ impl PreparedOriginalTypeUnits {
     pub(crate) fn original_selected_superclass_owner(
         &self, names: &SourceTypeNames, parent_count: usize,
     ) -> Option<&crate::original_java_authority::OriginalHierarchySelectedOwner> {
+        self.original_selected_superclass(names, parent_count)?.selected.as_ref()
+    }
+
+    pub(crate) fn original_selected_string_superclass_owner(
+        &self, names: &SourceTypeNames, parent_count: usize,
+    ) -> Option<&crate::original_java_authority::OriginalHierarchySelectedOwner> {
+        let edge = self.original_selected_superclass(names, parent_count)?;
+        edge.string_argument.then_some(edge.selected.as_ref()).flatten()
+    }
+
+    fn original_selected_superclass(
+        &self, names: &SourceTypeNames, parent_count: usize,
+    ) -> Option<&OriginalSelectedExtendsOwner> {
         fn count(types: &[TypeDecl], names: &SourceTypeNames, parent_count: usize) -> usize {
             types.iter().map(|ty| usize::from(ty.source_names.as_ref() == Some(names)
                 && ty.kind == TypeKind::Class && ty.extends.is_some()
@@ -2289,7 +2304,7 @@ impl PreparedOriginalTypeUnits {
             &record.names == names && record.parent_count == parent_count && !record.forwards_interface_binder);
         let record = records.next()?;
         if records.next().is_some() { return None; }
-        record.selected.as_ref()
+        Some(record)
     }
 
     /// Direct javac-selected parent of an interface whose original parent
