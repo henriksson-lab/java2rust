@@ -11,6 +11,8 @@ pub(crate) use method_generic_projection::HeaderMaterialization;
 mod erased_forwarding_flow;
 #[path = "signature_reference_return_nullability.rs"]
 mod reference_return_nullability;
+#[path = "signature_throwable_constructor_nullability.rs"]
+mod throwable_constructor_nullability;
 #[cfg(test)]
 #[path = "signature_native_field_array_snapshot_tests.rs"]
 mod native_field_array_snapshot_contracts;
@@ -2964,6 +2966,9 @@ fn solve_signature_round_with_protocol_items(
     }
     if !representations.world_plan().is_jvm() {
         seed_native_decimal_symbols_parameter_presence(&mut constraints, facts);
+        throwable_constructor_nullability::seed(
+            program, support_program, facts, representations.world_plan(), prepared, &mut constraints,
+        );
         seed_checked_string_ingress(program, facts, prepared, &mut constraints);
         if !std::ptr::eq(program, support_program) {
             seed_checked_string_ingress(support_program, facts, prepared, &mut constraints);

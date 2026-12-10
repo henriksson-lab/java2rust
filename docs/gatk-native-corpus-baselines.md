@@ -711,11 +711,11 @@ with empty stderr and no JVM linkage. It also checked Calendar alias
 identity, zeroed fields after `clear`, and mutation through an alias.
 
 An authenticated emission of both pinned source files with the constant
-resolution repair removed the four unresolved `get` diagnostics. It
-emitted all four `InvalidDateException` constructors and the inherited
-Throwable display path. This emission still used opaque Calendar
-facades and reported an inheritance warning. The full crate and its
-20-row parity oracle remain to be checked with the executable runtime.
+resolution repair removed the four unresolved `get` diagnostics and
+proved the source Throwable constructor chain. A subsequent build with
+the retained Calendar provider compiled both files. The standalone
+Native caller matched the original 20-row digest above with empty
+stderr, an empty executable search path, and no JVM linkage.
 
 A separate authenticated fixture reproduced a move at the generated
 try closure boundary. The repaired lowering checks the original lexical
@@ -726,6 +726,36 @@ number-format exception with empty stderr at
 The same frozen producer preserved all 15 virtual file pointer rows
 at `d7e4d6f0976a577ed53ce03b4ed8b41a370bbd8a790744c0b85df2a0575a11a6`
 with empty stderr.
+
+The original declaration census records 16 explicit declarations and
+one derived default constructor. Their dispositions on the compiled
+packet are as follows.
+
+| Source declarations | Native disposition |
+| --- | --- |
+| `DateParser` and its derived no-argument constructor | Source class metadata and an executable `DateParser::new`. |
+| `DateParser.check`, `getCalendar`, `parse`, `twoDigit`, and `getIsoDate` | Executable bodies with the original control flow. The oracle reaches them through `parse` and `getIsoDate`. |
+| `SAMException` and `DateParser$InvalidDateException` | Source class metadata and Throwable envelopes retain the original binary names and superclass information. |
+| Four constructors on each exception class | Executable no-arg, message, cause-only, and message-plus-cause paths. The original parity run exercises message, explicit cause, and inherited class and cause reads. |
+
+The pipeline still reports `unsupported_inheritance` for the nested
+class. The authenticated Throwable paths above cover its constructors,
+class identity and inherited Throwable behavior. The `getIsoDate` entry
+uses the retained Native `Date` provider. An arbitrary untranslated
+Java `Date` subclass can override the virtual `getTime` call and needs
+executable code that is unavailable to this Native packet. The caller
+can obtain milliseconds from a Native implementation of that method
+and pass a retained Date constructed from the result.
+
+A follow-up checked nullable inputs to the public exception
+constructors. Both Java references for a two-level Throwable fixture
+matched all ten Native rows with empty stderr at
+`69544c25de4c3279dd8fef377ee7683f506cff5450a40bb0355fdd72f159c8e4`.
+The rows distinguish an open cause from an initialized null cause and
+verify the original cause identity. A two-package emission with the
+pinned `SAMException` also verified nullable message and cause slots
+through the subclass constructor chain. The full two-file parity replay
+with this constructor ABI is pending.
 
 ### HTSJDK AbstractIterator
 
