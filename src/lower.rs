@@ -4849,6 +4849,10 @@ fn lower_type_with_emission(
     if let Some(dispatcher) = &throwable_text {
         file.items.push(RustItem::Raw(dispatcher.item.clone()));
     }
+    match stock_output_stream::source_adapter_items(ty, protocol_callables.as_ref(), ctx) {
+        Ok(items) => file.items.extend(items.into_iter().map(RustItem::Raw)),
+        Err(reason) => file.items.push(RustItem::Raw(compile_error_item_text(&reason))),
+    }
     for item in source_external_supertype_conversion_impls_for_type(ty, ctx, throwable_text.as_ref(), runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -9514,6 +9518,7 @@ fn source_external_supertype_conversion_impls_for_type(
     }
     let mut impls = BTreeSet::new();
     let source_input_stream = source_type_extends_jdk_input_stream_facade(ty, ctx);
+    let source_output_stream = stock_output_stream::compiled_source(ty, ctx);
     if source_input_stream {
         impls.extend(source_input_stream_dispatch_impls(ty, placement, ctx, runtime_fragments));
     }
@@ -9525,6 +9530,7 @@ fn source_external_supertype_conversion_impls_for_type(
     // not the fundamental Subclass -> DeclaredSuperclass relationship.
     if let Some(super_name) =
         crate::inherited_members::embedded_external_super_name_for_type(ty, ctx.facts)
+        && !(source_output_stream && crate::facts::external_type_name_matches(&super_name, "java.io.OutputStream"))
     {
         let to_key = crate::stdlib::canonical_external_receiver_type_key(&super_name);
         let to_name = crate::external_packs::embedded_external_super_rust_name(&to_key);
@@ -9668,6 +9674,9 @@ fn source_external_supertype_conversion_impls_for_type(
             // The virtual carrier conversion was emitted above.  A panicking
             // external-adapter placeholder for the same Rust pair would both
             // overlap it and discard the source object's dynamic behavior.
+            return Vec::new();
+        }
+        if source_output_stream && matches!(to_name.as_str(), "OutputStream" | "JavaIoOutputStream") {
             return Vec::new();
         }
         let (impl_generics, target_type) =
@@ -20156,7 +20165,7 @@ fn outer_this_handle_method_companion(
     let companion_requires_outer_handle = companion.body != function.body
         || crate::native_monitor_call::method_waits(
             method, ctx.prepared_original_types, ctx.facts,
-        );
+        ) || stock_output_stream::owns_operation(ty, method, ctx);
     if !companion_requires_outer_handle
         && !source_method_body_is_receiver_independent(ty, method, ctx)
         && shared_guard_delegation_is_safe(ty, method, function.receiver, ctx)
@@ -42458,6 +42467,9 @@ fn lower_expr_with_refinements(
     if let Some(value) = sync_primitive_arraycopy::lower(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some(value) = stock_output_stream::lower_virtual(expr, env, ctx, refinements) {
+        return value;
+    }
 
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return value;
@@ -47386,6 +47398,9 @@ fn fresh_native_array_result_shape(
     };
     if let Some(shape)=fresh_native_array_clone_result_shape(expr,env,ctx){return Some(shape);}
     if let Some(shape) = crate::stream::fresh_primitive_stream_array_result_shape(expr, env.type_env(), ctx.facts) {
+        return Some(shape);
+    }
+    if let Some(shape) = stock_output_stream::fresh_byte_array_snapshot(expr, ctx) {
         return Some(shape);
     }
     // Cheap candidate pruning only. The selected target below still owns
@@ -64637,6 +64652,9 @@ fn lower_constructor_argument_for_shape(
     shape: &RustSlotShape,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if let Some(stream) = stock_output_stream::lower_nullable_constructor_argument(arg, shape, env, ctx) {
+        return stream;
+    }
     if let Some(callback) = lower_native_sam_value_argument(arg, env, shape, ctx) {
         return callback;
     }
@@ -75685,6 +75703,7 @@ fn source_method_transitively_needs_outer_handle(
     });
     let direct = captures_receiver
         || crate::native_monitor_call::method_waits(method, ctx.prepared_original_types, ctx.facts)
+        || stock_output_stream::owns_operation(method_owner, method, ctx)
         || default_equals_needs_identity
         || native_receiver_needs_owner
         || (if receiver_mutation_requires_handle {
@@ -83525,6 +83544,9 @@ fn lower_source_output_stream_write_byte_array_call(
     }
     let receiver = receiver?;
     let receiver_owner = source_receiver_owner_key(receiver, env, ctx)?;
+    if receiver_owner.find_context_type(ctx).is_some_and(|owner| stock_output_stream::compiled_source(owner, ctx)) {
+        return None;
+    }
     let signature = ctx
         .signatures
         .method_signature_by_rust_name(receiver_owner.as_str(), "write_byte_array_int_int")?;
@@ -106233,6 +106255,11 @@ fn source_external_super_conversion_available(
     // advertise the conversion merely because its Java hierarchy is known.
     if crate::facts::external_type_name_matches(target_name, "java.io.InputStream")
         && source_type_extends_jdk_input_stream_facade(actual_ty, ctx)
+    {
+        return true;
+    }
+    if crate::facts::external_type_name_matches(target_name, "java.io.OutputStream")
+        && stock_output_stream::compiled_source(actual_ty, ctx)
     {
         return true;
     }

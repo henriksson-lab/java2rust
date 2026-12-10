@@ -1152,8 +1152,8 @@ byte-array delegate matched all four Java 17 rows at
 with empty stderr. The CLI and regular library digests were
 `1ee195a12f6412e60b329dd688ed5586f3f1d58706571434afa2b5863756a68b`
 and `35f5a5596b9dc58fb778d8c5e9b2246baad91266ebf0dab04b4a9fee86e77123`.
-The original oracle's compiled source delegate still requires the
-owning virtual OutputStream adapter.
+That stock-delegate check predates the owning source adapter used by the
+original oracle's compiled delegate.
 
 Both `OutputStream` and `LocationAware` need Native adapters over one
 retained source owner. Advance the position at the Java write point and
@@ -1165,6 +1165,43 @@ the original signed value for `write(int)`; only the final byte sink
 narrows it. Repeated closes reach the delegate. Delegate failures propagate
 with their original identity. These requirements affect the source stream
 representation, virtual ABI and the subclass's entry points.
+
+The exact two-file packet passed Cargo check and replayed all four
+stock-delegate rows on the normal Native CLI
+`4dcc7cd1b5a90241eacb1612cfaad0bb93a0fe11e25c30a9f7f0fb0ede61320a`
+and regular library
+`56ef351238139d056abca71e1d355ad8944dc8daf6fe55e0141c42e892590632`.
+The same build also compiled the exact production sources with a
+translated delegate fixture. Its Native observer matched both original
+eight-row Java 17 runs with empty stderr at
+`98e4d595fe84722f0ae3e43b06c9cba8e5604a2dcbaf933b9a132b8634ae5e97`.
+The observer checked that the OutputStream and LocationAware projections
+identify the same original instance. Both producer roles and exact inputs
+matched before and after each run.
+
+The focused `tests/fixtures/native_compiled_output_stream` caller matched
+both Java 17 runs at
+`80b35e2db45d0e74ad3153c5184770a1c91b58ac13bffdf826566e6b3290e1b3`.
+It re-enters the wrapper to read its updated position, sees the original
+`257` scalar and byte-array reference, and writes through that reference.
+It checks null range forwarding, the original exception identity,
+repeated closes and the deferred null-delegate failure.
+The same translator build also reproduced the complete CircularByteBuffer,
+PeekableIterator and CompressedDataList reference outputs with empty stderr.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `LocationAware`, `getPosition` | Interface metadata and executable source-backed dispatch |
+| `PositionalOutputStream`, `out`, `position` | Class metadata and a retained owner with nullable delegate and live position |
+| Constructor and `getPosition` | Executable initialization and field access |
+| All three `write` overloads | Executable writes with retained Java byte-array and delegate dispatch |
+| `close` | Executable lexical superclass call followed by virtual close on the delegate |
+
+A delegate that calls back into Java code needs its compiled Native class
+and exact owning call adapters linked with the translation. A class name
+or a Java classfile supplied at runtime provides no Native executable body.
+Other stock stream wrappers that pass borrowed Rust byte slices still require
+an owning byte-array path to call a compiled source override.
 
 ### HTSJDK Histogram
 

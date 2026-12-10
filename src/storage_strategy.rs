@@ -1245,8 +1245,7 @@ fn plan_storage_strategies_with_provider_requirements(
     // A proved SOURCE owner retained by a native view uses this same SOURCE
     // interface -> implementor -> field graph; it is not a native callback
     // node or a fictitious class allocation for the interface itself.
-    source_callbacks.extend(requirements.iter().filter_map(|(name, placement)|
-        (placement.sync() && interfaces.contains(name)).then_some(name.clone())));
+    source_callbacks.extend(provider_reachable.iter().filter(|name| interfaces.contains(*name)).cloned());
     let source_callback_sync = source_callbacks.into_iter()
         .filter(|name| callback_reachable.contains(name)).collect();
     for (name, facts) in types.iter_mut() {

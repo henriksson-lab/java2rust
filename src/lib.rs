@@ -83,6 +83,7 @@ mod original_string_type_binding;
 mod native_jdk_string;
 mod native_operation_backend;
 mod native_monitor_call;
+mod native_output_stream_call;
 mod native_map_object_query;
 mod native_checked_hash_map_field;
 mod native_checked_map_key_tree;
@@ -1861,6 +1862,10 @@ fn build_batch_translation_context_with_world(
             &support_program, source_symbols.prepared_original_type_replay(),
             &semantic.facts, &mut native_storage_requirements,
         );
+        native_output_stream_call::extend_storage_requirements(
+            &support_program, source_symbols.prepared_original_type_replay(),
+            &semantic.facts, &mut native_storage_requirements,
+        );
     }
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &support_program, &semantic.usage, &resolved_context.facts,
@@ -1890,6 +1895,10 @@ fn build_batch_translation_context_with_world(
         );
     representations = representations.with_world_plan(world.clone());
     native_monitor_call::require_canonical_array_arguments(
+        &support_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations,
+    );
+    native_output_stream_call::require_canonical_byte_arrays(
         &support_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
     );
@@ -2493,6 +2502,10 @@ fn translate_parsed_source_with_context(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut native_header_requirements,
     );
+    native_output_stream_call::extend_storage_requirements(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut native_header_requirements,
+    );
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &semantic_program, &semantic.usage, &semantic_resolved_facts,
         &native_header_requirements, &[],
@@ -2502,6 +2515,10 @@ fn translate_parsed_source_with_context(
         source_symbols.current_prepared_source_aliases(&semantic_program).as_ref(),
     );
     native_monitor_call::require_canonical_array_arguments(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations,
+    );
+    native_output_stream_call::require_canonical_byte_arrays(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations,
     );

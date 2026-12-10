@@ -2986,7 +2986,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
-        seed_monitored_primitive_array_presence(support_program, facts, prepared, &mut constraints);
+        seed_retained_primitive_array_presence(support_program, facts, prepared, &mut constraints);
         seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
@@ -3781,7 +3781,7 @@ fn seed_source_interface_cursor_defaults(
     constraints.source_interface_cursors = cursors;
 }
 
-fn seed_monitored_primitive_array_presence(
+fn seed_retained_primitive_array_presence(
     program: &Program,
     facts: &FactSet,
     prepared: Option<&PreparedOriginalTypeReplay>,
@@ -3791,9 +3791,18 @@ fn seed_monitored_primitive_array_presence(
     else { return; };
     for declaration in crate::original_java_authority::source_declaration_sites(program) {
         let owner = declaration.owner();
+        let output_stream = crate::native_output_stream_call::source_owner(owner, Some(prepared), facts);
+        if output_stream {
+            seed_output_stream_constructor_presence(owner, program, prepared, constraints);
+        }
         for member in &owner.members {
             let Member::Method(method) = member else { continue; };
-            if !crate::native_monitor_call::method_waits(method, Some(prepared), facts) {
+            let virtual_output_array = output_stream
+                && crate::native_output_stream_call::OutputOperation::for_method(method)
+                    .is_some_and(|operation| operation.takes_array());
+            if !virtual_output_array
+                && !crate::native_monitor_call::method_waits(method, Some(prepared), facts)
+            {
                 continue;
             }
             let key = MethodKey::source_method(owner, method);
@@ -3804,6 +3813,44 @@ fn seed_monitored_primitive_array_presence(
                 }
             }
         }
+    }
+}
+
+fn seed_output_stream_constructor_presence(
+    owner: &TypeDecl,
+    program: &Program,
+    prepared: &PreparedOriginalTypeReplay,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    for member in &owner.members {
+        let Member::Constructor(ctor) = member else { continue; };
+        let [param] = ctor.params.as_slice() else { continue; };
+        let Some(formal) = ctor.original_type_context.as_ref().and_then(|index| index.parameter_at(ctor.span, 0))
+            else { continue; };
+        let Some((target, Expr::Var(_, argument))) = ctor.body.as_ref()
+            .and_then(|body| retained_supplier_presence::assignment(body.statements.first()?))
+            else { continue; };
+        let Some(context) = crate::original_string_type_binding::named_executable_context(member) else { continue; };
+        if !argument.field_selection_site().is_some_and(|site| site.executable_context() == &context
+            && site.original_name() == formal.declaration().original_name())
+        {
+            continue;
+        }
+        let Some((field, declared)) = retained_supplier_presence::original_instance_field(owner, &scope, &context, target)
+            else { continue; };
+        if crate::types::without_nullable(&field.ty) != crate::types::without_nullable(&param.ty)
+            || !matches!(declared, OriginalJavaTypeSelection::Declared {
+                binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                enclosing: None, arguments,
+            } if binary_name == crate::native_output_stream_call::OWNER && module == "java.base" && arguments.is_empty())
+        {
+            continue;
+        }
+        let requirement = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+        let key = ConstructorKey::source_constructor(owner, ctor);
+        add_constructor_param_constraint(constraints, &key, &param.name, requirement);
     }
 }
 

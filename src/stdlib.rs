@@ -16078,6 +16078,39 @@ impl std::fmt::Display for BufferedReader {
     }
 }
 
+pub type JavaOutputByteArray = std::sync::Arc<std::sync::Mutex<Vec<i8>>>;
+
+/// A compiled OutputStream subclass operating on its original Java owner.
+/// The byte array can remain live after a virtual call returns.
+pub trait JavaOutputStreamDispatch: Send + Sync {
+    fn identity(&self) -> *const ();
+    fn write_int(&self, value: i32) -> Result<(), JavaException>;
+    fn write_array(&self, bytes: Option<JavaOutputByteArray>) -> Result<(), JavaException> {
+        let length = java_output_array_length(&bytes)?;
+        self.write_range(bytes, 0, length)
+    }
+    fn write_range(&self, bytes: Option<JavaOutputByteArray>, offset: i32, length: i32)
+        -> Result<(), JavaException>
+    {
+        let size = java_output_array_length(&bytes)?;
+        let end = offset.checked_add(length).filter(|end| offset >= 0 && length >= 0 && *end <= size)
+            .ok_or_else(|| JavaException::from_constructor("IndexOutOfBoundsException", None, None))?;
+        let bytes = bytes.expect("array length checked nonnull");
+        for index in offset..end {
+            let byte = bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[index as usize];
+            self.write_int(i32::from(byte))?;
+        }
+        Ok(())
+    }
+    fn flush(&self) -> Result<(), JavaException> { Ok(()) }
+    fn close(&self) -> Result<(), JavaException> { Ok(()) }
+}
+
+fn java_output_array_length(bytes: &Option<JavaOutputByteArray>) -> Result<i32, JavaException> {
+    let bytes = bytes.as_ref().ok_or_else(|| JavaException::from_constructor("NullPointerException", None, None))?;
+    Ok(bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len() as i32)
+}
+
 enum JavaOutputTarget {
     Closed,
     Memory(Vec<u8>),
@@ -16087,6 +16120,7 @@ enum JavaOutputTarget {
     Failed(String),
     PrintStream(PrintStream),
     AutoFlush(OutputStream),
+    Compiled(std::sync::Arc<dyn JavaOutputStreamDispatch>),
 }
 
 struct JavaOutputState {
@@ -16105,6 +16139,28 @@ pub struct OutputStream {
 }
 
 impl OutputStream {
+    pub fn from_source(stream: impl JavaOutputStreamDispatch + 'static) -> Self {
+        Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
+            target: JavaOutputTarget::Compiled(std::sync::Arc::new(stream)),
+            closed: false,
+        })) }
+    }
+
+    fn compiled_dispatch(&self) -> Option<std::sync::Arc<dyn JavaOutputStreamDispatch>> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &state.target {
+            JavaOutputTarget::Compiled(stream) => Some(stream.clone()),
+            _ => None,
+        }
+    }
+
+    fn identity(&self) -> (bool, *const ()) {
+        match self.compiled_dispatch() {
+            Some(stream) => (true, stream.identity()),
+            None => (false, std::sync::Arc::as_ptr(&self.state).cast()),
+        }
+    }
+
     fn with_flush_after_write(stream: OutputStream) -> Self {
         Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
             target: JavaOutputTarget::AutoFlush(stream), closed: false,
@@ -16180,6 +16236,7 @@ impl OutputStream {
         }
         match &mut state.target {
             JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
+            JavaOutputTarget::Compiled(_) => panic!("Native virtual OutputStream call requires an original Java byte array"),
             JavaOutputTarget::Memory(output) => {
                 output.extend_from_slice(bytes);
                 Ok(())
@@ -16203,7 +16260,49 @@ impl OutputStream {
     pub fn write(&self, value: i32) -> Result<(), JavaException> { self.write_int(value) }
 
     pub fn write_int(&self, value: i32) -> Result<(), JavaException> {
+        if let Some(stream) = self.compiled_dispatch() {
+            return stream.write_int(value);
+        }
+        let auto_flush = {
+            let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match &state.target {
+                JavaOutputTarget::AutoFlush(stream) => Some(stream.clone()),
+                _ => None,
+            }
+        };
+        if let Some(stream) = auto_flush {
+            return stream.write_int(value).and_then(|()| stream.flush());
+        }
         self.write_bytes(&[(value & 0xff) as u8])
+    }
+
+    pub fn write_java_array(&self, bytes: Option<JavaOutputByteArray>) -> Result<(), JavaException> {
+        if let Some(stream) = self.compiled_dispatch() {
+            return stream.write_array(bytes);
+        }
+        let length = java_output_array_length(&bytes)?;
+        self.write_java_range(bytes, 0, length)
+    }
+
+    pub fn write_java_range(&self, bytes: Option<JavaOutputByteArray>, offset: i32, length: i32)
+        -> Result<(), JavaException>
+    {
+        if let Some(stream) = self.compiled_dispatch() {
+            return stream.write_range(bytes, offset, length);
+        }
+        let target = {
+            let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match &state.target {
+                JavaOutputTarget::AutoFlush(stream) => Some(stream.clone()),
+                _ => None,
+            }
+        };
+        if let Some(stream) = target {
+            return stream.write_java_range(bytes, offset, length).and_then(|()| stream.flush());
+        }
+        let bytes = bytes.ok_or_else(|| JavaException::from_constructor("NullPointerException", None, None))?;
+        let bytes = bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.write_3(&bytes, offset, length)
     }
 
     pub fn write_1(&self, bytes: &[i8]) -> Result<(), JavaException> {
@@ -16241,6 +16340,9 @@ impl OutputStream {
 
     pub fn flush(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
+        if let Some(stream) = self.compiled_dispatch() {
+            return stream.flush();
+        }
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let JavaOutputTarget::AutoFlush(stream) = &state.target {
             let stream = stream.clone(); drop(state); return stream.flush();
@@ -16252,7 +16354,7 @@ impl OutputStream {
         // after close. Buffered writer state must not turn this into a failure.
         if state.closed { return Ok(()); }
         match &mut state.target {
-            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
+            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) | JavaOutputTarget::Compiled(_) => unreachable!("delegated output dispatch was snapshotted"),
             JavaOutputTarget::Memory(_) => Ok(()),
             JavaOutputTarget::File(_) => Ok(()),
             JavaOutputTarget::Stdout => std::io::stdout()
@@ -16270,6 +16372,9 @@ impl OutputStream {
 
     pub fn close(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
+        if let Some(stream) = self.compiled_dispatch() {
+            return stream.close();
+        }
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let JavaOutputTarget::AutoFlush(stream) = &state.target {
             let stream = stream.clone(); drop(state); return stream.close();
@@ -16281,7 +16386,7 @@ impl OutputStream {
             return Ok(());
         }
         let result = match &mut state.target {
-            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
+            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) | JavaOutputTarget::Compiled(_) => unreachable!("delegated output dispatch was snapshotted"),
             // Closing a ByteArrayOutputStream has no effect in Java.
             JavaOutputTarget::Memory(_) => Ok(()),
             JavaOutputTarget::File(output) => output
@@ -16329,20 +16434,24 @@ impl std::fmt::Debug for OutputStream {
 }
 
 impl PartialEq for OutputStream {
-    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.state, &other.state) }
+    fn eq(&self, other: &Self) -> bool { self.identity() == other.identity() }
 }
 
 impl Eq for OutputStream {}
 
+impl JavaReferenceIdentity for OutputStream {
+    fn java_reference_identity(&self) -> *const () { self.identity().1 }
+}
+
 impl std::hash::Hash for OutputStream {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::ptr::hash(std::sync::Arc::as_ptr(&self.state), state);
+        std::ptr::hash(self.identity().1, state);
     }
 }
 
 impl std::fmt::Display for OutputStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "java.io.OutputStream@{:p}", std::sync::Arc::as_ptr(&self.state))
+        write!(f, "java.io.OutputStream@{:p}", self.identity().1)
     }
 }
 
@@ -16383,6 +16492,10 @@ impl From<OutputStream> for JavaIoOutputStream {
 
 impl From<JavaIoOutputStream> for OutputStream {
     fn from(value: JavaIoOutputStream) -> OutputStream { value.stream }
+}
+
+impl JavaReferenceIdentity for JavaIoOutputStream {
+    fn java_reference_identity(&self) -> *const () { self.stream.java_reference_identity() }
 }
 
 impl JavaIntoOutputStream for JavaIoOutputStream {
