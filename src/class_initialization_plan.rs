@@ -94,13 +94,15 @@ impl<'a> Namespace<'a, '_> {
                     return Err(PlanError::MissingOriginalOwner(owner.name.clone()));
                 }
             }
+            let prepared_parameters = self.prepared_type_parameter_names(raw, owner);
             if raw.modifiers != owner.modifiers
-                || !self.reproduced_inner_type_parameters(raw, owner)
+                || (prepared_parameters.is_none() && !self.reproduced_inner_type_parameters(raw, owner))
                 || raw.permits != owner.permits
             {
                 return Err(PlanError::ChangedHierarchy(owner.name.clone()));
             }
-            let changed = raw.type_param_bounds != owner.type_param_bounds
+            let changed = prepared_parameters.is_some()
+                || raw.type_param_bounds != owner.type_param_bounds
                 || raw.extends != owner.extends
                 || raw.implements != owner.implements;
             if changed
@@ -111,6 +113,24 @@ impl<'a> Namespace<'a, '_> {
         }
         Ok(raw)
     }
+
+    /// Accept a changed spelling only from the sealed compiler preparation
+    /// of this exact original declaration. The enclosing capture suffix has
+    /// a separate proof because it changes the physical parameter inventory.
+    fn prepared_type_parameter_names(&self, raw: &TypeDecl, current: &TypeDecl) -> Option<&[String]> {
+        if raw.type_params == current.type_params
+            || raw.type_params.len() != current.type_params.len()
+            || !self.published_owner(current)
+        {
+            return None;
+        }
+        let mut prepared = self.prepared?.units().iter().flat_map(declarations)
+            .filter(|candidate| original_matches(raw, candidate));
+        let declaration = prepared.next()?;
+        (prepared.next().is_none() && declaration.type_params == current.type_params)
+            .then_some(declaration.type_params.as_slice())
+    }
+
     fn reproduced_inner_type_parameters(&self, raw: &TypeDecl, current: &TypeDecl) -> bool {
         if raw.type_params == current.type_params {
             return true;
@@ -237,7 +257,7 @@ impl<'a> Namespace<'a, '_> {
             })
         })
     }
-    /// Recursively transport SOURCE qualification only. Structure, arity,
+    /// Recursively transport SOURCE qualification and prepared binder names. Structure, arity,
     /// argument/bound order and wildcard variance remain unchanged. Current
     /// normalized names are never rebound in an ambient NAME scope.
     fn type_transport_matches(
@@ -246,8 +266,9 @@ impl<'a> Namespace<'a, '_> {
         raw: &JavaType,
         current: &JavaType,
         root: Option<&OriginalHierarchySelectedOwner>,
+        prepared_parameters: Option<&[String]>,
     ) -> bool {
-        if raw == current {
+        if raw == current && prepared_parameters.is_none() {
             return true;
         }
         fn atom(ty: &JavaType) -> Option<(&str, &[JavaType])> {
@@ -259,6 +280,12 @@ impl<'a> Namespace<'a, '_> {
         }
         if let (Some((written, raw_args)), Some((name, current_args))) = (atom(raw), atom(current))
         {
+            if root.is_none() && raw_args.is_empty()
+                && let Some(prepared) = prepared_parameters
+                && let Some(ordinal) = raw_owner.type_params.iter().position(|binder| binder == written)
+            {
+                return current_args.is_empty() && prepared.get(ordinal).is_some_and(|binder| binder == name);
+            }
             if raw_args.len() != current_args.len() {
                 return false;
             }
@@ -304,18 +331,18 @@ impl<'a> Namespace<'a, '_> {
             return raw_args
                 .iter()
                 .zip(current_args)
-                .all(|(a, b)| self.type_transport_matches(raw_owner, a, b, None));
+                .all(|(a, b)| self.type_transport_matches(raw_owner, a, b, None, prepared_parameters));
         }
         use crate::java_ir::WildcardBound;
         match (raw, current) {
             (JavaType::Array(a), JavaType::Array(b)) => {
-                self.type_transport_matches(raw_owner, a, b, None)
+                self.type_transport_matches(raw_owner, a, b, None, prepared_parameters)
             }
             (JavaType::Intersection(a), JavaType::Intersection(b)) => {
                 a.len() == b.len()
                     && a.iter()
                         .zip(b)
-                        .all(|(a, b)| self.type_transport_matches(raw_owner, a, b, None))
+                        .all(|(a, b)| self.type_transport_matches(raw_owner, a, b, None, prepared_parameters))
             }
             (
                 JavaType::Wildcard(Some(WildcardBound::Extends(a))),
@@ -324,11 +351,12 @@ impl<'a> Namespace<'a, '_> {
             | (
                 JavaType::Wildcard(Some(WildcardBound::Super(a))),
                 JavaType::Wildcard(Some(WildcardBound::Super(b))),
-            ) => self.type_transport_matches(raw_owner, a, b, None),
-            _ => false,
+            ) => self.type_transport_matches(raw_owner, a, b, None, prepared_parameters),
+            _ => raw == current,
         }
     }
     fn header_transport_matches(&self, raw: &TypeDecl, owner: &TypeDecl) -> bool {
+        let prepared_parameters = self.prepared_type_parameter_names(raw, owner);
         if (raw.type_param_bounds.len() != owner.type_param_bounds.len()
             && (raw.type_params == owner.type_params
                 || !self.reproduced_inner_type_parameters(raw, owner)))
@@ -342,7 +370,7 @@ impl<'a> Namespace<'a, '_> {
             .zip(&owner.type_param_bounds)
             .all(|(a, b)| match (a, b) {
                 (None, None) => true,
-                (Some(a), Some(b)) => self.type_transport_matches(raw, a, b, None),
+                (Some(a), Some(b)) => self.type_transport_matches(raw, a, b, None, prepared_parameters),
                 _ => false,
             });
         let superclass = match (&raw.extends, &owner.extends) {
@@ -369,6 +397,7 @@ impl<'a> Namespace<'a, '_> {
                     &crate::parser::parse_hierarchy_type(a),
                     &crate::parser::parse_hierarchy_type(b),
                     root,
+                    prepared_parameters,
                 )
             }
             _ => false,
@@ -386,6 +415,7 @@ impl<'a> Namespace<'a, '_> {
                     &crate::parser::parse_hierarchy_type(a),
                     &crate::parser::parse_hierarchy_type(b),
                     local_root,
+                    prepared_parameters,
                 )
             })
     }
@@ -415,6 +445,7 @@ impl<'a> Namespace<'a, '_> {
             &crate::parser::parse_hierarchy_type(a),
             &crate::parser::parse_hierarchy_type(b),
             Some(selected),
+            self.prepared_type_parameter_names(raw, owner),
         )
     }
     fn source(&self, selected: &str) -> Result<&'a TypeDecl, PlanError> {
@@ -458,6 +489,7 @@ impl<'a> Namespace<'a, '_> {
                         &crate::parser::parse_hierarchy_type(raw_header),
                         &crate::parser::parse_hierarchy_type(current_header),
                         None,
+                        self.prepared_type_parameter_names(raw, owner),
                     ))
             {
                 return Err(PlanError::ChangedHierarchy(owner.name.clone()));
@@ -499,7 +531,8 @@ impl<'a> Namespace<'a, '_> {
         let selected=header.selected_owner(relation,ordinal,&written)
             .ok_or_else(||PlanError::UnresolvedDependency(format!("owned local parent selection missing for {}",owner.name)))?;
         if raw_header!=current_header && (!self.published_owner(owner)
-            || !self.type_transport_matches(header.original(),&written,&crate::parser::parse_hierarchy_type(current_header),Some(selected))) {
+            || !self.type_transport_matches(header.original(),&written,&crate::parser::parse_hierarchy_type(current_header),Some(selected),
+                self.prepared_type_parameter_names(header.original(), owner))) {
             return Err(PlanError::ChangedHierarchy(owner.name.clone()));
         }
         match selected {

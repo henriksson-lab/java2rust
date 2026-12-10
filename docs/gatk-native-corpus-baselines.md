@@ -908,6 +908,22 @@ The nullable prefetched value drives hasNext. The original next method
 still advances when that value is null, so a later non-null value can be
 exposed by an explicit next call.
 
+A fresh replay on the checked counted-iterator producer reports 37 Rust
+errors. The failures include the prepared `Object` binder in class
+initialization, the cursor and inherited default-method ABIs, Stream
+close dispatch and reflective lookup.
+
+A reduced two-file packet isolates initialization of a class that
+implements a generic interface with a parameter named `Object`. The
+planner now accepts the sealed preparation's renamed binder and checks
+the original interface root separately from its type arguments. The Native
+observer matched two OpenJDK 17 rows for the original class name, retained
+element identity and a separate `java.lang.Object` call. The output
+SHA-256 is `536805c7a87594bb67a9d233976893f2ba88fed8a2a051a331349775373531a7`.
+The immutable CLI and regular library SHA-256 digests were
+`47b2dce91e74448eddea8acc311ddcd2ea5f5dcc67797d33bd28b6a82f55638b`
+and `88ee015bc816c481861e8b85601706ab20631ee647bc5e3a8cb0a55a0792c624`.
+
 The CloseableIterator defaults need inherited traversal through that same
 header and a zero-argument checked callback for Stream.close. CloserUtil
 must preserve the IOException-only catch on direct Closeable calls and
