@@ -103,6 +103,27 @@ entry point. Explicit `Object` instantiations need cloneable canonical
 reference storage that retains the original hash, equality and display
 operations. The caller currently uses noncloneable legacy erased boxes.
 
+The exact pinned KV source also generated and passed Cargo check with a
+separately translated callback fixture on the normal Native CLI
+`7da5a2a91c510197e3057918f0f5f8b16b29f36c478ac2f28519a16e53b78b15`
+and regular library
+`dc19bcbb916c2803b07c1bfedbc3070c1a804c70c8f9a7c0edc3b6bbbf6bfa6c`.
+The Native observer matched all 13 rows from both original Java 17 runs
+with empty stderr at
+`721ca42c6cfc5ca55b0138626dce023f457e746752a09ef8e4e106bd0f7d3c9e`.
+It uses the original typed getter results and checks the wildcard view's
+identity against the typed owner. It then exercises `equals` with a
+second generic instantiation and runs the translated payload's equality,
+hash and text callbacks. Translating Java calls to wildcard getters and
+inline `<Object, Object>` factory calls remains separate work.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `KV<K,V>`, `key`, `value` | Class metadata and immutable owner with retained, independently nullable fields |
+| `of` and the private constructor | Executable generic factory and allocation, preserving null and aliasing |
+| `getKey`, `getValue` | Executable typed getters returning the original retained references |
+| `equals`, `hashCode`, `toString` | Executable checked Object operations with the original callback order |
+
 ## HTSJDK BlockCompressedFilePointerUtil
 
 The production-only Rust crate compiled. Inspection against the original
