@@ -2069,7 +2069,7 @@ struct OriginalParentDeclarationOwner {
     position: usize,
     parent_count: usize,
     owner: crate::instantiated_native_ancestry::BoundOwner,
-    authenticated_argument_count: Option<usize>,
+    authenticated_arguments: Option<Vec<crate::instantiated_native_ancestry::BoundType>>,
 }
 fn capture_raw_parent_declaration_owners(
     units: &[(&mut Program,&str)],
@@ -2087,7 +2087,7 @@ fn capture_raw_parent_declaration_owners(
             for position in 0..count {
                 if let Ok(BoundType::Named{owner,args})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
                     records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner,
-                        authenticated_argument_count:authenticated.then_some(args.len())});
+                        authenticated_arguments:authenticated.then_some(args)});
                 }
             }
         }
@@ -2250,8 +2250,19 @@ impl PreparedOriginalTypeUnits {
         &self,names:&SourceTypeNames,position:usize,parent_count:usize,
         expected:&crate::instantiated_native_ancestry::BoundOwner,
     )->Option<usize> {
-        let record=self.original_parent_declaration(names,position,parent_count)?;
-        (expected==&record.owner).then_some(record.authenticated_argument_count).flatten()
+        let (owner, arguments) = self.original_bound_parent(names, position, parent_count)?;
+        (expected == owner).then_some(arguments.len())
+    }
+
+    /// The scoped original binding captured under the raw hierarchy census.
+    /// This describes the declared parent schema before the resolver rewrites
+    /// names. An emitter must still certify its concrete storage and ABI.
+    pub(crate) fn original_bound_parent(
+        &self, names: &SourceTypeNames, position: usize, parent_count: usize,
+    ) -> Option<(&crate::instantiated_native_ancestry::BoundOwner,
+        &[crate::instantiated_native_ancestry::BoundType])> {
+        let record = self.original_parent_declaration(names, position, parent_count)?;
+        Some((&record.owner, record.authenticated_arguments.as_deref()?))
     }
 
     fn original_parent_declaration(

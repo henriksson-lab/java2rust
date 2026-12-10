@@ -1630,6 +1630,12 @@ as share its map storage.
 The Java probe also verifies that removing and replacing an entry
 leaves the previously retained list available with its original contents.
 
+A separate Java 17 subclass oracle verifies identity across `Map` and
+`HashMap` views, virtual `put` dispatch through the erased bridge, and
+`getOrDefault` bypassing an overriding `get`. It also verifies that appending
+to a stored immutable list throws through `List.add`. Both runs agree at
+`d62dd08c3566094eea15fe42580d869c0f5e3d0ce2f85977697d9c3d7101c389`.
+
 The checked HashMap removal prerequisite now passes a seven-row Java 17
 oracle and a Native run at
 `53cd3aecc99096a751cc9b74dd8c5c566ae505899da5efc8ef3bf454388b5ea7`.
@@ -1638,3 +1644,24 @@ order on a collision, the removed value's reference identity, null
 values, absent keys, and an existing cursor's fail-fast behavior.
 Native stderr was empty. On the same frozen producer, the exact
 CompressedDataList and Graph packets also matched their Java oracles.
+
+The exact ListMap now compiles with one checked HashMap allocation.
+The Native observer uses the generated checked-map projection and matches
+all five Java 17 rows with empty stderr at
+`5bacdeb78fcd6210fcd9bb1fa39ff8f19328d05ffc33a7db6c34ac713a426a60`.
+It mutates the projected map, then calls the original translated `add`
+through the source owner. Existing lists retain their identity and receive
+the appended values. A null mapping receives a new list, and a removed
+list remains available through its previous reference.
+
+| Original declaration | Native disposition in the pinned packet |
+| --- | --- |
+| `ListMap<K,V>` and its `HashMap<K,List<V>>` binding | Instantiated source type with checked parent storage and a checked Native projection |
+| Implicit no-argument constructor | Executable constructor with one stock HashMap allocation |
+| `add(K,V)` | Checked lookup and insertion, retained ArrayList allocation, and checked List append with separate nullable key, list and element slots |
+
+This replay uses Native callers of the projected map. Co-translated Java
+upcasts through `HashMap` and `Map`, the overriding subclass, and the
+immutable-list callback remain separate verification cases. The new
+ArrayList path uses an element reference-copy bound on the allocating
+method so later List reads and iterators can retain the original elements.

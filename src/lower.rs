@@ -1620,6 +1620,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     // so this file's signature inventory cannot rule out a retained view.
     let uses_retained_collections =
         signatures.uses_retained_native_collection_storage(facts) || uses_array_list_view
+            || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeListView)
             || facade_support.requires_native_retained_runtime;
     let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
     runtime_needs.extend(&runtime_frame.collect(&support_file));
@@ -2016,6 +2017,20 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         if names.iter().any(|name| source_names.contains(name)) {
             diagnostics.error("runtime_support_namespace_conflict", "selected native Properties runtime conflicts with a source declaration");
             return LoweredProgram::new(RustFile { items: vec![RustItem::Raw("compile_error!(\"selected native Properties runtime conflicts with source namespace\");".into())] }, diagnostics);
+        }
+        file.items.push(recipe);
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeListView)
+        && !support_item_declared_type_names(&facade_support_items).contains("JavaListView")
+    {
+        let recipe = RustItem::Raw(crate::stdlib::java_list_view_runtime_support().into());
+        let names = support_item_declared_type_names(std::slice::from_ref(&recipe));
+        let source_names = support_item_declared_type_names(&user_file.items);
+        if names.iter().any(|name| source_names.contains(name)) {
+            diagnostics.error("runtime_support_namespace_conflict", "native List view conflicts with an emitted source declaration");
+            return LoweredProgram::new(RustFile { items: vec![RustItem::Raw(
+                "compile_error!(\"native List view conflicts with an emitted source declaration\");".into(),
+            )] }, diagnostics);
         }
         file.items.push(recipe);
     }
@@ -9538,6 +9553,9 @@ fn source_external_supertype_conversion_impls_for_type(
         return vec!["compile_error!(\"SOURCE Throwable requires its authenticated final synchronized original header\");".into()];
     }
     let mut impls = BTreeSet::new();
+    if let Some(adapter) = checked_hash_map::direct_parent_conversion(ty, ctx) {
+        impls.insert(adapter);
+    }
     let source_input_stream = source_type_extends_jdk_input_stream_facade(ty, ctx);
     let source_output_stream = stock_output_stream::compiled_source(ty, ctx);
     if source_input_stream {
@@ -13533,6 +13551,13 @@ fn lower_constructor_field_value_plan(
             )
         }
         ConstructorFieldValuePlan::Default { field_name, shape } => {
+            if field_name == "__java_super" && ctx.facts.native_hash_map_parent_layouts.lookup(owner_ty, ctx.facts).is_some() {
+                let value = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "new"]), vec![]);
+                use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
+                let mut needs = RuntimeNeeds::one(RuntimeNeed::NativeCheckedHashMap);
+                needs.extend(&RuntimeNeeds::one(RuntimeNeed::NativeListView));
+                return (field_name, needs.preserve(value));
+            }
             if field_name == "__java_super"
                 && let Some(base) = source_exception_embedded_base(&JavaType::Named { name: owner_ty.name.clone(), args: vec![] }, ctx)
             {
@@ -100815,6 +100840,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         lower_source_java_enum_values_expr_for_slot(expr, env, &slot, ctx, refinements)
     {
         return enum_values_expr;
+    }
+    if let Some(list) = checked_hash_map::lower_list_birth(expr, env, &slot, ctx, refinements) {
+        return list;
     }
     if let Some(collection_expr) =
         lower_empty_native_collection_constructor_for_slot(expr, &slot, ctx)

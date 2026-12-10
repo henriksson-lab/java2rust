@@ -2,6 +2,21 @@
 use super::*;
 use crate::original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, ReceiverRole};
 
+pub(super) fn direct_parent_conversion(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<String> {
+    ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    let parent = ctx.signatures.field_shape(&ty.name, "__java_super")?;
+    if parent.view != ViewShape::CheckedHashMap || parent.native_allocation.sync() {
+        return None;
+    }
+    let parent = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(parent, ctx.facts, ctx.representations));
+    let name = crate::java_naming::rust_name_for_java_named_type(&ty.name);
+    let binders = ty.type_params.join(", ");
+    Some(format!(
+        "impl<{binders}> From<&{name}<{binders}>> for {parent} {{\n    \
+         fn from(source: &{name}<{binders}>) -> Self {{ source.__java_super.clone() }}\n}}"
+    ))
+}
+
 pub(super) fn lower_sorted_keys(
     expr: &Expr,
     env: &ShapeEnv,
@@ -139,6 +154,40 @@ pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> 
     Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), need.preserve(value)))
 }
 
+pub(super) fn lower_list_birth(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    if target.view != ViewShape::ListInterface || target.native_allocation.sync() {
+        return None;
+    }
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)?;
+    let Expr::New { ty, .. } = expr else { return None; };
+    if !layout.array_list_birth(expr) {
+        return None;
+    }
+    let child = native_collection_child_result_shape(target, 0, ctx)?;
+    let mut backing = crate::shape_projection::native_cursor_shape_with_element("java.util.ArrayList", child.clone());
+    backing.retain_nominal_java_type(ty);
+    backing.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
+    let value = lower_retained_collection_construction(expr, env, &Slot::Assignment(backing), ctx, refinements)?;
+    let copy = erased_collection_reference_copy_operation(&child, ctx)
+        .unwrap_or_else(|| RustExpr::path(["std", "clone", "Clone", "clone"]));
+    let view = function_call_projection(RustExpr::path(["JavaListView", "from_native_allocation_with_copy"]), vec![value, copy]);
+    let view = apply_result_value_policy_from_ctx(view, ctx);
+    let mut actual = target.clone();
+    actual.java_ty = crate::types::without_nullable(&target.java_ty).clone();
+    actual.ownership = OwnershipShape::Owned;
+    let adapted = apply_expr_to_slot_via_plan(view, actual, slot, ctx.facts);
+    Some(crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeListView)
+        .preserve(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), adapted)))
+}
+
 pub(super) fn lower(
     expr: &Expr,
     env: &ShapeEnv,
@@ -147,6 +196,10 @@ pub(super) fn lower(
 ) -> Option<(RustExpr, RustSlotShape)> {
     if let Some(tree) = lower_sorted_keys(expr, env, ctx, refinements) {
         return Some(tree);
+    }
+    if let Some((parent, method, handle)) = inherited_stock_receiver(expr, ctx) {
+        let Expr::Call { args, .. } = expr else { return None; };
+        return lower_operation(expr, args, parent, method, handle, env, ctx, refinements);
     }
     let Expr::Call {
         receiver: Some(receiver),
@@ -190,18 +243,6 @@ pub(super) fn lower(
     else {
         return refuse("checked HashMap lacks a selected native Map operation");
     };
-    let (mut endpoint, checked) = match method {
-        NativeCollectionMethod::MapGet => ("get_result", true),
-        NativeCollectionMethod::MapGetOrDefault => ("get_or_default_result", true),
-        NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
-        NativeCollectionMethod::MapInsert => ("put_result", true),
-        NativeCollectionMethod::MapRemove if default_object_query_selected(expr, method, ctx) => ("remove_result", true),
-        NativeCollectionMethod::Len => ("len", false),
-        NativeCollectionMethod::IsEmpty => ("is_empty", false),
-        _ => return refuse("selected native Map operation lacks a checked HashMap adapter"),
-    };
-    let mut statements = Vec::new();
-    let handle = env.fresh_local_name("__java_checked_map");
     let receiver_value = lower_expr_with_refinements(receiver, env, ctx, refinements);
     let receiver_value =
         materialize_current_self_handle_shared_field_receiver(receiver, receiver_value, env, ctx);
@@ -227,7 +268,64 @@ pub(super) fn lower(
             vec![force_shared_borrow_projection(receiver_value)],
         )
     };
-    statements.push(ordered_assignment_let_stmt(&handle, receiver_value));
+    lower_operation(expr, args, parent, method, receiver_value, env, ctx, refinements)
+}
+
+fn inherited_stock_receiver(
+    expr: &Expr,
+    ctx: LowerCtx<'_>,
+) -> Option<(RustSlotShape, NativeCollectionMethod, RustExpr)> {
+    use crate::native_hash_map_parent_layout::StockVirtualOperation;
+    let current_type = ctx.current_type?;
+    let owner = find_context_type_decl_by_erased_name(ctx, current_type)?;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)?;
+    let method = match layout.stock_virtual_operation(expr)? {
+        StockVirtualOperation::Get => NativeCollectionMethod::MapGet,
+        StockVirtualOperation::Put => NativeCollectionMethod::MapInsert,
+    };
+    let shape = ctx.signatures.field_shape(&owner.name, "__java_super")?.clone();
+    if shape.view != ViewShape::CheckedHashMap || shape.native_allocation.sync() {
+        return None;
+    }
+    let receiver = match ctx.current_self_handle {
+        Some(handle) if source_type_uses_implemented_shared_storage(current_type, ctx) => {
+            if source_shared_storage_placement(current_type, ctx).sync() {
+                return None;
+            }
+            receiver_method_call_projection_exact(RustExpr::Var(handle.into()), "borrow", vec![])
+        }
+        Some(handle) => RustExpr::Var(handle.into()),
+        None => this_expr(),
+    };
+    let handle = apply_clone_projection(field_projection(receiver, "__java_super"));
+    Some((shape, method, handle))
+}
+
+fn lower_operation(
+    expr: &Expr,
+    args: &[Expr],
+    parent: RustSlotShape,
+    method: NativeCollectionMethod,
+    receiver: RustExpr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let refuse = |reason| Some((crate::unsupported::compile_error_expr(reason), parent.clone()));
+    let (mut endpoint, checked) = match method {
+        NativeCollectionMethod::MapGet => ("get_result", true),
+        NativeCollectionMethod::MapGetOrDefault => ("get_or_default_result", true),
+        NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
+        NativeCollectionMethod::MapInsert => ("put_result", true),
+        NativeCollectionMethod::MapRemove if default_object_query_selected(expr, method, ctx) => {
+            ("remove_result", true)
+        }
+        NativeCollectionMethod::Len => ("len", false),
+        NativeCollectionMethod::IsEmpty => ("is_empty", false),
+        _ => return refuse("selected native Map operation lacks a checked HashMap adapter"),
+    };
+    let handle = env.fresh_local_name("__java_checked_map");
+    let mut statements = vec![ordered_assignment_let_stmt(&handle, receiver)];
     let mut lowered = Vec::new();
     for (index, argument) in args.iter().enumerate() {
         let mut stored = native_collection_child_result_shape(&parent, index, ctx)?;
@@ -270,7 +368,12 @@ pub(super) fn lower(
                 );
             }
         }
-        let value = if current_instance_field_shape_with_env(argument, env, ctx).is_some_and(|field| {
+        let retain_list = index == 1 && method == NativeCollectionMethod::MapInsert
+            && stored.view == ViewShape::ListInterface && matches!(argument, Expr::Var(_, _));
+        let value = if retain_list {
+            let value = lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx);
+            apply_clone_projection(value)
+        } else if current_instance_field_shape_with_env(argument, env, ctx).is_some_and(|field| {
             field.java_ty == stored.java_ty && field.view == stored.view
                 && field.ownership == OwnershipShape::Owned
         }) {

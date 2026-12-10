@@ -20,6 +20,7 @@ pub(crate) struct ExternalInheritedInstanceField {
     field_type: JavaType,
     field_nullability: Option<NullabilityState>,
     charset_base_layout: Option<crate::native_charset_base_layout::LayoutWitness>,
+    hash_map_base_layout: Option<crate::native_hash_map_parent_layout::Layout>,
 }
 
 impl ExternalInheritedInstanceField {
@@ -41,6 +42,7 @@ impl ExternalInheritedInstanceField {
             field_type,
             field_nullability,
             charset_base_layout: None,
+            hash_map_base_layout: None,
         }
     }
 
@@ -58,6 +60,10 @@ impl ExternalInheritedInstanceField {
 
     pub(crate) fn charset_base_layout(&self) -> Option<&crate::native_charset_base_layout::LayoutWitness> {
         self.charset_base_layout.as_ref()
+    }
+
+    pub(crate) fn hash_map_base_layout(&self) -> Option<&crate::native_hash_map_parent_layout::Layout> {
+        self.hash_map_base_layout.as_ref()
     }
 }
 
@@ -362,6 +368,16 @@ pub(crate) fn external_inherited_instance_fields_for_type(
                 );
             }
         }
+    }
+    if let Some(layout) = facts.native_hash_map_parent_layouts.lookup(ty, facts)
+        && seen_fields.insert("__java_super".to_string())
+    {
+        let mut field = ExternalInheritedInstanceField::new(
+            crate::native_hash_map_parent_layout::HASH_MAP.into(), "__java_super".into(),
+            "__java_super".into(), layout.field_type(), Some(NullabilityState::DefinitelyNonNull),
+        );
+        field.hash_map_base_layout = Some(layout.clone());
+        fields.push(field);
     }
     if let Some(super_name) = embedded_external_super_name_for_type(ty, facts)
         && seen_fields.insert("__java_super".to_string())

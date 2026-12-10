@@ -39479,7 +39479,7 @@ impl<T0> {sync_ty}<T0> {{
 /// A List interface projection owns its Java receiver identity independently
 /// from its Rust dispatch table. Source operations must be immutable callbacks:
 /// holding a mutable callback-cell borrow would forbid Java reentrancy.
-fn java_list_view_runtime_support() -> &'static str {
+pub(crate) fn java_list_view_runtime_support() -> &'static str {
     r#"pub enum JavaInterfaceProjection<V> {
     Unknown,
     Absent,

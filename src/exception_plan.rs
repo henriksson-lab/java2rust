@@ -82,6 +82,7 @@ pub enum FallibilityReason {
     /// actions or provider callbacks; they need no fabricated SOURCE callee.
     NativeSpliteratorCallThrow,
     NativeIteratorBulkCallThrow,
+    NativeInheritedHashMapCallThrow,
     NativeChecksumCallThrow,
     NativePublicMethodReflectionThrow,
     NativeMonitorWaitThrow,
@@ -884,6 +885,34 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         }
     }
     if prepared.is_some() && !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        for declaration in crate::original_java_authority::source_declaration_sites(program) {
+            let owner = declaration.owner();
+            let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else {
+                continue;
+            };
+            let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
+                let mut selected = false;
+                crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |child| {
+                    selected |= layout.stock_virtual_operation(child).is_some();
+                });
+                selected
+            };
+            let effect = ExpressionEffect {
+                expression: &expression,
+                handles: &|types| catches_intrinsic_exception(types, "Throwable"),
+                learn: None,
+            };
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                if method.body.as_ref().is_some_and(|body| block_has_unhandled_expression_effect(
+                    body, &crate::expr_shape::ShapeEnv::new(), &effect,
+                )) {
+                    let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::NativeInheritedHashMapCallThrow);
+                }
+            }
+        }
         let selected = |expr: &Expr| {
             crate::native_reflection_provider::originally_selected_public_method(
                 expr, prepared, facts,

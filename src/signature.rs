@@ -2993,6 +2993,7 @@ fn solve_signature_round_with_protocol_items(
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
+        seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3547,6 +3548,63 @@ fn seed_checked_hash_map_returns(
             {
                 constraints.checked_map_collector_keys.insert(key, name);
             }
+        }
+    }
+}
+
+fn seed_inherited_hash_map_list_locals(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::native_hash_map_parent_layout::StockVirtualOperation;
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else {
+            continue;
+        };
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            let mut uses_map = false;
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                uses_map |= layout.stock_virtual_operation(expr).is_some();
+            });
+            if uses_map {
+                for param in &method.params {
+                    if layout.stored_reference_binder(&param.ty).is_some_and(|binder| {
+                        !method.type_params.iter().any(|name| name == binder)
+                    }) {
+                        add_method_param_constraint(constraints, &key, &param.name,
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+                    }
+                }
+            }
+            let Some(slots) = constraints.methods.get_mut(&key) else {
+                continue;
+            };
+            crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                let Stmt::VarDecl { binding: Some(binding), initializer: Some(initializer), .. } = stmt else {
+                    return;
+                };
+                if layout.stock_virtual_operation(initializer) != Some(StockVirtualOperation::Get) {
+                    return;
+                }
+                let Some(slot) = slots.local_mut_by_binding(binding) else { return; };
+                let JavaType::Named { name, args } = crate::types::without_nullable(&slot.java_ty) else { return; };
+                if !matches!(name.as_str(), "List" | "java.util.List") || args.len() != 1 {
+                    return;
+                }
+                retain_only_storage_nullability(&mut slot.constraints, NullabilityState::MaybeNull);
+                push_unique_signature_constraints(&mut slot.constraints, &[
+                    SignatureConstraint::StorageSlot,
+                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                    SignatureConstraint::RequiredView(ViewShape::ListInterface),
+                    SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                    SignatureConstraint::NullableValueAtPath(vec![0]),
+                ]);
+            });
         }
     }
 }
@@ -15796,12 +15854,19 @@ fn checked_map_query_binders(
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, plan, Some(context));
     };
     let collect = |expr: &Expr, env: &ShapeEnv| -> Option<()> {
+        let facts = context.facts()?;
+        if let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts)
+            && layout.stock_virtual_operation(expr).is_some()
+            && let Some(key) = layout.key_binder()
+        {
+            keys.borrow_mut().insert(key.to_owned());
+            return Some(());
+        }
         let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
         let tree = crate::native_checked_map_key_tree::operands(expr);
         let map = tree.as_ref().map_or(receiver.as_ref(), |parts| parts.map);
         let shape = crate::expr_shape::infer_expr_shape_with_context(map, env, context);
         if shape.view != ViewShape::CheckedHashMap { return None; }
-        let facts = context.facts()?;
         if crate::call_plan::facade_abi_for_receiver_call(
             receiver, name, args, facts, context.external_index()?, env.type_env(),
         ).is_some_and(|abi| matches!(abi.provenance,
@@ -19125,7 +19190,9 @@ fn collect_type_signatures(
             facts,
             &[],
         );
-        if let Some(layout) = inherited.charset_base_layout() {
+        if let Some(layout) = inherited.hash_map_base_layout() {
+            field_shape = layout.map_storage();
+        } else if let Some(layout) = inherited.charset_base_layout() {
             // This is the physical platform subobject, not the Copy builtin
             // descriptor used by ordinary Charset references.
             let placement = crate::storage_strategy::effective_storage_placement(

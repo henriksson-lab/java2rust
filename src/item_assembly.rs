@@ -10001,7 +10001,11 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
                     bounds.push(bound);
                 }
             }
-            if source_method_class_type_param_needs_clone_bound(
+            let needs_list_element_copy = cache.storage_context.is_some_and(|context| {
+                context.facts.native_hash_map_parent_layouts.lookup(ty, context.facts)
+                    .is_some_and(|layout| layout.requires_list_element_copy(method, type_param))
+            });
+            if needs_list_element_copy || source_method_class_type_param_needs_clone_bound(
                 ty,
                 method,
                 type_param,
@@ -11809,6 +11813,8 @@ fn struct_fields_for_type(
                         } else {
                             RustType::Named("compile_error!(\"unproved SOURCE Charset base field schema\")".into())
                         }
+                    } else if inherited.hash_map_base_layout().is_some() && shape.view == ViewShape::CheckedHashMap {
+                        rust_type_for_slot_maybe_with_representations(&shape, facts, representations)
                     } else if inherited.rust_name() == "__java_super" {
                         // The carrier is an exact base-class subobject.  Do
                         // not re-project it through the open-hierarchy

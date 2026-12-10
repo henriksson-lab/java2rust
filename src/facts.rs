@@ -73,6 +73,7 @@ pub struct FactSet {
     pub source_spliterator_ancestry: crate::java_spliterator_plan::SourceSpliteratorAncestryFacts,
     /// Opaque owned SOURCE base layouts; no constructor or upcast permission.
     pub native_charset_base_layouts: crate::native_charset_base_layout::LayoutCatalog,
+    pub native_hash_map_parent_layouts: crate::native_hash_map_parent_layout::Catalog,
     pub generic_parameter_variance_facts: Vec<GenericParameterVarianceFact>,
     pub type_capability_overrides: Vec<TypeCapabilityOverride>,
     pub owned_recovery_capability_facts: Vec<OwnedRecoveryCapabilityFact>,
@@ -141,6 +142,7 @@ impl Default for FactSet {
             source_interface_projection_context: None,
             source_spliterator_ancestry: Default::default(),
             native_charset_base_layouts: Default::default(),
+            native_hash_map_parent_layouts: Default::default(),
             generic_parameter_variance_facts: Vec::new(),
             type_capability_overrides: Vec::new(),
             owned_recovery_capability_facts: Vec::new(),
@@ -2735,6 +2737,7 @@ impl FactSet {
         // Either fact universe can be partial; no union of published proofs.
         self.invalidate_source_interface_projection_catalog();
         self.native_charset_base_layouts.extend_from(other.native_charset_base_layouts);
+        self.native_hash_map_parent_layouts.extend_from(other.native_hash_map_parent_layouts);
         self.source_spliterator_ancestry.extend_from(other.source_spliterator_ancestry);
         self.disable_builtin_external_packs |= other.disable_builtin_external_packs;
         self.java_string_identity_representation |= other.java_string_identity_representation;
