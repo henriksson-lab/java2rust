@@ -84,10 +84,13 @@ probe of the immutable String paths matched both Java runs for all four
 rows, covering getter identity, equal and unequal pairs, hash and display.
 The output digest is
 `64d0b24ccc0e9b0d69ea7d37afca8998a272622d44566c831539e06ef282cfa3`.
-Co-translating the full Java caller produces six compile errors. Its
-nullable calls propagate through both factory formals into the private
-constructor. The production-only translation still narrows those formals to
-present values.
+Co-translating the full Java caller produces six compile errors in that
+candidate. Its translated calls with null reach both factory formals and
+the private constructor. A later diagnostic build also preserves nullable
+formals in the production-only packet. Its standalone nullable String
+probe matched both Java runs for absent and mixed payloads, getter
+identity, hash, equality and display at
+`f65d2b650ae0b28d2eb022d92b158254c5fd8d080c63810b495700538ef2ca4e`.
 The wildcard caller needs dependent getters that return retained erased
 values and a transport that can pass the view to the original Object
 entry point. Explicit `Object` instantiations need cloneable canonical

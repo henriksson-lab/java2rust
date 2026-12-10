@@ -3322,6 +3322,7 @@ fn collect_signature_constraints_with_constant_context(
             facts,
             &external_index,
             &declared_source_types,
+            prepared,
             &mut constraints,
         );
     }
@@ -22869,6 +22870,90 @@ fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
     }
 }
 
+// A public generic factory accepts null before any translated caller supplies
+// evidence. Admit direct, authenticated forwarding into a constructor whose
+// own unbounded binders are instantiated by the factory's return type.
+fn exports_nullable_generic_factory(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    usage: Option<&MethodUsageFacts>,
+    program: &Program,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> Option<()> {
+    use crate::original_java_authority::ConstructorTargetOrigin;
+
+    if owner.kind != TypeKind::Class
+        || !method.modifiers.contains(&Modifier::Public)
+        || !method.modifiers.contains(&Modifier::Static)
+        || method.type_params.is_empty()
+        || method.params.is_empty()
+    {
+        return None;
+    }
+
+    let [Stmt::Return(Some(birth @ Expr::New {
+        qualifier: None, body: None, infer_type_arguments: true, ..
+    }))] = method.body.as_ref()?.statements.as_slice() else { return None };
+    let [call] = usage?.constructor_call_sites() else { return None };
+    let constructor = call.resolved()?;
+    if call.boundary() != CallArgumentBoundary::InternalSameType
+        || call.arg_count() != method.params.len()
+        || call.argument_bindings().len() != method.params.len()
+    {
+        return None;
+    }
+
+    let scope = prepared?.constructor_body_scope(program).ok()??;
+    let selected = scope.new_selection_for_type(owner, birth).ok()??;
+    let selected = selected.original_selection();
+    if selected.target_origin() != ConstructorTargetOrigin::SourceDeclared
+        || selected.target_binary_owner() != owner.source_names.as_ref()?.binary
+    {
+        return None;
+    }
+    let target_decl = selected.target_source_declaration()?;
+    let target = owner.members.iter().find_map(|member| {
+        let Member::Constructor(ctor) = member else { return None };
+        (ctor.original_type_context.as_ref()?.named_declaration_at(ctor.span, "constructor_declaration")?
+            == target_decl).then_some(ctor)
+    })?;
+    if ConstructorKey::source_constructor(owner, target) != ConstructorKey::resolved_constructor(constructor)
+        || !target.modifiers.contains(&Modifier::Private)
+        || !target.type_params.is_empty()
+        || target.params.len() != method.params.len()
+    {
+        return None;
+    }
+
+    let JavaType::Named { name: result_owner, args: returned_args } = &method.return_type else { return None };
+    if returned_args.len() != owner.type_params.len()
+        || !crate::inherited_members::find_type_decl_for_owner_context(program, &owner.name, result_owner)
+            .is_some_and(|decl| std::ptr::eq(decl, owner))
+    {
+        return None;
+    }
+    let mut forwarded_bindings = HashSet::new();
+    for (index, target_parameter) in target.params.iter().enumerate() {
+        let (_, binding) = call.argument_bindings().iter().find(|(position, _)| *position == index)?;
+        if !forwarded_bindings.insert(binding) {
+            return None;
+        }
+        let parameter = method.params.iter().find(|parameter| parameter.binding() == Some(binding))?;
+        let JavaType::Named { name: binder, args } = &parameter.ty else { return None };
+        let JavaType::Named { name: owner_binder, args: target_args } = &target_parameter.ty else { return None };
+        let binder_index = method.type_params.iter().position(|name| name == binder)?;
+        let owner_index = owner.type_params.iter().position(|name| name == owner_binder)?;
+        if !args.is_empty() || !target_args.is_empty()
+            || method.type_param_bounds.get(binder_index).is_some_and(Option::is_some)
+            || owner.type_param_bounds.get(owner_index).is_some_and(Option::is_some)
+            || returned_args[owner_index] != parameter.ty
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn collect_type_signature_constraints(
     ty: &TypeDecl,
     program: &Program,
@@ -22877,6 +22962,7 @@ fn collect_type_signature_constraints(
     facts: &FactSet,
     external_index: &ExternalFactLookupIndex<'_>,
     declared_source_types: &HashSet<String>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
     constraints: &mut SignatureConstraintState,
 ) {
     for member in &ty.members {
@@ -22923,6 +23009,8 @@ fn collect_type_signature_constraints(
                     );
                 let captured = captured_binding_names_for_method(facts, &ty.name, &method.name);
                 let method_usage = usage.source_method_usage(ty, method);
+                let nullable_factory = representations.is_some_and(|plan| !plan.world_plan().is_jvm())
+                    && exports_nullable_generic_factory(ty, method, method_usage, program, prepared).is_some();
                 let param_names = method
                     .params
                     .iter()
@@ -22950,11 +23038,9 @@ fn collect_type_signature_constraints(
                                 &param_body_facts,
                                 array_queries.parameter(&query_method,param_index),
                             );
-                        if accepts_nullable_object {
-                            // A Java Object protocol override is callable with
-                            // null even when no known source caller passes it.
-                            // Seed the declared ABI before adapters/call-site
-                            // propagation, rather than unwrapping at a bridge.
+                        if accepts_nullable_object || nullable_factory {
+                            // Preserve null at the exported slot before
+                            // adapters and caller-driven constraints.
                             push_unique_signature_constraints(
                                 &mut constraints,
                                 &[SignatureConstraint::RequiredStorageNullability(
@@ -23242,6 +23328,7 @@ fn collect_type_signature_constraints(
                     facts,
                     external_index,
                     declared_source_types,
+                    prepared,
                     constraints,
                 );
             }

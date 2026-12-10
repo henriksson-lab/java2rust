@@ -9,6 +9,45 @@ mod common;
 use common::{GeneratedCrateModule, cargo_test_generated_modules};
 
 #[test]
+fn exported_generic_factory_preserves_null_with_reordered_method_binders() {
+    let source = r#"
+public class GenericFactoryIngress<Key, Value> {
+    private final Key key;
+    private final Value value;
+
+    private GenericFactoryIngress(Key key, Value value) {
+        this.key = key;
+        this.value = value;
+    }
+
+    public static <Left, Right> GenericFactoryIngress<Right, Left> of(Left first, Right second) {
+        return new GenericFactoryIngress<>(second, first);
+    }
+
+    public Key getKey() { return key; }
+    public Value getValue() { return value; }
+}
+"#;
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "nullable_generic_factory_ingress",
+        &[new_java2rust::BatchSource::new("GenericFactoryIngress.java", source)],
+        r#"
+use translated::GenericFactoryIngress;
+
+fn main() {
+    let missing_key = GenericFactoryIngress::<(), ()>::of(Some(17i32), None::<i64>);
+    assert_eq!(missing_key.get_key(), None);
+    assert_eq!(missing_key.get_value().copied(), Some(17));
+    let missing_value = GenericFactoryIngress::<(), ()>::of(None::<i32>, Some(23i64));
+    assert_eq!(missing_value.get_key().copied(), Some(23));
+    assert_eq!(missing_value.get_value(), None);
+}
+"#,
+    );
+    assert!(observed.stdout.is_empty());
+}
+
+#[test]
 fn inherited_field_arguments_use_the_actual_reordered_owner_frame() {
     let source = r#"
 import java.util.List;
