@@ -960,9 +960,21 @@ The CLI and regular library SHA-256 digests were
 `18b80edf9098d8f68bdd4d9044c8b1e9d8bb0b8f645785f54682878d9b67a84d`
 and `f17a4fe07104209d929c2c9645abb08e2989d9671b5922ad6811e187ac56526d`.
 
-The CloseableIterator defaults need inherited traversal through that same
-header and a zero-argument checked callback for Stream.close. CloserUtil
-must preserve the IOException-only catch on direct Closeable calls and
+The two CloseableIterator defaults now use the same owning cursor view.
+The checked list drain closes after successful traversal. The lazy
+stream retains a zero-argument callback on the original owner. Both
+carry nullable items through traversal. A three-file probe with the
+unchanged CloseableIterator source and a compiled cursor matched all
+four Java 17 rows at
+`94ef712bc0aad42e325676324cb826a24d7c616f448331f99efe69c202c770c2`
+with empty stderr. The exact PeekableIterator packet has four remaining
+errors in CloserUtil. The same producer preserved all seven focused
+prefetch rows and all eight original CompressedDataList rows. The CLI
+and regular library SHA-256 digests were
+`f580aedf156113e98a9477658a878dff4bcf8a2157025823489281f63c902215`
+and `4c711e873cde1205a6630729a21300a7acdda8ae88a9e8dd58e51db5afe4bc40`.
+
+CloserUtil must preserve the IOException-only catch on direct Closeable calls and
 the reflection exception handling on fallback. A known compiled class
 requires an executable public no-argument method catalogue and dispatch
 thunk. A later untranslated class has no such Native executable definition

@@ -2292,6 +2292,16 @@ impl PreparedOriginalTypeUnits {
             .ok_or_else(|| "owned original hierarchy authority unavailable".to_string())?
             .validate_unchanged()
     }
+
+    pub(crate) fn original_interface_parent_and_binder(
+        &self,
+        names: &SourceTypeNames,
+        parent_count: usize,
+        ordinal: usize,
+    ) -> Option<(&crate::original_java_authority::OriginalHierarchySelectedOwner, usize)> {
+        self._census.hierarchy_owners.as_ref()?
+            .selected_interface_parent_and_binder(names, parent_count, ordinal)
+    }
     pub(crate) fn hierarchy_owner_scope(&self)->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
         self._census.hierarchy_owners.as_ref()?.prepare_captured_units(&self.inputs)
     }

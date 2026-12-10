@@ -3327,6 +3327,51 @@ impl VerifiedOriginalHierarchyOwners {
     pub(crate) fn validate_unchanged(&self) -> Result<(), String> {
         self.environment.validate_unchanged()
     }
+
+    /// Replay one already attributed raw interface edge that forwards its
+    /// own binder. Consumers separately certify the current header and body.
+    pub(crate) fn selected_interface_parent_and_binder(
+        &self,
+        names: &crate::java_ir::SourceTypeNames,
+        parent_count: usize,
+        ordinal: usize,
+    ) -> Option<(&OriginalHierarchySelectedOwner, usize)> {
+        let declaration = names.original_declaration.as_ref()?;
+        let mut headers = self.units.iter().flat_map(|unit| &unit.headers)
+            .filter(|header| header.names.original_declaration.as_ref() == Some(declaration));
+        let header = headers.next()?;
+        if headers.next().is_some() || &header.names != names
+            || header.kind != crate::java_ir::TypeKind::Interface
+            || header.extends.iter().chain(&header.implements).count() != parent_count
+        {
+            return None;
+        }
+        let mut rows = header.selections.iter().filter(|(relation, index, _, _)| {
+            *relation == OriginalHierarchyRelation::Extends && *index == ordinal
+        });
+        let (_, _, written, selected) = rows.next()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        let crate::java_ir::JavaType::Named { args, .. } =
+            crate::parser::parse_hierarchy_type(written.original_slice())
+        else { return None; };
+        let [crate::java_ir::JavaType::Named { name, args }] = args.as_slice()
+        else { return None; };
+        if !args.is_empty() {
+            return None;
+        }
+        // A directly declared, unqualified binder wins over other source or
+        // imported type names at this original usesite.
+        let mut binders = header.parameters.iter().enumerate()
+            .filter(|(_, parameter)| *parameter == name);
+        let (index, _) = binders.next()?;
+        if binders.next().is_some() {
+            return None;
+        }
+        Some((selected.as_ref()?, index))
+    }
+
     pub(crate) fn prepare_captured_units(self:&Arc<Self>,units:&[crate::java_ir::Program])->Option<PreparedOriginalHierarchyOwners>{
         if units.len()!=self.units.len(){return None;}
         let inputs=units.iter().zip(&self.units).map(|(unit,saved)|(unit,saved.source.as_str(),saved.role)).collect::<Vec<_>>();

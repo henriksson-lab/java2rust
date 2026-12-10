@@ -88,6 +88,7 @@ pub struct SignaturePlan {
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
+    source_interface_cursors: Vec<crate::java_iterator_plan::SourceInterfaceCursor>,
     native_contract_report: Option<Arc<crate::plan_contracts::NativeContractReport>>,
     transport_optimization: crate::canonical_transport_optimizer::TransportOptimizationReport,
     source_param_abi_finalizations: Vec<SourceParamAbiFinalization>,
@@ -203,6 +204,22 @@ fn signature_constant_owner_tree(owner: &TypeDecl) -> Vec<&TypeDecl> {
 }
 
 impl SignaturePlan {
+    pub(crate) fn source_interface_cursor(
+        &self,
+        ty: &TypeDecl,
+    ) -> Option<&crate::java_iterator_plan::SourceInterfaceCursor> {
+        self.source_interface_cursors.iter().find(|cursor| cursor.matches(ty))
+    }
+
+    pub(crate) fn source_interface_cursor_default(
+        &self,
+        ty: &TypeDecl,
+        method: &MethodDecl,
+    ) -> Option<&crate::java_iterator_plan::CursorDefault> {
+        let key = JavaCallableKey::source_method_for_type(ty, method);
+        self.source_interface_cursor(ty)?.defaults.iter().find(|entry| entry.method == key)
+    }
+
     pub(crate) fn field_materialization(&self, owner: &TypeDecl, field: &FieldDecl)
         -> Result<SignatureFieldMaterialization<'_>, String>
     { self.source_field_constants.field(owner, field) }
@@ -1884,6 +1901,7 @@ pub struct SignatureConstraintState {
     original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
     source_spliterator_ingress: Arc<Vec<source_spliterator_ingress::Demand>>,
     source_spliterator_ingress_unresolved: Arc<Vec<String>>,
+    source_interface_cursors: Vec<crate::java_iterator_plan::SourceInterfaceCursor>,
     verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
     // Original-receipt-backed stored paths, activated only by an actual Sync parent demand.
     raw_schema_stored_children: Arc<HashMap<SignatureDependencyNode, Vec<(Vec<usize>, Vec<usize>, bool)>>>,
@@ -2968,6 +2986,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
+        seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
     }
@@ -3732,6 +3751,32 @@ fn seed_retained_iterator_parameter_presence(
             add_constructor_param_constraint(constraints, &constructor, &param.name, requirement);
         }
     }
+}
+
+fn seed_source_interface_cursor_defaults(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let cursors = crate::java_iterator_plan::authenticated_source_interface_cursors(
+        program, facts, prepared,
+    );
+    for cursor in &cursors {
+        let Some(owner) = find_signature_type_decl(program, &cursor.owner) else { continue; };
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let key = JavaCallableKey::source_method_for_type(owner, method);
+            if cursor.defaults.iter().any(|entry| entry.method == key) {
+                add_method_return_constraint(
+                    constraints,
+                    &MethodKey::source_method(owner, method),
+                    SignatureConstraint::NullableValueAtPath(vec![0]),
+                );
+            }
+        }
+    }
+    constraints.source_interface_cursors = cursors;
 }
 
 /// A BitSet facade is a Java reference at source callable boundaries.
@@ -15293,6 +15338,7 @@ fn build_signature_plan_from_constraints(
     let mut plan = SignaturePlan {
         source_field_constants: constraints.source_field_constants.clone(),
         array_root_queries:constraints.array_root_queries.clone(),
+        source_interface_cursors: constraints.source_interface_cursors.clone(),
         solve_iterations,
         diagnostics: {
             let mut diagnostics = fixpoint_diagnostics;

@@ -879,6 +879,23 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
     for ty in &program.types {
         collect_type_decls(ty, &mut types);
     }
+    if let Some(signatures) = signatures {
+        for ty in &types {
+            if let Some(cursor) = signatures.source_interface_cursor(ty) {
+                for member in &ty.members {
+                    if let Member::Method(method) = member
+                        && cursor.defaults.iter().any(|entry| {
+                            entry.method == crate::java_signature::JavaCallableKey::source_method_for_type(ty, method)
+                        })
+                    {
+                        let entry = callables.entry(CallableKey::source_method_for_type(ty, method)).or_default();
+                        entry.returns_result = true;
+                        entry.reasons.push(FallibilityReason::IteratorProtocolThrow);
+                    }
+                }
+            }
+        }
+    }
     for ty in types {
         if ty.kind == TypeKind::Enum {
             let key = CallableKey::method_identity(

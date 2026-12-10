@@ -7179,6 +7179,14 @@ pub(crate) fn source_interface_trait_item_with_surface(
     );
     methods.extend(trait_object_support_method_signatures(&trait_path));
     forwarding_signatures.extend(trait_object_support_method_signatures(&trait_path));
+    if let Some(cursor) = signatures.source_interface_cursor(ty) {
+        let signature = format!(
+            "    fn __java_iterator_view(&self) -> JavaIterator<Option<{}>>;",
+            cursor.binder,
+        );
+        methods.push(signature.clone());
+        forwarding_signatures.push(signature);
+    }
     if let Some(original) = crate::source_callbacks::source_producer_original_reference_recipe(
         ty, program, facts, representations, signatures,
     ) {
@@ -8558,7 +8566,45 @@ fn trait_impl_for_type(
     });
     // A borrowed payload cannot recover the Java owning reference. Use the
     // already emitted ABI inventory, not a second analysis of method bodies.
-    let shared_adapter = shared_trait_adapter_for_placement(placement, companion_only);
+    let cursor = signatures.source_interface_cursor(interface);
+    let shared_adapter = shared_trait_adapter_for_placement(placement, companion_only || cursor.is_some());
+    if cursor.is_some() && shared_adapter.is_none() {
+        return Some(format!("compile_error!({:?});", format!(
+            "native Iterator interface view from {} to {} requires its canonical owning source receiver",
+            ty.name, interface.name,
+        )));
+    }
+    let cursor_projection = if let Some(cursor) = cursor {
+        let projection = substitutions.get(&cursor.binder).and_then(|item| {
+            crate::java_iterator_plan::source_interface_view(
+                ty, item.clone(), program, facts, representations, signatures,
+            )
+        }).filter(|(plan, _)| {
+            emitted_methods.is_some_and(|emitted| {
+                [&plan.has_next, &plan.next].into_iter().chain(plan.remove.as_ref()).all(|operation| {
+                    if plan.placement.interior_mutable() {
+                        emitted.contains(&crate::java_naming::outer_handle_companion_name(operation.rust_name()))
+                    } else {
+                        emitted.contains(operation.rust_name())
+                    }
+                })
+            })
+        });
+        if projection.is_none() {
+            return Some(format!("compile_error!({:?});", format!(
+                "native Iterator interface view from {} to {} has no matching compiled cursor ABI",
+                ty.name, interface.name,
+            )));
+        }
+        projection
+    } else {
+        None
+    };
+    let cursor_capabilities = cursor_projection.as_ref().map(|(plan, _)| {
+        crate::java_iterator_plan::owning_view_class_capabilities(
+            ty, plan, program, facts, representations, signatures,
+        )
+    }).unwrap_or_default();
     let concrete_is_clone = crate::item_assembly::source_type_supports_struct_derive_clone(
         ty,
         signatures,
@@ -8601,8 +8647,10 @@ fn trait_impl_for_type(
                 || rendered
                     .strip_prefix(type_param)
                     .is_some_and(|suffix| suffix.starts_with(':'));
+            let cursor_needs_capability = cursor_capabilities.get(type_param)
+                .is_some_and(|capabilities| capabilities.contains(&bound));
             if declares_param
-                && crate::item_assembly::source_type_param_needs_trait_impl_capability(
+                && (cursor_needs_capability || crate::item_assembly::source_type_param_needs_trait_impl_capability(
                     ty,
                     interface,
                     type_param,
@@ -8612,7 +8660,7 @@ fn trait_impl_for_type(
                     representations,
                     program,
                     &clone_cache,
-                )
+                ))
                 && !rendered
                     .split(['+', ':'])
                     .any(|existing| existing.trim() == bound)
@@ -8708,6 +8756,17 @@ fn trait_impl_for_type(
     if let Some(adapter) = shared_adapter {
         methods.extend(shared_trait_object_support_impl_methods(&trait_name));
         if let Some(method) = original_method("&self.0") { methods.push(method); }
+        if let Some((plan, shape)) = cursor_projection.as_ref() {
+            let carrier = emit_type(&rust_type_for_slot_with_facts_and_representations(
+                shape, facts, representations,
+            ));
+            let body = crate::java_iterator_plan::render_owning_view(
+                plan, &impl_type_name, "std::clone::Clone::clone(&self.0)",
+                |operation| exceptions.method_plan(operation.declaring_ty(), operation.method())
+                    .wrap_returns_in_result(),
+            );
+            methods.push(format!("    fn __java_iterator_view(&self) -> {carrier} {{ {body} }}"));
+        }
         let trait_base = trait_name.split('<').next().unwrap_or(&trait_name);
         let adapter_name = format!("__JavaShared{impl_type_name}As{trait_base}");
         let type_args = (!ty.type_params.is_empty())

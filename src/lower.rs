@@ -7822,11 +7822,16 @@ fn interface_default_trait_method_item(
         .callable_analysis
         .method_exception_plan(ty, declared_method)
         .wrap_returns_in_result();
-    let mut body = method
-        .body
-        .as_ref()
-        .map(|body| lower_block(body, &mut env, wrap_returns_in_ok, method_ctx))
-        .unwrap_or_default();
+    let cursor = (emitted_ty.name == ty.name).then(|| {
+        ctx.signatures.source_interface_cursor_default(ty, declared_method)
+    }).flatten();
+    let mut body = if let Some(cursor) = cursor {
+        vec![return_stmt(Some(render_interface_cursor_default(ty, cursor, method_ctx)), false)]
+    } else {
+        method.body.as_ref()
+            .map(|body| lower_block(body, &mut env, wrap_returns_in_ok, method_ctx))
+            .unwrap_or_default()
+    };
     append_unit_result_method_fallthrough(
         &mut body,
         method,
@@ -7872,13 +7877,64 @@ fn interface_default_trait_method_item(
         scoped_signature.trim_end_matches(';'),
         runtime_fragments.render_statements(&body, 2)
     );
-    if include_virtual {
+    if include_virtual && cursor.is_some() {
+        let scope = interface_owned_default_helper_name(&ty.name, &rust_name);
+        let delegate = |signature: &str| format!(
+            "{} {{ self.{scope}() }}", signature.trim_end_matches(';'),
+        );
+        format!("{}\n{}\n{scoped_body}", delegate(signature), delegate(&helper_signature))
+    } else if include_virtual {
         format!("{default_body}\n{helper_body}\n{scoped_body}")
     } else {
         scoped_body
     }
 
     })
+}
+
+fn render_interface_cursor_default(
+    owner: &TypeDecl,
+    cursor: &crate::java_iterator_plan::CursorDefault,
+    ctx: LowerCtx<'_>,
+) -> RustExpr {
+    let completion = owner.members.iter().find_map(|member| match member {
+        Member::Method(method)
+            if crate::java_signature::JavaCallableKey::source_method_for_type(owner, method) == cursor.completion =>
+        {
+            Some(method)
+        }
+        _ => None,
+    });
+    let Some(completion) = completion else {
+        return crate::unsupported::compile_error_expr("source Iterator default lost its completion declaration");
+    };
+    let name = crate::java_signature::source_method_rust_name(completion);
+    let name = crate::representation_lowering::rust_identifier_token(&name);
+    let checked = trait_method_exception_plan(
+        owner, completion, ctx.support_local_type_program, ctx.exceptions,
+    ).wrap_returns_in_result();
+    let call = format!("__java_completion_receiver.{name}()");
+    let call_with_result = if checked { call.clone() } else { format!("Ok({call})") };
+    let complete_list = if checked { format!("{call}?;") } else { format!("{call};") };
+    let block = match cursor.body {
+        crate::java_iterator_plan::CursorDefaultBody::DrainList => format!(
+            "{{ let mut __java_cursor = self.__java_iterator_view(); \
+                let mut __java_list = Vec::new(); \
+                while __java_cursor.has_next_result()? {{ __java_list.push(__java_cursor.next_result()?); }} \
+                let mut __java_completion_receiver = self.clone_box(); \
+                {complete_list} Ok(__java_list) }}",
+        ),
+        crate::java_iterator_plan::CursorDefaultBody::Stream { characteristics } => format!(
+            "{{ let __java_split = JavaIteratorSpliterator::unknown_size_result(\
+                Some(self.__java_iterator_view()), {characteristics})?; \
+                let __java_stream = JavaStream::from_spliterator_result(Some(__java_split), false)?; \
+                let __java_completion_owner = self.clone_box(); \
+                __java_stream.on_close_result(Some(move || {{ \
+                    let mut __java_completion_receiver = std::clone::Clone::clone(&__java_completion_owner); \
+                    {call_with_result} }})) }}",
+        ),
+    };
+    RustExpr::Raw(block)
 }
 
 fn interface_default_helper_signature(signature: &str, rust_name: &str) -> String {
@@ -20363,7 +20419,13 @@ fn lower_method_with_exception_owner(
         .callable_analysis
         .method_exception_plan(exception_ty, exception_method);
     let wrap_returns_in_ok = exception_plan.wrap_returns_in_result();
-    let mut body = if !wrap_returns_in_ok
+    let mut body = if ty.name != exception_ty.name
+        && ctx.signatures.source_interface_cursor_default(exception_ty, exception_method).is_some()
+    {
+        vec![return_stmt(Some(inherited_interface_cursor_default(
+            ty, exception_ty, exception_method, method_ctx,
+        )), false)]
+    } else if !wrap_returns_in_ok
         && method_has_tail_recursive_loop_rewrite(
             method_ctx.control_flow_plans,
             &ty.name,
@@ -21593,6 +21655,36 @@ fn source_implementation_signature_in_frame(
     ))
 }
 
+fn inherited_interface_cursor_default(
+    owner: &TypeDecl,
+    interface: &TypeDecl,
+    method: &MethodDecl,
+    ctx: LowerCtx<'_>,
+) -> RustExpr {
+    let render = || {
+        let receiver = ctx.current_self_handle?;
+        let args = crate::representation_lowering::interface_type_arguments_in_target(
+            ctx.support_local_type_program, owner, interface,
+        )?;
+        let args = args.into_iter().map(|arg| {
+            let shape = RustSlotShape::for_storage(arg);
+            emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                &shape, ctx.facts, ctx.representations,
+            ))
+        }).collect::<Vec<_>>().join(", ");
+        let trait_name = crate::java_naming::rust_name_for_java_named_type(&interface.name);
+        let method_name = crate::java_signature::source_method_rust_name(method);
+        let helper = interface_owned_default_helper_name(&interface.name, &method_name);
+        Some(RustExpr::Raw(format!(
+            "{{ let mut __java_default_owner = std::clone::Clone::clone(&{receiver}); \
+                {trait_name}::<{args}>::{helper}(&mut __java_default_owner) }}",
+        )))
+    };
+    render().unwrap_or_else(|| crate::unsupported::compile_error_expr(
+        "native Iterator default requires the canonical owning interface receiver",
+    ))
+}
+
 fn push_inherited_method_with_outer_handle_companion(
     functions: &mut Vec<RustFunction>,
     program: &Program,
@@ -21601,7 +21693,31 @@ fn push_inherited_method_with_outer_handle_companion(
     ctx: LowerCtx,
     signature: Option<&MethodSignaturePlan>,
 ) {
-    let contract = signature.map(|signature| crate::item_assembly::MethodEmissionContract {
+    let cursor_default = ctx.signatures
+        .source_interface_cursor_default(inherited.declaring_ty(), inherited.method()).is_some();
+    let cursor_signature = cursor_default.then(|| source_implementation_signature_in_frame(
+        emitted_ty, inherited.declaring_ty(), inherited.method(), ctx,
+    )).flatten();
+    let cursor_capabilities = (|| {
+        if !cursor_default || emitted_ty.type_params.is_empty() {
+            return None;
+        }
+        let interface = inherited.declaring_ty();
+        let cursor = ctx.signatures.source_interface_cursor(interface)?;
+        let bindings = crate::inherited_members::source_ancestor_type_arguments(
+            ctx.support_local_type_program, emitted_ty, interface,
+        )?;
+        let item = bindings.get(&cursor.binder)?.clone();
+        let (plan, _) = crate::java_iterator_plan::source_interface_view(
+            emitted_ty, item, ctx.support_local_type_program, ctx.facts,
+            ctx.representations, ctx.signatures,
+        )?;
+        Some(crate::java_iterator_plan::owning_view_class_capabilities(
+            emitted_ty, &plan, ctx.support_local_type_program, ctx.facts,
+            ctx.representations, ctx.signatures,
+        ))
+    })().unwrap_or_default();
+    let contract = signature.or(cursor_signature.as_ref()).map(|signature| crate::item_assembly::MethodEmissionContract {
         signature,
         declaration_owner: inherited.declaring_ty(),
         declaration: inherited.method(),
@@ -21635,7 +21751,17 @@ fn push_inherited_method_with_outer_handle_companion(
         shared_guard_delegation_is_safe(emitted_ty, inherited.method(), function.receiver, ctx);
     let mut companion =
         lower_inherited_method(program, emitted_ty, inherited, companion_ctx, contract);
-    let ordinary_requires_outer_identity = function
+    for parameter in &emitted_ty.type_params {
+        if let Some(capabilities) = cursor_capabilities.get(parameter) {
+            for capability in capabilities {
+                let bound = format!("{parameter}: {capability}");
+                if !companion.where_bounds.contains(&bound) {
+                    companion.where_bounds.push(bound);
+                }
+            }
+        }
+    }
+    let ordinary_requires_outer_identity = cursor_default || function
         .body
         .iter_mut()
         .any(replace_outer_this_compile_error_with_handoff)
@@ -105109,37 +105235,16 @@ fn lower_source_iterator_implementor_adapter(
         ctx.representations, ctx.signatures,
     )?;
     let owner = crate::java_naming::rust_name_for_java_named_type(actual_name);
-    let result_call = |binding: &str, operation: &crate::inherited_members::InheritedInstanceMethodRef<'_>| {
-        let rust_name = operation.rust_name();
-        let rendered = if plan.placement.interior_mutable() {
-            format!("{owner}::{rust_name}_with_outer(std::clone::Clone::clone(&{binding}))")
-        } else {
-            format!("{binding}.{rust_name}()")
-        };
-        let exceptions = ctx.callable_analysis.method_exception_plan(
-            operation.declaring_ty(), operation.method(),
-        );
-        if exceptions.wrap_returns_in_result() {
-            rendered
-        } else {
-            format!("Ok({rendered})")
-        }
-    };
-    let has_next_call = result_call("__java_iterator_has_source", &plan.has_next);
-    let next_call = result_call("__java_iterator_next_source", &plan.next);
-    let remove_call = plan.remove.as_ref().map_or_else(
-        || {
-            "Err(JavaException::new(\"UnsupportedOperationException\", \"Java Iterator.remove is not supported\".to_string()))".to_string()
-        },
-        |operation| result_call("__java_iterator_remove_source", operation),
-    );
     let source = runtime_fragments.render_expr(&apply_clone_projection(lowered_expr.clone()));
     // Constructor effects belong to the captured source expression. The live
     // facade construction itself returns an iterator value, never a Result.
     Some(RustExpr::shaped(
         RustExprShape::PlainValue,
-        RustExpr::Raw(format!(
-            "{{ let __java_iterator_source = {source}; let __java_iterator_has_source = std::clone::Clone::clone(&__java_iterator_source); let __java_iterator_next_source = std::clone::Clone::clone(&__java_iterator_source); let __java_iterator_remove_source = std::clone::Clone::clone(&__java_iterator_source); JavaIterator::new_live(move || {has_next_call}, move || {next_call}, move || {remove_call}) }}"
+        RustExpr::Raw(crate::java_iterator_plan::render_owning_view(
+            &plan, &owner, &source,
+            |operation| ctx.callable_analysis.method_exception_plan(
+                operation.declaring_ty(), operation.method(),
+            ).wrap_returns_in_result(),
         )),
     ))
 
