@@ -404,6 +404,24 @@ fn emit_stream_lambda_shared_native_call(
         | crate::call_plan::CallTargetPlan::NativeCollectionMethod { .. } => 11,
         _ => return None,
     };
+    if matches!(target, crate::call_plan::CallTargetPlan::NativeCollectionMethod {
+        method: crate::call_plan::NativeCollectionMethod::Contains
+            | crate::call_plan::NativeCollectionMethod::ListIndexOf, ..
+    }) && value == StreamLambdaValue::OwnedItem
+        && let (Some(context), Some(env), Some(input)) = (ctx.comparator_lowering, ctx.env, param_shape)
+    {
+        let call = Expr::Call {
+            origin: Default::default(),
+            receiver: Some(Box::new(receiver.clone())),
+            name: name.to_owned(),
+            args: args.to_vec(),
+            type_args: Vec::new(),
+            resolved: resolved.cloned(),
+        };
+        if let Some(value) = context.lower_owned_list_query(&call, param, param_rust, input, env) {
+            return Some(stream_lambda_expr(value, precedence));
+        }
+    }
     let native_equals_receiver_is_stream_param = matches!(
         (&target, receiver),
         (

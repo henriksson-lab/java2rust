@@ -17975,6 +17975,11 @@ impl JavaSyncErasedReference {
     }
 }
 
+impl JavaListQueryReference for JavaString {
+    fn into_list_query_header(self) -> Option<JavaErasedValue> {
+        Some(JavaErasedValue::from_java_string_with_object_equals(self))
+    }
+}
 "# } else { "" };
     // This exact runtime endpoint owns a real immutable numeric header.
     // Publication is typed, not an arbitrary Rust-value equals capability.
@@ -18006,6 +18011,11 @@ impl JavaErasedValue {{
                 let original = <{wrapper} as std::clone::Clone>::clone(&hash_original);
                 Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
             }})
+    }}
+}}
+impl JavaListQueryReference for {wrapper} {{
+    fn into_list_query_header(self) -> Option<JavaErasedValue> {{
+        Some(JavaErasedValue::from_java_boxed_{suffix}_with_object_equals(self))
     }}
 }}
 impl JavaSyncErasedReference {{
@@ -18707,6 +18717,23 @@ pub fn java_retarget_erased_generic_value<
 }}
 
 {object_string_result_protocol}
+/// An owning Java reference admitted for a generic checked List Object query.
+/// Clone must only copy its reference header. The projection is made outside
+/// the backing store loan, and the original virtual operation runs after that.
+pub trait JavaListQueryReference: Clone {{
+    fn into_list_query_header(self) -> Option<JavaErasedValue>;
+}}
+impl<T: JavaListQueryReference> JavaListQueryReference for Option<T> {{
+    fn into_list_query_header(self) -> Option<JavaErasedValue> {{
+        self.and_then(JavaListQueryReference::into_list_query_header)
+    }}
+}}
+impl JavaListQueryReference for JavaErasedValue {{
+    fn into_list_query_header(self) -> Option<JavaErasedValue> {{ Some(self) }}
+}}
+impl JavaListQueryReference for JavaSyncErasedReference {{
+    fn into_list_query_header(self) -> Option<JavaErasedValue> {{ Some(self.local_view()) }}
+}}
 {object_string_equals_factory}
 {object_numeric_equals_factory}
 

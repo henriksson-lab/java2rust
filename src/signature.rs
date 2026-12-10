@@ -83,6 +83,7 @@ pub struct SignaturePlan {
     execution_world: crate::execution_world::ExecutionWorld,
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
+    generic_list_queries: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
@@ -15226,6 +15227,7 @@ fn build_signature_plan_from_constraints(
     method_generic_projection::publish_erased_slots(program,support_program,representations,facts,constraints,&mut plan);
     erased_forwarding_flow::publish(constraints,usage,facts,representations,&mut plan);
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
+    publish_generic_list_queries(support_program, constraints, usage, representations, facts, &mut plan);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
         crate::source_callbacks::SourceCallbackPlan::build_with_native_protocols(
@@ -15331,6 +15333,114 @@ fn build_signature_plan_from_constraints(
     plan.native_contract_report = Some(Arc::new(report));
     plan.method_generic_projections = method_generic_projection::collect(program, support_program, &plan, representations, facts);
     plan
+}
+
+impl SignaturePlan {
+    pub(crate) fn requires_generic_list_query(
+        &self, owner: &TypeDecl, method: &MethodDecl, binder: &str,
+    ) -> bool {
+        self.generic_list_queries.get(&MethodKey::source_method(owner, method))
+            .is_some_and(|binders| binders.contains(binder))
+    }
+}
+
+fn publish_generic_list_queries(
+    program: &Program,
+    constraints: &SignatureConstraintState,
+    usage: &UsageFacts,
+    representations: &RepresentationPlan,
+    facts: &FactSet,
+    plan: &mut SignaturePlan,
+) {
+    if facts.original_object_equals_context.is_none() {
+        return;
+    }
+    let bodies: Vec<_> = usage.method_entries().filter_map(|(key, body)| {
+        Some((method_key_for_usage(constraints, key)?, body))
+    }).collect();
+    for (key, body) in &bodies {
+        if !body.generic_list_query_binders().is_empty() {
+            plan.generic_list_queries.insert(key.clone(), body.generic_list_query_binders().clone());
+        }
+    }
+    if plan.generic_list_queries.is_empty() {
+        return;
+    }
+    let declarations: HashMap<_, _> = program.types.iter().flat_map(signature_constant_owner_tree)
+        .flat_map(|owner| owner.members.iter().filter_map(move |member| {
+            let Member::Method(method) = member else { return None; };
+            Some((MethodKey::source_method(owner, method), (owner, method)))
+        })).collect();
+    let mut edges = Vec::new();
+    for (caller, body) in &bodies {
+        for site in body.call_sites() {
+            let Some(call) = site.resolved() else { continue; };
+            let Some(callee) = method_key_for_resolved_call(constraints, call) else { continue; };
+            let Some(&(owner, method)) = declarations.get(&callee) else { continue; };
+            if owner.type_params.is_empty() && method.type_params.is_empty() {
+                continue;
+            }
+            let mut substitutions = crate::resolve::resolved_method_type_substitutions(
+                &owner.type_params, method, call,
+            );
+            if let Some(receiver) = site.receiver_type() {
+                substitutions.extend(crate::item_assembly::source_receiver_owner_type_substitutions(
+                    owner, method, receiver, &[program],
+                ));
+            }
+            if caller.owner == callee.owner && site.receiver_is_self() {
+                for binder in &owner.type_params {
+                    if !method.type_params.contains(binder) {
+                        substitutions.insert(binder.clone(), JavaType::Named { name: binder.clone(), args: vec![] });
+                    }
+                }
+            }
+            edges.push((caller, body, callee, substitutions));
+        }
+    }
+    // Close only over selected callable edges. Constructors, getters and
+    // unrelated methods can still form the same physical generic owner.
+    loop {
+        let mut pending = Vec::new();
+        for (caller, body, callee, substitutions) in &edges {
+            let Some(required) = plan.generic_list_queries.get(callee) else { continue; };
+            for binder in required {
+                if let Some(ty) = substitutions.get(binder)
+                    && let JavaType::Named { name, args } = crate::types::without_nullable(ty)
+                    && args.is_empty() && body.type_params_in_scope().contains(name)
+                {
+                    pending.push(((*caller).clone(), name.clone()));
+                }
+            }
+        }
+        let mut changed = false;
+        for (key, binder) in pending {
+            changed |= plan.generic_list_queries.entry(key).or_default().insert(binder);
+        }
+        if !changed { break; }
+    }
+    for (_, body, callee, substitutions) in edges {
+        let Some(required) = plan.generic_list_queries.get(&callee) else { continue; };
+        for binder in required {
+            let Some(ty) = substitutions.get(binder) else { continue; };
+            let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { continue; };
+            if !args.is_empty() || body.type_params_in_scope().contains(name) { continue; }
+            let Some(owner) = crate::inherited_members::find_type_decl_for_owner_context(program, "", name) else { continue; };
+            if !owner.type_params.is_empty() || facts.original_object_equals_context.as_ref()
+                .and_then(|authority| authority.dispatch_for_type(owner)).is_none() {
+                continue;
+            }
+            let physical = crate::storage_strategy::effective_storage_placement(
+                facts.storage_placement_for(&owner.name), representations.storage_placement_for(&owner.name),
+            );
+            let header = crate::plan_contracts::SourceObjectQueryHeaderRequirement {
+                slot: None, type_name: owner.name.clone(), physical,
+            };
+            if !plan.native_contracts.source_object_query_headers.contains(&header) {
+                plan.native_contracts.source_object_query_headers.push(header);
+            }
+        }
+    }
 }
 
 /// Publish the same physical parameter ABI that source emission already used.

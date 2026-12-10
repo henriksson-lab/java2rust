@@ -6447,6 +6447,10 @@ fn source_java_object_equals_erasure_factory(
     let (create, parent_captures) = source_parent_projection::augment_factory(ty, ctx, &header, original_factory.create);
     let original_captures = format!("{}{parent_captures}", original_factory.captures);
     let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {create} }}\n}}",header.physical_header,header.physical_header);
+    item.push_str(&format!(
+        "\nimpl JavaListQueryReference for {} {{ fn into_list_query_header(self) -> Option<JavaErasedValue> {{ Some({owner}::{factory}(self)) }} }}",
+        header.physical_header,
+    ));
     // Publish the same selected operation/header product in its genuine
     // synchronized domain. No local erased value is upgraded.
     if header.placement.sync() {
@@ -89171,6 +89175,17 @@ mod stream_reference_staging_contracts;
 pub(crate) struct StreamComparatorLoweringContext<'a>(LowerCtx<'a>);
 
 impl StreamComparatorLoweringContext<'_> {
+    pub(crate) fn lower_owned_list_query(
+        self, call: &Expr, param: &str, access: &str, input: &RustSlotShape, env: &ShapeEnv,
+    ) -> Option<RustExpr> {
+        let mut env = env.clone();
+        let mut input = input.clone();
+        input.ownership = OwnershipShape::Owned;
+        env.insert_local_shape_with_access_name_and_java_type(param, access, input.clone(), input.java_ty);
+        let ctx = LowerCtx { result_propagation_mode: ResultPropagationMode::Propagate, ..self.0 };
+        list_object_query::lower(call, &env, ctx).map(|(value, _)| value)
+    }
+
     /// A selected native functional value owns a shared callback header.
     /// Copy that actual header, never reconstruct its generic input schema.
     pub(crate) fn lower_stored_value(self, comparator: &Expr, env: &ShapeEnv) -> Option<RustExpr> {

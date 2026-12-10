@@ -3132,6 +3132,7 @@ fn block_has_unhandled_retained_native_effect(
         "UnsupportedOperationException",
         "IndexOutOfBoundsException",
         "RuntimeException",
+        "Throwable",
         "NoSuchElementException",
         "NullPointerException",
     ] {
@@ -3202,6 +3203,9 @@ fn block_has_unhandled_retained_native_effect(
                 {
                     return;
                 }
+                if thrown == "Throwable" && !matches!(name.as_str(), "contains" | "indexOf" | "index_of") {
+                    return;
+                }
                 let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
                 if crate::conversion_plan::native_collection_display_kind(&shape, facts).is_none()
                     || (!shape.native_allocation.shared() && thrown != "RuntimeException")
@@ -3227,6 +3231,14 @@ fn block_has_unhandled_retained_native_effect(
                     method == NativeCollectionMethod::ToString
                         || (matches!(method, NativeCollectionMethod::Contains | NativeCollectionMethod::ListIndexOf | NativeCollectionMethod::ListRemoveObject)
                             && crate::effective_facts::EffectiveFacts::new(facts).retained_native_collection_kind(&shape.java_ty) == Some(crate::stdlib::JavaCollectionKind::List))
+                } else if thrown == "Throwable" {
+                    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+                    facts.original_object_equals_context.is_some()
+                        && matches!(method, NativeCollectionMethod::Contains | NativeCollectionMethod::ListIndexOf)
+                        && effective.retained_native_collection_kind(&shape.java_ty) == Some(crate::stdlib::JavaCollectionKind::List)
+                        && crate::shape_projection::native_protocol_child_java_type(&shape.java_ty, 0, &effective)
+                            .is_some_and(|child| matches!(crate::types::without_nullable(&child),
+                                JavaType::Named { name, args } if args.is_empty() && env.type_env().is_type_parameter_name(name)))
                 } else if thrown == "NoSuchElementException" {
                     method.is_queue_endpoint() && !method.queue_endpoint_can_be_empty()
                 } else if thrown == "NullPointerException" {

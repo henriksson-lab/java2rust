@@ -5378,6 +5378,11 @@ fn function_type_params_with_clone_cache(
             // used elsewhere for reified generic values.
             bounds.push("std::any::Any".to_string());
         }
+        if let (Some(owner), Some(method), Some(context)) = (owner, method, cache.storage_context)
+            && context.signatures.requires_generic_list_query(owner, method, name)
+        {
+            bounds.push("JavaListQueryReference".to_owned());
+        }
         let needs_any = {
             let mut memo = cache.search.borrow_mut();
             let mut search = cache.search_with_memo(&mut memo);
@@ -6888,7 +6893,7 @@ fn source_capability_method_for_receiver<'a>(
 /// Bind an explicitly instantiated source receiver to the declaring owner's
 /// parameters. Inherited calls compose the existing shared ancestor projection;
 /// a callable's own binder shadows an identically named owner binder.
-fn source_receiver_owner_type_substitutions(
+pub(crate) fn source_receiver_owner_type_substitutions(
     owner: &TypeDecl,
     method: &MethodDecl,
     receiver_ty: &JavaType,
@@ -9874,6 +9879,11 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
         .filter(|type_param| !method.type_params.contains(type_param))
         .filter_map(|type_param| {
             let mut bounds = Vec::new();
+            if cache.storage_context.is_some_and(|context| {
+                context.signatures.requires_generic_list_query(ty, method, type_param)
+            }) {
+                bounds.push("JavaListQueryReference");
+            }
             for (capability, bound) in [
                 (
                     SourceCallableCapability::ReferenceIdentity,

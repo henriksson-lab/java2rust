@@ -50,6 +50,18 @@ fn source_schema_receiver(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<
     Some(actual)
 }
 
+fn generic_list_query_reference(shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let JavaType::Named { name, args } = crate::types::without_nullable(&shape.java_ty) else {
+        return false;
+    };
+    if !args.is_empty() || !env.type_env().is_type_parameter_name(name) {
+        return false;
+    }
+    let Some(method) = ctx.current_method_decl else { return false; };
+    ctx.current_type.and_then(|owner| find_preferred_emitted_context_type_by_key(ctx, owner))
+        .is_some_and(|owner| ctx.signatures.requires_generic_list_query(owner, method, name))
+}
+
 pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustExpr, RustSlotShape)> {
     let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
     if args.len() != 1 { return None; }
@@ -81,8 +93,12 @@ pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustE
     let nullable_child = child.optional_element_type().is_some();
     let mut required_child = child.clone();
     if let Some(inner) = child.optional_element_type() { required_child.java_ty = inner; }
+    let generic_child = method != NativeCollectionMethod::ListRemoveObject
+        && generic_list_query_reference(&child, env, ctx);
     let child_type = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations));
-    let project = if crate::erased_reference_storage::canonical_header_slot(&child, ctx.facts)
+    let project = if generic_child {
+        "JavaListQueryReference::into_list_query_header".to_owned()
+    } else if crate::erased_reference_storage::canonical_header_slot(&child, ctx.facts)
         && !child.native_allocation.sync()
         && child_type == if nullable_child { "Option<JavaErasedValue>" } else { "JavaErasedValue" } {
         if nullable_child { "|value| value".to_owned() } else { "|value| Some(value)".to_owned() }
@@ -104,6 +120,8 @@ pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustE
         if nullable_child { format!("|value| value.map({factory})") } else { format!("|value| Some({factory}(value))") }
     };
     let query_actual = physical_call_value_shape(&args[0], env, ctx);
+    let generic_query = method != NativeCollectionMethod::ListRemoveObject
+        && generic_list_query_reference(&query_actual, env, ctx);
     let query_base = query_actual.optional_element_type().unwrap_or_else(|| query_actual.java_ty.clone());
     // An erased ABI wrapper may carry a positive original operation already.
     // Borrow it for lookup; do not turn the unknown payload into a new header.
@@ -112,7 +130,7 @@ pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustE
     let integer = integer_query(&args[0], env, ctx);
     let legacy_query = legacy_query && integer.is_none();
     let null = crate::types::is_null_reference_expression(&args[0]);
-    let has_operation = legacy_query || integer.is_some() || null || crate::erased_reference_storage::canonical_header_slot(&query_actual, ctx.facts) || native_string_materialization_has_header(&query_actual, ctx)
+    let has_operation = generic_query || legacy_query || integer.is_some() || null || crate::erased_reference_storage::canonical_header_slot(&query_actual, ctx.facts) || native_string_materialization_has_header(&query_actual, ctx)
         || source_enum_equals_header(&query_actual,ctx)
         || match &query_base {
             JavaType::Named { name, args } if args.is_empty() => find_context_type_decl_by_erased_name(ctx, name)
@@ -128,7 +146,15 @@ pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustE
     query_slot.erased_reference_storage.require_canonical_at(&[]);
     query_slot.java_ty = crate::types::nullable_java_type(JavaType::Named { name: "java.lang.Object".into(), args: vec![] });
     query_slot.ownership = OwnershipShape::Owned;
-    let query = if let Some((source, actual)) = integer {
+    let query = if generic_query {
+        let borrowed = lower_argument_for_explicit_slot(
+            &args[0], env, Slot::BorrowedCarrier(query_actual.java_ty.clone()), ctx,
+        );
+        RustExpr::Raw(format!(
+            "JavaListQueryReference::into_list_query_header(std::clone::Clone::clone({}))",
+            emit::emit_expr(&borrowed),
+        ))
+    } else if let Some((source, actual)) = integer {
         let borrowed = lower_argument_for_explicit_slot(source, env, Slot::BorrowedCarrier(actual.java_ty.clone()), ctx);
         let borrowed = emit::emit_expr(&borrowed);
         if actual.optional_element_type().is_some() {

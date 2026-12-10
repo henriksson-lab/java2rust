@@ -792,6 +792,9 @@ pub struct MethodUsageFacts {
     // A selected Object query invokes SOURCE identity without storing the
     // query. Unary header demand; deliberately no destination/alias edge.
     native_object_query_source_headers: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>)>,
+    // The slot holds the lexical generic reference itself. Its query-only
+    // capability is published on the callable rather than the collection.
+    generic_list_query_binders: std::collections::BTreeSet<String>,
     native_properties_source_retentions: Vec<NativePropertiesSourceRetention>,
     // A new owner retains defaults only by domain; Sync result demands Sync
     // defaults, while a local result may hold either original via ReadView.
@@ -1125,6 +1128,10 @@ impl MethodUsageFacts {
 
     pub(crate) fn native_object_query_source_headers(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>)] {
         &self.native_object_query_source_headers
+    }
+
+    pub(crate) fn generic_list_query_binders(&self) -> &std::collections::BTreeSet<String> {
+        &self.generic_list_query_binders
     }
 
     pub(crate) fn native_value_allocation_requirements(&self) -> &[(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)] {
@@ -7923,6 +7930,18 @@ fn record_list_object_query_receiver_retention(
     let receiver_ty = receiver_ty.unwrap_or_else(|| native_storage_expr_type(receiver, facts, owner, &storage_types, context));
     if crate::effective_facts::EffectiveFacts::new(context.facts).retained_native_collection_kind(&receiver_ty)
         != Some(crate::stdlib::JavaCollectionKind::List) { return; }
+    if context.facts.original_object_equals_context.is_some()
+        && matches!(method, crate::call_plan::NativeCollectionMethod::Contains
+            | crate::call_plan::NativeCollectionMethod::ListIndexOf)
+    {
+        let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+        if let Some(child) = crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 0, &effective)
+            && let JavaType::Named { name, args } = crate::types::without_nullable(&child)
+            && args.is_empty() && facts.type_params_in_scope.contains(name)
+        {
+            facts.generic_list_query_binders.insert(name.clone());
+        }
+    }
     record_object_query_source_header(&args[0], facts, owner, &storage_types, context);
     if let Some(slot) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) {
         // Copying an erased stored reference needs its canonical header. This
