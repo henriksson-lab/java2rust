@@ -1168,6 +1168,9 @@ fn native_functional_rust_type(
     if optional_element_type(java_ty).is_none() && facts.native_date_reference_carrier(java_ty) {
         return Some(RustType::Named("JavaUtilDate".into()));
     }
+    if optional_element_type(java_ty).is_none() && facts.native_utc_calendar_owner(java_ty).is_some() {
+        return Some(RustType::Named("JavaUtcCalendar".into()));
+    }
     if optional_element_type(java_ty).is_none() && facts.native_print_writer_reference_carrier(java_ty) {
         return Some(RustType::Named("JavaIoPrintWriter".into()));
     }
@@ -1843,6 +1846,15 @@ pub fn slot_rust_type_policy_with_effective_facts(
     if optional_element_type(&shape.java_ty).is_none()
         && facts.native_date_reference_carrier(&shape.java_ty) {
         let ty = RustType::Named("JavaUtilDate".into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
+    if optional_element_type(&shape.java_ty).is_none()
+        && facts.native_utc_calendar_owner(&shape.java_ty).is_some() {
+        let ty = RustType::Named("JavaUtcCalendar".into());
         return match shape.ownership {
             OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
             OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },

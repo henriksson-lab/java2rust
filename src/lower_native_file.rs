@@ -236,6 +236,18 @@ pub(super) fn materialize_receiver(
         && !native_stream::physical_base_header(&actual, env, ctx) {
         return None;
     }
+    materialize_retained_receiver(receiver, &actual, env, ctx, refinements)
+}
+
+/// Copy a selected physical header before evaluating any invocation arguments.
+/// The caller proves that Clone retains this exact Java allocation.
+pub(super) fn materialize_retained_receiver(
+    receiver: &Expr,
+    actual: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
     let mut owned = actual.clone();
     owned.ownership = OwnershipShape::Owned;
     owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;

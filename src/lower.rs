@@ -26,6 +26,8 @@ mod jvm_catch;
 mod jvm_iteration;
 #[path = "lower_native_date.rs"]
 mod native_date;
+#[path = "lower_native_utc_calendar.rs"]
+mod native_utc_calendar;
 #[path = "lower_native_stream.rs"]
 mod native_stream;
 #[path = "lower_native_spliterator.rs"]
@@ -42207,6 +42209,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = native_print_writer::lower_call(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_stream::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_date::lower_getter(expr, env, ctx) { return value; }
+    if let Some((value, _)) = native_utc_calendar::lower_call(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_path::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_character::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_file::lower_getter(expr, env, ctx) { return value; }
@@ -44436,6 +44439,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
             }
             if let Some(value) = native_character::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_date::lower_constructor(expr, env, ctx) { return value; }
+            if let Some(value) = native_utc_calendar::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_file::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_print_writer::lower_constructor(expr, env, ctx) { return value; }
             if resolved.as_ref().is_none_or(|constructor| {
@@ -98679,6 +98683,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     // path can lower its constructor independently. Object destinations above
     // still retain the complete Date through their original-provider boundary.
     if let Some((value, actual)) = native_date::lower_parse(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = native_utc_calendar::lower_call(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     // A selected native factory owns both the produced header and its checked

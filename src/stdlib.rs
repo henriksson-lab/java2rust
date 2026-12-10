@@ -2754,12 +2754,44 @@ fn add_jdk_iterator_abi_facts(facts: &mut FactSet) {
 
 fn add_jdk_calendar_signature_facts(facts: &mut FactSet) {
     let int = JavaType::Primitive(PrimitiveType::Int);
-    let owner = "java.util.Calendar";
-    let mut get = jdk_instance_api_fact(owner, "get", 1, int.clone());
-    get.role = ExternalApiRole::IndexedGetter;
-    get.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
-    facts.external_api_effect_facts.push(get);
-    facts.external_api_argument_effect_facts.push(jdk_owned_argument_effect(owner, "get", 1, 0, int));
+    let date = crate::parser::parse_hierarchy_type("java.util.Date");
+    for owner in ["java.util.Calendar", "java.util.GregorianCalendar"] {
+        for (method, arguments, result) in [
+            ("clear", vec![], JavaType::Void),
+            ("get", vec![int.clone()], int.clone()),
+            ("set", vec![int.clone(), int.clone()], JavaType::Void),
+            ("add", vec![int.clone(), int.clone()], JavaType::Void),
+            ("getTime", vec![], date.clone()),
+            ("setTime", vec![date.clone()], JavaType::Void),
+        ] {
+            let arity = arguments.len();
+            let mut effect = jdk_instance_api_fact(owner, method, arity, result);
+            effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+            effect.role = match method {
+                "get" => ExternalApiRole::IndexedGetter,
+                "getTime" => ExternalApiRole::Getter,
+                _ => ExternalApiRole::Mutator,
+            };
+            if method == "setTime" {
+                effect.thrown.push(crate::parser::parse_hierarchy_type("java.lang.NullPointerException"));
+                facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+                    receiver_type: Some(owner.into()),
+                    method_name: method.into(),
+                    arg_count: Some(arity),
+                    returns_result: true,
+                    provenance: FactProvenance::BuiltinExternalModel,
+                });
+            }
+            facts.external_api_effect_facts.push(effect);
+            for (index, ty) in arguments.into_iter().enumerate() {
+                let mut argument = jdk_owned_argument_effect(owner, method, arity, index, ty);
+                if method == "setTime" {
+                    argument.parameter_nullability = NullabilityState::MaybeNull;
+                }
+                facts.external_api_argument_effect_facts.push(argument);
+            }
+        }
+    }
 }
 
 pub(crate) fn calendar_field_constant(field: &str) -> Option<&'static str> {
@@ -11601,6 +11633,7 @@ pub(crate) fn java_date_runtime_support_item() -> crate::rust_ir::RustItem {
     text.push_str(include_str!("java_util_date.rs"));
     text.push_str("\n}\npub use java_util_date_core::JavaUtilDate;\n");
     text.push_str(include_str!("java_date_native.rs"));
+    text.push_str(include_str!("java_utc_calendar.rs"));
     crate::rust_ir::RustItem::Raw(text)
 }
 

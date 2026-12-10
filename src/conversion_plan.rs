@@ -3041,6 +3041,13 @@ pub fn dispatch_coercion_policy_with_facts(
 ) -> DispatchCoercionPolicy {
     if let Some(plan)=jvm_reference_shape_coercion_plan(actual,target,facts){return plan.dispatch().clone();}
     let effective = EffectiveFacts::new(facts);
+    if actual.dispatch == DispatchShape::Concrete && target.dispatch == DispatchShape::Concrete
+        && actual.view == ViewShape::Native && target.view == ViewShape::Native
+        && effective.native_utc_calendar_owner(&actual.java_ty) == Some("java.util.GregorianCalendar")
+        && effective.native_utc_calendar_owner(&target.java_ty) == Some("java.util.Calendar")
+    {
+        return DispatchCoercionPolicy::NoDispatchChange;
+    }
     if let Some(access) = charset_access_transport(actual, target, facts) {
         return match access {
             CharsetAccessTransport::Identity => DispatchCoercionPolicy::NoDispatchChange,

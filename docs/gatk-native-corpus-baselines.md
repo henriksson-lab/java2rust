@@ -703,7 +703,25 @@ field number, `Calendar.DAY_OF_MONTH` and
 `java.util.Calendar.DAY_OF_MONTH`. In a separate lexical scope, an
 original nested `Calendar` with a String field still selected the
 String overload. This verifies overload resolution. Native execution
-still requires the Calendar `get` implementation.
+uses a retained UTC Calendar for the selected `GregorianCalendar`
+constructor and Calendar view. Its lowering requires the original JDK
+constructor and method selections. An authenticated translated fixture
+compiled and matched all three Calendar and Date ownership rows above
+with empty stderr and no JVM linkage. It also checked Calendar alias
+identity, zeroed fields after `clear`, and mutation through an alias.
+
+An authenticated emission of both pinned source files with the constant
+resolution repair removed the four unresolved `get` diagnostics. It
+emitted all four `InvalidDateException` constructors and the inherited
+Throwable display path. This emission still used opaque Calendar
+facades and reported an inheritance warning. The full crate and its
+20-row parity oracle remain to be checked with the executable runtime.
+
+A separate authenticated fixture verified a remaining move at the
+generated try closure boundary. Returning a Calendar allocated outside
+the Java try body makes the Rust closure consume that reference even
+on paths that reach the outer return. The try lowering needs to retain
+the original header when transferring the returned reference.
 
 ### HTSJDK AbstractIterator
 

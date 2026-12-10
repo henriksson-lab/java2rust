@@ -768,6 +768,7 @@ impl<'a> EffectiveFacts<'a> {
         if self.native_default_unix_path_reference_carrier(&ty) { return true; }
         if self.native_print_writer_reference_carrier(&ty) { return true; }
         if self.native_date_reference_carrier(&ty) { return true; }
+        if self.native_utc_calendar_owner(&ty).is_some() { return true; }
         if self.native_charset_reference_carrier(&ty) { return true; }
         if crate::stdlib::native_decimal_symbols_facts::selected(name, self.facts)
             && !self.parsed_source_controls_native_carrier(&ty)
@@ -832,6 +833,20 @@ impl<'a> EffectiveFacts<'a> {
             && crate::external_original_reference_provider::selected(
                 ty, &crate::types::TypeEnv::default(), self.facts,
             ).is_some_and(|recipe| recipe.is_default_native_date())
+    }
+
+    pub(crate) fn native_utc_calendar_owner(&self, java_ty: &JavaType) -> Option<&'static str> {
+        let JavaType::Named { name, args } = crate::types::without_nullable(java_ty) else { return None; };
+        if !self.uses_java_string_identity_representation()
+            || !args.is_empty() || self.has_parsed_source_type_capability_for_name(name) { return None; }
+        let canonical = match name.as_str() {
+            "Calendar" | "java.util.Calendar" => "java.util.Calendar",
+            "GregorianCalendar" | "java.util.GregorianCalendar" => "java.util.GregorianCalendar",
+            _ => return None,
+        };
+        (crate::native_operation_backend::default_owner(canonical, self.facts)
+            && crate::native_operation_backend::default_owner("java.util.Calendar", self.facts))
+            .then_some(canonical)
     }
 
     /// Native Charset copies retain the descriptor allocation and all original
