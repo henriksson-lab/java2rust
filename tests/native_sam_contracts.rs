@@ -2,6 +2,82 @@
 mod common;
 
 #[test]
+fn retained_supplier_accepts_null_ingress_and_caches_null_results() {
+    let source = r#"
+import java.util.function.Supplier;
+
+public final class RetainedSupplierPresenceProbe<T> {
+    private final Supplier<T> source;
+    private T cached;
+    private boolean ready;
+
+    public RetainedSupplierPresenceProbe(Supplier<T> source) {
+        this.source = source;
+    }
+
+    public synchronized T read() {
+        if (!ready) {
+            this.cached = source.get();
+            ready = true;
+        }
+        return cached;
+    }
+
+    public boolean wasInitialized() {
+        return ready;
+    }
+}
+"#;
+    let probe = r#"
+mod retained_supplier_probe {
+    use std::{cell::Cell, rc::Rc};
+    use translated::*;
+
+    pub fn check() {
+        assert_eq!(std::env::var("RUST_MIN_STACK").as_deref(), Ok("8388608"));
+        unsafe {
+            std::env::set_var("PATH", "");
+            std::env::set_var("JAVA_HOME", "/__native_supplier_no_jvm__");
+        }
+        JavaNativeClassOriginProfile::Jdk19OrdinaryClasspath.install().unwrap();
+        java_class_initialization_register_current_thread_name("main".into());
+
+        let mut missing = RetainedSupplierPresenceProbe::<JavaString>::new(None);
+        let error = missing.read().unwrap_err();
+        assert!(error.is_instance(&["java.lang.NullPointerException"]));
+        assert!(!missing.was_initialized());
+
+        let calls = Rc::new(Cell::new(0));
+        let source = Supplier::from_shared_fallible_fn({
+            let calls = calls.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                Ok(None)
+            }
+        });
+        let mut cached = RetainedSupplierPresenceProbe::<JavaString>::new(Some(source));
+        assert!(cached.read().unwrap().is_none());
+        assert!(cached.was_initialized());
+        assert!(cached.read().unwrap().is_none());
+        assert_eq!(calls.get(), 1);
+    }
+}
+
+fn main() { retained_supplier_probe::check(); }
+"#;
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "native_retained_supplier_presence",
+        &[new_java2rust::BatchSource::new(
+            "RetainedSupplierPresenceProbe.java",
+            source,
+        )],
+        probe,
+    );
+    assert!(observed.stdout.is_empty(), "{}", observed.stdout);
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}
+
+#[test]
 fn stored_source_callbacks_share_exception_descriptors_through_constructor_delegation() {
     common::verify_java_fixture_zero_contract(
         "stored_source_callback",

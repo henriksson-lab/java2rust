@@ -366,7 +366,7 @@ continue to catch Exception, while Error propagates through it.
 
 ### HTSJDK Lazy
 
-The authenticated production crate compiles. The emitted constructor
+The authenticated production baseline compiles. Its constructor
 requires a supplier, the getter wraps every successful result in Some,
 and clone copies the cached state. Concurrent callers need one retained
 allocation and the synchronized Supplier carrier. Lazy's initialized flag
@@ -395,6 +395,26 @@ stored field call. `LazyInitializer.get` independently selects the
 source `make` declaration. Both selections erase to `()Object`.
 The declared generic binder and the physical nullable callback result
 therefore need separate evidence during signature solving.
+
+A later frozen compiler emits both nullable slots on the pinned class.
+The constructor accepts `Option<Supplier<Option<T>>>` and the getter
+stores the checked callback result directly as `Option<T>`. The
+standalone Native caller matched both Java runs for all eight serial
+rows covering missing Supplier ingress, cached null, result identity,
+exception identity and retry. Both producer and original source
+hashes matched before and after the replay. The Native process ran
+with an empty PATH, an unusable JAVA_HOME and no JVM libraries in its
+dynamic dependencies. Its stdout digest is
+`66cb39a7e63020efcd94d1482df55364995079d8f25ad5dc7e4e8c67d02ef83a`.
+The focused generated-package regression independently passed with
+`RUST_MIN_STACK=8388608` and covers both nullable slots on a generic
+source owner.
+
+An authenticated emission of a materialized `Supplier<String>` passed
+to the constructor widens the callback's physical result to the same
+nullable slot at its producer. The legacy `LazyInitializer` example
+still reports an unresolved projection from the source interface into
+the generic JDK Supplier parent during constructor diamond inference.
 
 ### Picard GraphUtils
 

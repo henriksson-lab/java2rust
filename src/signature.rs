@@ -13,6 +13,8 @@ mod erased_forwarding_flow;
 mod reference_return_nullability;
 #[path = "signature_throwable_constructor_nullability.rs"]
 mod throwable_constructor_nullability;
+#[path = "signature_retained_supplier_presence.rs"]
+mod retained_supplier_presence;
 #[cfg(test)]
 #[path = "signature_native_field_array_snapshot_tests.rs"]
 mod native_field_array_snapshot_contracts;
@@ -2954,6 +2956,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_checksum_array_parameters(declarations, &mut constraints);
         seed_native_bit_set_parameter_presence(facts, &mut constraints);
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
+        retained_supplier_presence::seed(support_program, facts, prepared, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
