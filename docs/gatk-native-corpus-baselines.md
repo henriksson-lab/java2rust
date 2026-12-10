@@ -4,8 +4,13 @@ The corpus registry lists 21 ordered source packets with exact Git commits and
 SHA-256 digests. Each packet has one to three Java files, no resource files and
 no third-party Java dependencies. The GATK, HTSJDK and Picard worktrees can
 remain untouched because the runner reads the selected regular files from
-pinned Git objects. Original Java compilation uses JDK 19.0.2 with
-`--release 17`, disabled annotation processing and empty class and source paths.
+pinned Git objects. The initial Java compilation used JDK 19.0.2 with
+`--release 17`, disabled annotation processing and empty class and source
+paths. All 21 current oracles were subsequently built and run twice from the
+pinned sources with OpenJDK 17.0.21.1. Both runs had empty stderr and
+matched the corresponding current oracle bytes. The OpenJDK 17 runtime
+module image SHA-256 is
+`0251877336b38e6f670eef4980f77e1d66f10d0c23a4eb7ede77fc6727190263`.
 
 All 21 production-only baselines used the same authenticated regular
 Native build. Eight passed Cargo check and 13 recorded a failure.
