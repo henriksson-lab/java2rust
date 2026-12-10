@@ -16,6 +16,9 @@ fn matches_emitting_frame(context:&OriginalExecutableContext,expr:&Expr,owner:&T
             && matches!(context,OriginalExecutableContext::FieldInitializer {field:selected,..}
                 if field.original_type_use.as_ref().map(|origin|origin.declaration())==Some(selected));
     }
+    if matches!(context, OriginalExecutableContext::InitializerBlock { is_static: true, .. }) {
+        return native_static_initializer_expr_context(expr, ctx).as_ref() == Some(context);
+    }
     if let Some(initializer)=ctx.current_initializer_type_scope {
         if initializer.proof.is_none(){return false;}
         let OriginalExecutableContext::InitializerBlock {owner,span,is_static:false,..}=context else{return false;};

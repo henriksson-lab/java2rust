@@ -25154,6 +25154,79 @@ fn equality_operand_is_borrowed_nullable_local(
     })
 }
 
+fn native_class_initializer_steps<'a>(
+    ctx: LowerCtx<'a>,
+) -> Option<(&'a TypeDecl, &'a Block, Vec<crate::class_initialization::InitializationStep<'a>>)> {
+    let owner = ctx.current_class_initializer_owner?;
+    let method = ctx.current_method_decl.filter(|method| crate::class_initialization::is_initializer(method))?;
+    let shared = crate::class_initialization::initializer(owner)?;
+    let body = method.body.as_ref()?;
+    if method.span != shared.span || method.original_type_context.is_some()
+        || !crate::original_java_authority::exact_block_image(body, shared.body.as_ref()?)
+    {
+        return None;
+    }
+    let steps = match with_lowering_constant_frame(ctx, |constants| {
+        crate::class_initialization::ordered_initializers_with_constants(owner, constants)
+    }) {
+        Ok(steps) => steps,
+        Err(reason) => {
+            ctx.native_capability_refusals.borrow_mut().insert(reason);
+            return None;
+        }
+    };
+    (body.statements.len() == steps.len()).then_some((owner, body, steps))
+}
+
+fn original_static_initializer_block_context(
+    owner: &TypeDecl,
+    block: &crate::java_ir::StaticInitBlock,
+) -> Option<crate::original_java_authority::OriginalExecutableContext> {
+    use crate::original_java_authority::OriginalExecutableContext;
+    let original = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+    let raw = crate::parser::parse_java_source(&original.original_source_arc());
+    if raw.diagnostics.has_errors() {
+        return None;
+    }
+    let declarations = crate::original_java_authority::source_declaration_sites(&raw.program);
+    let mut matching = declarations.iter().map(|site| site.owner()).filter(|candidate| {
+        candidate.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(original)
+    });
+    let declared = matching.next()?;
+    if matching.next().is_some() || owner.static_init_blocks.len() != declared.static_init_blocks.len()
+        || owner.static_init_blocks.iter().zip(&declared.static_init_blocks)
+            .any(|(current, original)| current.member_index != original.member_index)
+    {
+        return None;
+    }
+    let index = owner.static_init_blocks.iter().position(|candidate| std::ptr::eq(candidate, block))?;
+    raw.original_syntax.executable_contexts().iter().filter(|context| {
+        matches!(context, OriginalExecutableContext::InitializerBlock { owner, is_static: true, .. } if owner == original)
+    }).nth(index).cloned()
+}
+
+fn native_static_initializer_expr_context(
+    expr: &Expr,
+    ctx: LowerCtx,
+) -> Option<crate::original_java_authority::OriginalExecutableContext> {
+    let (owner, body, steps) = native_class_initializer_steps(ctx)?;
+    let mut matching = steps.iter().zip(&body.statements).filter_map(|(step, stmt)| {
+        let (crate::class_initialization::InitializationStep::Block(block), Stmt::Block(copy)) = (step, stmt)
+        else { return None; };
+        let mut count = 0;
+        crate::semantic_analysis::walk_block_exprs(copy, &mut |candidate| {
+            if std::ptr::eq(candidate, expr) { count += 1; }
+        });
+        (count == 1 && crate::original_java_authority::exact_block_image(copy, &block.block))
+            .then_some(*block)
+    });
+    let block = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    original_static_initializer_block_context(owner, block)
+}
+
 /// Resolve source runtime names before calling the common token emitter. The
 /// Rust token type and the Java binary name are separate identities.
 fn native_class_literal_original_context(
@@ -25161,7 +25234,7 @@ fn native_class_literal_original_context(
     origin: &crate::original_java_authority::ClassLiteralExprOrigin,
     ctx: LowerCtx,
 ) -> Option<crate::original_java_authority::OriginalExecutableContext> {
-    use crate::original_java_authority::{OriginalDeclarationId, OriginalExecutableContext as Context};
+    use crate::original_java_authority::OriginalExecutableContext as Context;
     fn in_expr(expr: &Expr, ty: &JavaType, origin: &crate::original_java_authority::ClassLiteralExprOrigin, exact: bool) -> bool {
         let mut count = 0;
         crate::semantic_analysis::walk_expr(expr, &mut |expr| {
@@ -25189,21 +25262,6 @@ fn native_class_literal_original_context(
             matches!(context, Context::FieldInitializer { field, .. } if field == original));
         let context = matches.next()?.clone();
         matches.next().is_none().then_some(context)
-    }
-    fn original_owner<'a>(types: &'a [TypeDecl], original: &OriginalDeclarationId) -> Option<&'a TypeDecl> {
-        let mut matches = Vec::new();
-        fn visit<'a>(types: &'a [TypeDecl], original: &OriginalDeclarationId, matches: &mut Vec<&'a TypeDecl>) {
-            for owner in types {
-                if owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(original) {
-                    matches.push(owner);
-                }
-                for member in &owner.members {
-                    if let Member::Type(child) = member { visit(std::slice::from_ref(child), original, matches); }
-                }
-            }
-        }
-        visit(types, original, &mut matches);
-        (matches.len() == 1).then(|| matches[0])
     }
     let site = origin.original_site()?;
     // Initializer analysis frames deliberately possess no method-declaration
@@ -25235,16 +25293,7 @@ fn native_class_literal_original_context(
         let expected = field_context(field)?;
         return (&expected == site.executable_context()).then_some(expected);
     }
-    let owner = ctx.current_class_initializer_owner?;
-    let method = ctx.current_method_decl.filter(|method| crate::class_initialization::is_initializer(method))?;
-    let shared = crate::class_initialization::initializer(owner)?;
-    if method.span != shared.span || method.body != shared.body || method.original_type_context.is_some() { return None; }
-    let body = method.body.as_ref()?;
-    let steps = match with_lowering_constant_frame(ctx,|constants|crate::class_initialization::ordered_initializers_with_constants(owner,constants)) {
-        Ok(steps)=>steps,
-        Err(reason)=>{ctx.native_capability_refusals.borrow_mut().insert(reason);return None;},
-    };
-    if body.statements.len() != steps.len() { return None; }
+    let (owner, body, steps) = native_class_initializer_steps(ctx)?;
     for (ordinal, (step, statement)) in steps.iter().zip(&body.statements).enumerate() {
         match (step, statement) {
             (crate::class_initialization::InitializationStep::Field(_), Stmt::Assign { value, .. })
@@ -25258,19 +25307,8 @@ fn native_class_literal_original_context(
             (crate::class_initialization::InitializationStep::Block(block), Stmt::Block(copy))
                 if in_body(copy, ty, origin) =>
             {
-                if copy != &block.block { return None; }
-                let original = owner.source_names.as_ref()?.original_declaration.as_ref()?;
-                let raw = crate::parser::parse_java_source(&original.original_source_arc());
-                if raw.diagnostics.has_errors() { return None; }
-                let declared = original_owner(&raw.program.types, original)?;
-                if owner.static_init_blocks.len() != declared.static_init_blocks.len()
-                    || owner.static_init_blocks.iter().zip(&declared.static_init_blocks)
-                        .any(|(current, original)| current.member_index != original.member_index)
-                { return None; }
-                let block_index = owner.static_init_blocks.iter().position(|candidate| std::ptr::eq(candidate, *block))?;
-                let expected = raw.original_syntax.executable_contexts().iter().filter(|context|
-                    matches!(context, Context::InitializerBlock { owner, is_static: true, .. } if owner == original))
-                    .nth(block_index)?.clone();
+                if !crate::original_java_authority::exact_block_image(copy, &block.block) { return None; }
+                let expected = original_static_initializer_block_context(owner, block)?;
                 return (&expected == site.executable_context()).then_some(expected);
             }
             _ => {},
