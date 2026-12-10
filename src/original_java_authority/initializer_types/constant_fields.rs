@@ -2,6 +2,7 @@
 //! The transport snapshot proves freshness; the separate javac product proves
 //! ConstantValue. Neither TYPE binding nor an original ID alone grants both.
 use super::*;
+use super::super::super::source_constants::{anonymous_field_declaration, visit_anonymous_fields};
 
 pub(crate) struct CurrentSourceConstants<'a> {
     rows: Vec<(&'a TypeDecl, &'a FieldDecl, &'a VerifiedSourceFieldConstant)>,
@@ -123,7 +124,7 @@ pub(crate) fn current_source_constants<'a>(
             continue;
         };
         let mut candidates = expected.iter().enumerate().filter(|(_, row)| {
-            row.owner() == owner_id
+            row.named_owner() == Some(owner_id)
                 && row.declaration().matches_declaration_span(field.span)
                 && if row.is_enum_constant() {
                     field.is_enum_constant()
@@ -151,6 +152,30 @@ pub(crate) fn current_source_constants<'a>(
         images[index]=Some(field);seen[index]=true;
         rows.push((owner,field,*row));
     }
+    // Inline anonymous bodies have actual expressions and fields, but no
+    // TypeDecl to publish to the named field API. Keep every occurrence in
+    // this same checked census. A duplicate inline copy has no derivation.
+    let mut anonymous_status = Ok(());
+    visit_anonymous_fields(program, |_, owner, field| {
+        if anonymous_status.is_err() { return; }
+        anonymous_status = (|| {
+            let owner = owner.ok_or("current anonymous constant field lacks its owner identity")?;
+            let declaration = anonymous_field_declaration(owner, field)
+                .ok_or("current anonymous field lacks its exact original declaration")?;
+            let mut candidates = expected.iter().enumerate().filter(|(_, row)| {
+                row.anonymous_owner() == Some(owner) && row.declaration() == declaration
+            });
+            let (index, _) = candidates.next()
+                .ok_or("current anonymous field has no declaration in its owned constant frames")?;
+            if seen[index] || candidates.next().is_some() {
+                return Err("current anonymous constant field declaration is duplicated or ambiguous");
+            }
+            seen[index] = true;
+            originals[index] = 1;
+            Ok(())
+        })();
+    });
+    anonymous_status?;
     if seen.iter().any(|seen| !seen) || originals.iter().any(|count|*count!=1) {
         return Err("current constant view omitted an original declaration".into());
     }

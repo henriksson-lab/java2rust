@@ -243,8 +243,77 @@ fn source_constant_census_retains_unjoined_record_and_anonymous_scope_rows() {
     assert!(rows.iter().any(|row| row.nesting == "ANONYMOUS"));
     assert!(
         product(environment, &paths, &parsed, &sources).is_err(),
-        "unjoined original scopes must fail complete publication, never disappear"
+        "the unjoined record field must fail complete publication"
     );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn source_constant_census_joins_fields_of_exact_anonymous_constructions() {
+    let source = r#"import java.util.Iterator;
+class Host<T> {
+    private T outer;
+    Iterator<T> first() {
+        return new Iterator<T>() {
+            private Iterator<T> keys = null;
+            private T current = outer;
+            private int index = 0;
+            private int size = 1;
+            public boolean hasNext() { return index < size; }
+            public T next() { index++; return current; }
+        };
+    }
+    Object second() {
+        return new Object() {
+            private final int index = 7;
+        };
+    }
+}"#;
+    let sources = [("Host.java", source)];
+    let (root, environment, paths, parsed) = owned(&sources);
+    let census = product(environment.clone(), &paths, &parsed, &sources).unwrap();
+    let anonymous = census.units()[0].fields().iter()
+        .filter(|field| field.anonymous_owner().is_some()).collect::<Vec<_>>();
+    assert_eq!(anonymous.len(), 5);
+    let first = &anonymous[..4];
+    assert!(first.iter().all(|field| field.anonymous_owner() == first[0].anonymous_owner()
+        && field.value() == &SourceConstantValue::NotConstant));
+    assert_eq!(
+        first.iter().map(|field| field.declared_descriptor()).collect::<Vec<_>>(),
+        ["Ljava/util/Iterator;", "Ljava/lang/Object;", "I", "I"],
+    );
+    assert_ne!(first[0].anonymous_owner(), anonymous[4].anonymous_owner());
+    assert_ne!(first[0].owner_binary(), anonymous[4].owner_binary());
+    assert_eq!(anonymous[4].value(), &SourceConstantValue::Constant(FieldConstantValue::Int(7)));
+
+    let role = OriginalTypeUnitRole::Primary;
+    let context = environment.type_selection_context(&[(paths[0].clone(), role, &parsed[0])]).unwrap();
+    let mut program = parsed[0].program.clone();
+    let receipt = crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+        &mut [(&mut program, source)],
+        Some(crate::original_string_type_binding::OriginalTypeContextBinding {
+            context: &context, units: &[(Some(paths[0].as_path()), role)],
+        }),
+    ).unwrap();
+    let current = crate::original_java_authority::current_source_constants(
+        &program, receipt.source_constants().unwrap(),
+    ).unwrap();
+    assert_eq!(current.len(), 6, "transport retains both anonymous owners and the named field");
+
+    let mut wrong = environment.as_ref().clone();
+    let row = wrong.source_constants.as_mut().unwrap().rows.iter_mut()
+        .find(|row| row.java_name == "keys").unwrap();
+    row.owner_binary = anonymous[4].owner_binary().into();
+    assert!(product(Arc::new(wrong), &paths, &parsed, &sources).is_err(),
+        "a sibling binary owner cannot satisfy the first body's observation");
+
+    let mut incomplete = environment.as_ref().clone();
+    let epoch = incomplete.source_constants.as_mut().unwrap();
+    let removed = epoch.rows.iter().position(|row| row.java_name == "keys").unwrap();
+    let omitted = epoch.rows.remove(removed);
+    *epoch.counts.get_mut(&omitted.source).unwrap() -= 1;
+    assert!(product(Arc::new(incomplete), &paths, &parsed, &sources).is_err(),
+        "the independent parser census checks for omitted anonymous fields");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -371,10 +440,10 @@ fn source_constant_census_joins_exact_local_class_fields_across_executable_scope
     let census = product(environment.clone(),&paths,&parsed,&sources).unwrap();
     let fields = census.units()[0].fields();
     assert_eq!(fields.len(),26,"all original local and ordinary fields remain in the census");
-    let local = fields.iter().filter(|field|field.owner().original_name() != "LocalFields").collect::<Vec<_>>();
+    let local = fields.iter().filter(|field|field.named_owner().unwrap().original_name() != "LocalFields").collect::<Vec<_>>();
     assert_eq!(local.len(),24);
     for field in &local {
-        assert!(field.declaration().is_direct_field_of(field.owner()));
+        assert!(field.declaration().is_direct_field_of(field.named_owner().unwrap()));
         assert!(!field.owner_binary().is_empty());
         if matches!(field.original().name.as_str(),"seen" | "borrowed") {
             assert_eq!(field.value(),&SourceConstantValue::NotConstant);
@@ -384,12 +453,12 @@ fn source_constant_census_joins_exact_local_class_fields_across_executable_scope
         assert!(local.iter().any(|field|field.original().name == "CONST"
             && field.value() == &SourceConstantValue::Constant(FieldConstantValue::Int(value))));
     }
-    let same = local.iter().filter(|field|field.owner().original_name() == "Same" && field.original().name == "seen").collect::<Vec<_>>();
+    let same = local.iter().filter(|field|field.named_owner().unwrap().original_name() == "Same" && field.original().name == "seen").collect::<Vec<_>>();
     assert_eq!(same.len(),2);
-    assert_ne!(same[0].owner(),same[1].owner());
+    assert_ne!(same[0].named_owner(),same[1].named_owner());
     assert_ne!(same[0].owner_binary(),same[1].owner_binary(),"retain compiler identities without deriving local ordinals");
     for name in ["InInit","InStatic","InCtor","Deep","InField","InLambda","InBranch","InLoop","InCase","InTry","InCatch","InFinally"] {
-        assert!(local.iter().any(|field|field.owner().original_name() == name),"{name}");
+        assert!(local.iter().any(|field|field.named_owner().unwrap().original_name() == name),"{name}");
     }
     let mut missing = environment.as_ref().clone();
     let epoch = missing.source_constants.as_mut().unwrap();

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     diagnostics::Span,
-    java_ir::{FieldDecl, Member, Program, TypeDecl},
+    java_ir::{Expr, FieldDecl, Member, Program, TypeDecl},
 };
 use executable_selection::{path, span};
 
@@ -211,10 +211,15 @@ pub(crate) enum SourceConstantValue {
     Constant(FieldConstantValue),
     NotConstant,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SourceConstantOwner {
+    Named(OriginalDeclarationId),
+    Anonymous(OriginalAnonymousClassId),
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VerifiedSourceFieldConstant {
     declaration: OriginalDeclarationId,
-    owner: OriginalDeclarationId,
+    owner: SourceConstantOwner,
     original: FieldDecl,
     owner_binary: String,
     descriptor: String,
@@ -229,8 +234,17 @@ impl VerifiedSourceFieldConstant {
     pub(crate) fn declaration(&self) -> &OriginalDeclarationId {
         &self.declaration
     }
-    pub(crate) fn owner(&self) -> &OriginalDeclarationId {
-        &self.owner
+    pub(crate) fn named_owner(&self) -> Option<&OriginalDeclarationId> {
+        match &self.owner {
+            SourceConstantOwner::Named(owner) => Some(owner),
+            SourceConstantOwner::Anonymous(_) => None,
+        }
+    }
+    pub(crate) fn anonymous_owner(&self) -> Option<&OriginalAnonymousClassId> {
+        match &self.owner {
+            SourceConstantOwner::Anonymous(owner) => Some(owner),
+            SourceConstantOwner::Named(_) => None,
+        }
     }
     pub(crate) fn original(&self) -> &FieldDecl {
         &self.original
@@ -258,6 +272,23 @@ impl VerifiedSourceFieldConstant {
     }
     pub(crate) fn value(&self) -> &SourceConstantValue {
         &self.value
+    }
+
+    fn from_row(row: &OwnedDeclaredFieldConstant, owner: SourceConstantOwner,
+        declaration: OriginalDeclarationId, original: &FieldDecl,
+    ) -> Self {
+        Self {
+            declaration,
+            owner,
+            original: original.clone(),
+            owner_binary: row.owner_binary.clone(),
+            descriptor: row.descriptor.clone(),
+            modifiers: row.modifiers.clone(),
+            initializer_span: row.initializer_span,
+            enum_initialization_anchor: (row.source_kind == "ENUM_CONSTANT").then_some(original.span),
+            value: row.value.clone().map(SourceConstantValue::Constant)
+                .unwrap_or(SourceConstantValue::NotConstant),
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -329,6 +360,40 @@ pub(in crate::original_java_authority) fn declared_fields(program: &Program) -> 
 pub(in crate::original_java_authority) fn declared_type_fields(ty: &TypeDecl) -> Vec<(&TypeDecl, &FieldDecl, bool)> {
     raw_type_fields(std::slice::from_ref(ty)).into_iter().map(|(owner,field,local)|(owner,field,local.is_some())).collect()
 }
+pub(in crate::original_java_authority) fn visit_anonymous_fields(
+    program: &Program,
+    mut visit: impl FnMut(&Expr, Option<&OriginalAnonymousClassId>, &FieldDecl),
+) {
+    crate::semantic_analysis::walk_program_exprs(program, &mut |expr| {
+        let Expr::New { origin, body: Some(members), .. } = expr else { return; };
+        let owner = origin.anonymous_class().filter(|owner| {
+            origin.source_span().is_some_and(|span| {
+                span.start() == owner.construction_start && span.end() == owner.construction_end
+            })
+        });
+        for member in members {
+            if let Member::Field(field) = member {
+                visit(expr, owner, field);
+            }
+        }
+    });
+}
+
+pub(in crate::original_java_authority) fn anonymous_field_declaration<'a>(
+    owner: &OriginalAnonymousClassId, field: &'a FieldDecl,
+) -> Option<&'a OriginalDeclarationId> {
+    let declaration = field.original_type_use.as_ref()?.declaration();
+    let frame = format!("anonymous_class@{}", owner.construction_start);
+    let direct = declaration.lexical_owners.split_last()
+        .is_some_and(|(last, prefix)| last == &frame && prefix == owner.lexical_owners.as_slice());
+    (declaration.kind == "variable_declarator"
+        && declaration.unit == owner.unit
+        && owner.body_start < declaration.start && declaration.end < owner.body_end
+        && declaration.matches_declaration_span(field.span)
+        && !field.is_enum_constant() && direct)
+        .then_some(declaration)
+}
+
 fn raw_fields(program: &Program) -> Vec<RawField<'_>> { raw_type_fields(&program.types) }
 fn raw_type_fields(types: &[TypeDecl]) -> Vec<RawField<'_>> {
     fn owner<'a>(ty: &'a TypeDecl, local: Option<LocalPlacement<'a>>, out: &mut Vec<RawField<'a>>) {
@@ -457,6 +522,63 @@ fn local_owner(parsed: &crate::parser::ParsedProgram, row: &OwnedDeclaredFieldCo
     Ok(id.clone())
 }
 
+fn join_anonymous_field(
+    parsed: &crate::parser::ParsedProgram,
+    row: &OwnedDeclaredFieldConstant,
+    environment: &VerifiedOriginalEnvironment,
+) -> Result<VerifiedSourceFieldConstant, String> {
+    if row.owner_kind != "CLASS" || row.source_kind != "EXPLICIT_FIELD"
+        || !row.owner_canonical.is_empty()
+    {
+        return Err("unsupported anonymous constant field declaration".into());
+    }
+    let syntax = &parsed.original_syntax;
+    let byte = |offset| utf16_to_original_utf8(&syntax.unit, offset);
+    let mut observations = environment.anonymous_classes.iter().filter(|observation| {
+        observation.source == row.source && observation.binary_owner == row.owner_binary
+            && byte(observation.body_start_utf16) == Some(row.owner_span.start())
+            && byte(observation.body_end_utf16) == Some(row.owner_span.end())
+    });
+    let observation = observations.next().ok_or("anonymous constant owner has no original observation")?;
+    if observations.next().is_some() {
+        return Err("anonymous constant owner observation is ambiguous".into());
+    }
+    let mut result = None;
+    let mut duplicate = false;
+    visit_anonymous_fields(&parsed.program, |_, owner, field| {
+        let Some(owner) = owner else { return; };
+        if byte(observation.new_start_utf16) != Some(owner.construction_start)
+            || byte(observation.new_end_utf16) != Some(owner.construction_end)
+            || row.owner_span.start() != owner.body_start || row.owner_span.end() != owner.body_end
+            || !syntax.anonymous_classes().contains(owner)
+            || syntax.declaration_at(field.span) != field.original_type_use.as_ref()
+        {
+            return;
+        }
+        let Some(declaration) = anonymous_field_declaration(owner, field) else { return; };
+        if row.field_span.start() <= declaration.start && declaration.end <= row.field_span.end()
+            && field_selection::logical_name(declaration.original_name()) == row.java_name
+        {
+            duplicate |= result.is_some();
+            result = Some(VerifiedSourceFieldConstant::from_row(
+                row, SourceConstantOwner::Anonymous(owner.clone()), declaration.clone(), field,
+            ));
+        }
+    });
+    if duplicate {
+        return Err("anonymous constant field declaration is ambiguous".into());
+    }
+    let result = result.ok_or("anonymous constant field has no exact original declaration")?;
+    if result.original.initializer.is_some() != row.initializer_span.is_some()
+        || row.initializer_span.is_some_and(|span| {
+            span.start() < result.declaration.start || span.end() > result.declaration.end
+        })
+    {
+        return Err("anonymous constant original initializer topology/span mismatch".into());
+    }
+    Ok(result)
+}
+
 impl OriginalTypeSelectionCensus<'_> {
     pub(crate) fn source_constants(&self) -> Result<Arc<VerifiedSourceConstantCensus>, String> {
         let environment = &self.context.environment;
@@ -487,9 +609,20 @@ impl OriginalTypeSelectionCensus<'_> {
                     return Err("source constants require exact unchanged raw programs".into());
                 }
                 let originals = raw_fields(&parsed.program);
+                let mut anonymous_count = 0;
+                visit_anonymous_fields(&parsed.program, |_, _, _| anonymous_count += 1);
                 let mut fields = Vec::new();
                 let mut declarations = Vec::new();
                 for row in epoch.rows.iter().filter(|row| row.source == snapshot.path) {
+                    if row.nesting == "ANONYMOUS" {
+                        let field = join_anonymous_field(&parsed, row, environment)?;
+                        if declarations.contains(&field.declaration) {
+                            return Err("source constant original field join duplicated".into());
+                        }
+                        declarations.push(field.declaration.clone());
+                        fields.push(field);
+                        continue;
+                    }
                     if !matches!(row.nesting.as_str(), "TOP_LEVEL" | "MEMBER" | "LOCAL")
                         || !matches!(row.source_kind.as_str(), "EXPLICIT_FIELD" | "ENUM_CONSTANT")
                     {
@@ -571,23 +704,11 @@ impl OriginalTypeSelectionCensus<'_> {
                         return Err("source constant original initializer span mismatch".into());
                     }
                     declarations.push(declaration.clone());
-                    fields.push(VerifiedSourceFieldConstant {
-                        declaration,
-                        owner,
-                        original: original.clone(),
-                        owner_binary: row.owner_binary.clone(),
-                        descriptor: row.descriptor.clone(),
-                        modifiers: row.modifiers.clone(),
-                        initializer_span: row.initializer_span,
-                        enum_initialization_anchor: enum_constant.then_some(original.span),
-                        value: row
-                            .value
-                            .clone()
-                            .map(SourceConstantValue::Constant)
-                            .unwrap_or(SourceConstantValue::NotConstant),
-                    });
+                    fields.push(VerifiedSourceFieldConstant::from_row(
+                        row, SourceConstantOwner::Named(owner), declaration, original,
+                    ));
                 }
-                if fields.len() != originals.len()
+                if fields.len() != originals.len() + anonymous_count
                     || epoch.counts.get(&snapshot.path) != Some(&fields.len())
                 {
                     return Err("source constant declaration census incomplete; unsupported source scope cannot be dropped".into());
