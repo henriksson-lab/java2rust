@@ -63,6 +63,9 @@ impl AnonymousTypeOrigin {
     pub(crate) fn retained_enclosing_declaration(&self) -> Option<&OriginalDeclarationId> {
         Some(self.retained_iterator.as_ref()?.enclosing_declaration())
     }
+    pub(crate) fn original_source_interface(&self) -> Option<&str> {
+        self.interface.as_deref()
+    }
     pub(crate) fn matches_retained_enclosing_type(&self, enclosing: &TypeDecl) -> bool {
         self.retained_iterator.as_ref().is_some_and(|receipt| receipt.matches_enclosing(enclosing))
     }
