@@ -275,6 +275,18 @@ checked HashMap removals and the exact Graph and CompressedDataList rows.
 The original LRUCache constructor, live eldest entry and virtual eviction
 hook still need to use this backing state.
 
+A later Native runtime keeps one live value cell for each linked entry.
+Replacement and access reorder preserve the entry identity. Removal detaches
+the retained entry. Treeification and untreeification publish replacement
+entries as observed by Java. A new insertion commits before the hook. If
+the hook returns true, removal hashes the original eldest key again.
+The focused runtime observer matches both Java 17 runs across nine rows at
+`3b838941fdbd1db7bbe9634ada2d78e506043657a9d352ccecbd9a727f729b5b`
+with empty stderr. The cases include reentrant replacement, an exception
+from the hook, an exception while rehashing the original eldest key, and
+the entry identities after a tree-bin split. The original LRUCache still
+needs to emit a checked superclass constructor and virtual eviction call.
+
 ## HTSJDK Murmur3
 
 The authenticated production baseline generated and compiled. Both original

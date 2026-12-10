@@ -264,20 +264,52 @@ impl JavaCheckedMapBin {
         self.order.insert(0, root);
     }
 
-    fn remove(&mut self, id: usize) {
+    fn remove(&mut self, id: usize) -> bool {
         let position = self.order.iter().position(|&entry| entry == id)
             .expect("checked HashMap entry belongs to its bin");
         self.order.remove(position);
-        let Some(tree) = &mut self.tree else { return; };
+        let Some(tree) = &mut self.tree else { return false; };
         let small = tree.root.is_none_or(|root| {
             let links = tree.links(root);
             links.right.is_none() || links.left.is_none_or(|left| tree.links(left).left.is_none())
         });
         if self.order.is_empty() || small {
             self.tree = None;
+            true
         } else {
             tree.remove_node(id);
             self.move_root_to_front();
+            false
+        }
+    }
+}
+
+enum JavaCheckedMapValue<V> {
+    Inline(V),
+    Linked(std::rc::Rc<std::cell::RefCell<V>>),
+}
+
+impl<V> JavaCheckedMapValue<V> {
+    fn replace(&mut self, value: V) -> V {
+        match self {
+            Self::Inline(current) => std::mem::replace(current, value),
+            Self::Linked(current) => current.replace(value),
+        }
+    }
+}
+
+impl<V: Clone> JavaCheckedMapValue<V> {
+    fn read(&self) -> V {
+        match self {
+            Self::Inline(value) => value.clone(),
+            Self::Linked(value) => value.borrow().clone(),
+        }
+    }
+
+    fn into_value(self) -> V {
+        match self {
+            Self::Inline(value) => value,
+            Self::Linked(value) => value.borrow().clone(),
         }
     }
 }
@@ -286,7 +318,40 @@ struct JavaCheckedMapEntry<K, V> {
     key: K,
     header: Option<JavaErasedValue>,
     spread: i32,
-    value: V,
+    value: JavaCheckedMapValue<V>,
+}
+
+impl<K: Clone, V> JavaCheckedMapEntry<K, V> {
+    fn linked_view(&self) -> JavaCheckedLinkedEntry<K, V> {
+        let JavaCheckedMapValue::Linked(value) = &self.value else {
+            panic!("a linked map entry requires a linked map allocation");
+        };
+        JavaCheckedLinkedEntry { key: self.key.clone(), value: value.clone() }
+    }
+}
+
+/// A live LinkedHashMap node. Its reference and last value survive removal.
+pub struct JavaCheckedLinkedEntry<K, V> {
+    key: K,
+    value: std::rc::Rc<std::cell::RefCell<V>>,
+}
+
+impl<K: Clone, V> Clone for JavaCheckedLinkedEntry<K, V> {
+    fn clone(&self) -> Self {
+        Self { key: self.key.clone(), value: self.value.clone() }
+    }
+}
+
+impl<K, V> JavaReferenceIdentity for JavaCheckedLinkedEntry<K, V> {
+    fn java_reference_identity(&self) -> *const () {
+        std::rc::Rc::as_ptr(&self.value).cast()
+    }
+}
+
+impl<K, V> JavaCheckedLinkedEntry<K, V> {
+    pub fn key(&self) -> K where K: Clone { self.key.clone() }
+    pub fn value(&self) -> V where V: Clone { self.value.borrow().clone() }
+    pub fn set_value(&self, value: V) -> V { self.value.replace(value) }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -366,6 +431,18 @@ struct JavaCheckedMapState<K, V> {
 }
 
 impl<K, V> JavaCheckedMapState<K, V> {
+    fn replace_linked_nodes(&mut self, order: &[usize]) where V: Clone {
+        if self.linked.is_none() {
+            return;
+        }
+        for &id in order {
+            let entry = self.entries[id].as_mut().expect("live linked map entry");
+            // JDK treeification and untreeification publish replacement nodes.
+            let value = entry.value.read();
+            entry.value = JavaCheckedMapValue::Linked(std::rc::Rc::new(std::cell::RefCell::new(value)));
+        }
+    }
+
     fn threshold_for_capacity(&self, capacity: usize) -> i32 {
         let next = capacity as f32 * self.load_factor;
         if capacity < JAVA_CHECKED_MAP_MAX_CAPACITY && next < JAVA_CHECKED_MAP_MAX_CAPACITY as f32 {
@@ -578,7 +655,14 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         K: Clone,
         V: Clone,
     {
-        self.entry_results(|entry| (entry.key.clone(), entry.value.clone()))
+        self.entry_results(|entry| (entry.key.clone(), entry.value.read()))
+    }
+
+    pub fn linked_entries(&self) -> impl Iterator<Item = Result<JavaCheckedLinkedEntry<K, V>, JavaException>> + use<K, V>
+    where K: Clone,
+    {
+        assert!(self.0.borrow().linked.is_some(), "linked map entries require a linked map allocation");
+        self.entry_results(JavaCheckedMapEntry::linked_view)
     }
 
     /// Copy the original typed key headers in the current table traversal order.
@@ -927,7 +1011,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     fn read_value_after_access(&self, id: usize) -> V {
         let mut state = self.0.borrow_mut();
         state.after_access(id);
-        state.entry(id).value.clone()
+        state.entry(id).value.read()
     }
 
     pub fn get_or_default_result(&self, key: &K, default: V) -> Result<V, JavaException> {
@@ -1063,6 +1147,12 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                 if let Some(tree) = old.tree {
                     let lower_size = grown[bucket].order.len();
                     let higher_size = grown[higher].order.len();
+                    if lower_size <= Self::UNTREEIFY_AT_NODES {
+                        state.replace_linked_nodes(&grown[bucket].order);
+                    }
+                    if higher_size <= Self::UNTREEIFY_AT_NODES {
+                        state.replace_linked_nodes(&grown[higher].order);
+                    }
                     if lower_size > Self::UNTREEIFY_AT_NODES {
                         if higher_size == 0 {
                             grown[bucket].tree = Some(tree);
@@ -1104,13 +1194,18 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
                 if replace_present {
                     state.revision = state.revision.wrapping_add(1);
                     let entry = state.entries[id].as_mut().expect("live checked HashMap entry");
-                    let old = std::mem::replace(&mut entry.value, value);
+                    let old = entry.value.replace(value);
                     state.after_access(id);
                     return Ok(Some(old));
                 }
                 state.after_access(id);
-                return Ok(Some(state.entry(id).value.clone()));
+                return Ok(Some(state.entry(id).value.read()));
             }
+            let value = if state.linked.is_some() {
+                JavaCheckedMapValue::Linked(std::rc::Rc::new(std::cell::RefCell::new(value)))
+            } else {
+                JavaCheckedMapValue::Inline(value)
+            };
             let id = state.insert_entry(JavaCheckedMapEntry {
                 key: query.key,
                 header: query.header,
@@ -1149,6 +1244,12 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             if capacity < Self::MIN_TREE_CAPACITY {
                 self.resize(revision)?;
             } else {
+                let mut state = self.0.borrow_mut();
+                if state.linked.is_some() {
+                    let order = state.bins[bucket].order.clone();
+                    state.replace_linked_nodes(&order);
+                }
+                drop(state);
                 self.treeify(bucket, revision)?;
             }
         }
@@ -1170,13 +1271,39 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         self.put(key, value, true)
     }
 
+    pub fn put_linked_with_eldest_result(
+        &self, key: K, value: V,
+        remove_eldest: impl FnOnce(JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>,
+    ) -> Result<Option<V>, JavaException> {
+        assert!(self.0.borrow().linked.is_some(), "eldest callback requires a linked map allocation");
+        let replaced = self.put_result(key, value)?;
+        if replaced.is_some() {
+            return Ok(replaced);
+        }
+        let eldest = {
+            let state = self.0.borrow();
+            state.linked.as_ref().and_then(JavaCheckedMapLinkedOrder::head)
+                .map(|head| state.entry(head).linked_view())
+        };
+        if let Some(eldest) = eldest {
+            let key = eldest.key();
+            if remove_eldest(eldest)? {
+                self.remove_result(&key)?;
+            }
+        }
+        Ok(None)
+    }
+
     fn remove_entry(&self, id: usize) -> V {
         // All Java key callbacks have finished. Unlink by the selected index
         // so deletion and rebalancing invoke no additional user comparisons.
         let removed = {
             let mut state = self.0.borrow_mut();
             let bucket = Self::bin_index(state.entry(id).spread, state.bins.len());
-            state.bins[bucket].remove(id);
+            if state.bins[bucket].remove(id) && state.linked.is_some() {
+                let order = state.bins[bucket].order.clone();
+                state.replace_linked_nodes(&order);
+            }
             let removed = state.entries[id].take().expect("live checked HashMap entry");
             if let Some(linked) = &mut state.linked { linked.unlink(id); }
             state.vacant_entries.push(id);
@@ -1185,7 +1312,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             state.structural_mod_count = state.structural_mod_count.wrapping_add(1);
             removed
         };
-        removed.value
+        removed.value.into_value()
     }
 
     pub fn remove_result(&self, key: &K) -> Result<Option<V>, JavaException> {
