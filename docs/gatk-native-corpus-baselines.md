@@ -188,6 +188,15 @@ with identical stdout and empty stderr.
 | Picard GraphUtils | 7 | `a91500d7886cd826e4c12766741985685ad0c9d61564c118e24bf5220c6e2d48` |
 | GATK CompressedDataList | 8 | `3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8` |
 | HTSJDK PeekableIterator | 10 | `35c635fa5d96fa0440617fd8ce046d345591b8159387ccbdcd72080f3ddf0aeb` |
+| HTSJDK CoordMath | 15 | `bd5bb51057403dccce840fe068e3f828f9ff85a198b1c9c6b739fe87d5264fe9` |
+| Picard SeriesStats | 5 | `f35fa9a61703b8e9a29496bebecc0f1cf8b0bc87b2dc7bb157b7bdf59d590514` |
+| GATK SetSizeUtils | 75 | `0bb480f42c78496fe0999f57d4aa1268035f09b97a420bb008ee5e6603d4dfd1` |
+| HTSJDK PositionalOutputStream | 8 | `98e4d595fe84722f0ae3e43b06c9cba8e5604a2dcbaf933b9a132b8634ae5e97` |
+| HTSJDK Histogram | 19 | `8fc136659c0d0bcde510da333a5227839541a400855de099d5a3d7acafbce0d1` |
+| Picard CircularByteBuffer | 8 | `166484f7702a2b36b504cc6bc2b97dfc866bf54bea659e7a1c630106e2ccf40a` |
+| HTSJDK DateParser | 20 | `c985b1622b64ed734d8780b3bca26e9697be5711a20f2d1f39b93c54e6139e40` |
+| HTSJDK AbstractIterator | 8 | `797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7` |
+| HTSJDK ListMap | 5 | `5bacdeb78fcd6210fcd9bb1fa39ff8f19328d05ffc33a7db6c34ac713a426a60` |
 
 ### HTSJDK ComparableTuple
 
@@ -237,3 +246,21 @@ the nullable result and initialized flag only after success. A nested call
 can already have committed a value when the outer callback throws, so the
 outer error path must leave that state intact. The default LazyInitializer
 bridge needs to carry the same checked nullable result into Supplier.
+
+### Picard GraphUtils
+
+The authenticated crate fails to compile. A Rust Range reaches the checked
+Java stream array terminal, which it does not implement. A separate range
+loop leaves its block-valued bound undelimited. Nested reference-stream
+traversal also loses the checked Consumer definition. The existing typed
+Collectors.toMap path refuses fallible streams. The emitted fallback erases
+the mapper arguments and produces an iterator with the wrong result item.
+
+The collect operation needs to run both typed mappers on the same retained
+node and preserve their order and failure. Use the existing shared int-array
+carrier across the callback and its two union-find helpers. Keep both
+independent list searches with Java equality, and preserve the original
+node identity in the result map and its live unmodifiable list view.
+Checked map insertion needs Java hash and equality, including nullable keys
+and duplicate-key failure. The Java Comparable bound supplies an interface
+method, while the actual graph calls Object operations on these values.
