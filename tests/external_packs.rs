@@ -610,19 +610,11 @@ class ExternalStaticBoundary {
         "{}",
         translation.rust
     );
-    assert!(
-        translation.rust.contains("(boxed - 1f64).abs()")
-            && !translation.rust.contains("wrapping_abs()"),
-        "{}",
-        translation.rust
-    );
-    assert!(
-        translation
-            .rust
-            .contains("Vec::with_capacity(tokenizer.count_tokens_result()? as usize)"),
-        "{}",
-        translation.rust
-    );
+    let owner = translation.rust.split_once("impl ExternalStaticBoundary {").unwrap().1;
+    let owner = owner.split_once("\n}\n").unwrap().0;
+    assert!(owner.contains("(boxed.primitive_value() - 1f64).abs()")
+        && !owner.contains("wrapping_abs()"), "{owner}");
+    assert!(owner.contains("Vec::with_capacity(tokenizer.count_tokens_result()? as usize)"), "{owner}");
     assert!(
         translation.rust.contains("Vec<Option<Allele>>"),
         "{}",
