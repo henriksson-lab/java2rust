@@ -290,3 +290,38 @@ node identity in the result map and its live unmodifiable list view.
 Checked map insertion needs Java hash and equality, including nullable keys
 and duplicate-key failure. The Java Comparable bound supplies an interface
 method, while the actual graph calls Object operations on these values.
+
+### GATK CompressedDataList
+
+The authenticated compiler rejects the anonymous iterator's four fields
+during original declaration reconciliation. The emitted owner has no
+executable methods, including its display method. Carry the original
+anonymous owner, record offsets and field provenance through the same
+authority path as the source class before diagnosing the executing Rust.
+
+The iterator retains the enclosing receiver, snapshots the sorted key
+iterator once and reads counts from the live map at the original transitions.
+Its next method can return the last key after exhaustion. Preserve that
+behavior through the Native iterator adapter, including partial state
+writes if a later map read fails. Keep the ability to store keys that have
+no natural order. The original sorting and iterator construction are the
+operations that can reject those keys.
+
+### HTSJDK PeekableIterator
+
+The authenticated baseline fails at iterator and Closeable dispatch,
+stream construction and the reflective close path. Retain the source
+iterator's header across projection into checked traversal. The generic
+binder written as Object is separate from the java.lang.Object class.
+The nullable prefetched value drives hasNext. The original next method
+still advances when that value is null, so a later non-null value can be
+exposed by an explicit next call.
+
+The CloseableIterator defaults need inherited traversal through that same
+header and a zero-argument checked callback for Stream.close. CloserUtil
+must preserve the IOException-only catch on direct Closeable calls and
+the reflection exception handling on fallback. A known compiled class
+requires an executable public no-argument method catalogue and dispatch
+thunk. A later untranslated class has no such Native executable definition
+available to the fallback. Its deployment needs a pretranslated class or
+an explicit compatible Native capability registration.
