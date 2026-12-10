@@ -413,6 +413,35 @@ The probe establishes the operation order for its selected inputs. Native
 stream lowering and the produced map still need to retain these operations
 and their original Object callbacks.
 
+A separate authenticated reproduction reaches the fused collector with
+an ordinary `List<String>` and an `Integer` value mapper. It emits the
+key mapper's parameter as the only binding, leaves the independently
+named value mapper parameter unbound, and borrows the key when the map
+needs to retain it. A standalone diagnostic using the emitted String
+and Integer runtime types matched three Java rows for this case,
+including an exact duplicate-key exception and a supplementary character
+in the input. This isolates mapper and result ownership from GraphUtils'
+generic key and retained traversal requirements.
+
+The original javac protocol confirms both packets select the same
+`java.base` collector and stream declarations. `Collectors.toMap`
+selects the static two-Function overload. `Stream.collect` instantiates
+its erased Object return as Map. In GraphUtils the value mapper selects
+`findRepNode(int[],int)` and returns a primitive int, while the probe
+selects `Integer.valueOf(int)` and already returns a boxed value. This
+protocol run used the existing Native profile and verified the pinned
+GraphUtils digest before and after attribution.
+
+The five Node key diagnostics occur at List.contains and List.indexOf.
+Those operations need the query's checked Object.equals even for a
+same-identity element or a null candidate. Copy only the reference
+header under a short storage loan and invoke equals after releasing
+both the graph and list loans. A generic operation contract must supply
+that header and its original virtual dispatch. Rust ordering and a
+structural clone cannot supply either. Keep the two original Node
+searches independent so each can observe mutations and throw at its
+original point.
+
 The focused range fixture now passes Java and Native execution after the
 translator keeps fused IntStream ranges as Rust traversals and groups a
 block-valued upper bound. The fixture covers an empty array materialization,
@@ -755,7 +784,25 @@ The rows distinguish an open cause from an initialized null cause and
 verify the original cause identity. A two-package emission with the
 pinned `SAMException` also verified nullable message and cause slots
 through the subclass constructor chain. The full two-file parity replay
-with this constructor ABI is pending.
+with this constructor ABI matched both 20-row Java outputs with empty
+stderr at `c985b1622b64ed734d8780b3bca26e9697be5711a20f2d1f39b93c54e6139e40`.
+Nine additional rows for both pinned exception classes and `getIsoDate(null)`
+matched at `d0f1315b7db3b687dcfca56a548ff573ea5495d80a49ba538a51a3b64709874d`.
+The probe ran with an empty PATH, an unusable JAVA_HOME and no JVM libraries
+in its dynamic dependencies.
+
+The original source Throwable preservation fixture also exercises a
+constructor in a static initializer block. The emitting frame now
+reconciles the exact original block within the synthetic class
+initializer. An authenticated emission with an interleaved instance
+initializer and two adjacent static blocks verified that both the
+original class literals and the selected Throwable constructors remain
+in their respective blocks. The standalone Native observer matched all six
+rows from both original Java runs with empty stderr at
+`49803158c64faa779bb7c1264efea9bd39be6889eb8b675358b2185f1a5557f4`.
+The original source Throwable preservation fixture also returned zero
+with the frozen emission and an independent Native caller, matching
+both separately compiled Java runs with empty stderr.
 
 ### HTSJDK AbstractIterator
 
