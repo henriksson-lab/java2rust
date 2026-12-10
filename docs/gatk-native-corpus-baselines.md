@@ -926,6 +926,18 @@ panic. The authenticated platform base has no class initializer. Its
 constructor calls `Object()`, and its base `flush()` and `close()` are
 no-ops.
 
+The exact two-file Native packet now passes Cargo check. The original
+JDK 17 constructor and lexical `super.close()` selections are replayed
+through their stateless base bodies. The virtual call to the delegate
+remains in the emitted method. A separate observer using the built-in
+byte-array delegate matched all four Java 17 rows at
+`9c54dd846f7a076c1bb33b834d2df6ab237885433733145695ad408d3dc2a243`
+with empty stderr. The CLI and regular library digests were
+`1ee195a12f6412e60b329dd688ed5586f3f1d58706571434afa2b5863756a68b`
+and `35f5a5596b9dc58fb778d8c5e9b2246baad91266ebf0dab04b4a9fee86e77123`.
+The original oracle's compiled source delegate still requires the
+owning virtual OutputStream adapter.
+
 Both `OutputStream` and `LocationAware` need Native adapters over one
 retained source owner. Advance the position at the Java write point and
 release the owner loan before invoking the delegate. The three-argument

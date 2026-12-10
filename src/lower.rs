@@ -12373,7 +12373,11 @@ fn lower_implicit_default_constructor(
     };
     let selected_replay=ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program).is_some();
     let canonical_frame = ctx.representations.construction_header_birth(ty,ctx.facts,ctx.support_local_type_program) || canonical_root_constructor_frame_admitted(ty, constructor_ctx);
-    let body = if selected_replay {
+    let body = if stock_output_stream::terminal_constructor(ty, None, constructor_ctx) == Some(false) {
+        vec![expr_stmt(crate::unsupported::compile_error_expr(
+            "stock OutputStream base requires its authenticated zero-argument constructor",
+        ))]
+    } else if selected_replay {
         canonical_selected_construction_body(ty,None,&env,constructor_ctx,returns_result)
     } else if implicit_constructor_has_initializer_ancestor(ty,constructor_ctx) {
         vec![RustStmt::Expr(crate::unsupported::compile_error_expr("implicit derived constructor needs selected initializer-bearing ancestor replay"))]
@@ -12576,6 +12580,16 @@ fn lower_constructor(
         },
         ..ctx
     };
+    let stock_base = stock_output_stream::terminal_constructor(ty, Some(ctor), constructor_ctx);
+    if stock_base == Some(false) {
+        let body = vec![expr_stmt(crate::unsupported::compile_error_expr(
+            "stock OutputStream base requires its authenticated zero-argument constructor",
+        ))];
+        return constructor_function_shell_with_facts_and_support_contexts(
+            ty, ctor, ctx.signatures, body, ctx.facts, &source_bound_support_programs(ctx),
+            Some(ctx.clone_requirement_cache),
+        );
+    }
     let mut env = shape_env_for_constructor(ty, ctor, constructor_signature, ctx.signatures);
     seed_imported_static_type_aliases(&mut env, program);
     seed_context_static_type_aliases(&mut env, ctx);
@@ -12617,10 +12631,10 @@ fn lower_constructor(
         && matches!(body.statements.first(), Some(Stmt::ConstructorInvocation {
             kind: crate::java_ir::ConstructorInvocationKind::Super, args, ..
         }) if args.is_empty())
-        && ty.extends.as_ref().is_none_or(|parent| {
+        && (stock_base == Some(true) || ty.extends.as_ref().is_none_or(|parent| {
             crate::effective_facts::EffectiveFacts::new(constructor_ctx.facts)
                 .native_erased_object_carrier(&crate::parser::parse_hierarchy_type(parent))
-        })
+        }))
         && crate::constructor_plan::constructor_requires_ordered_compound_execution(ty, body)
     {
         for stmt in &body.statements {
@@ -14401,7 +14415,10 @@ fn constructor_compound_declaration_phase_body(
     // This normal route must not fabricate an inherited/base allocation.
     if let Some(parent) = &ty.extends {
         let parent = crate::parser::parse_hierarchy_type(parent);
-        if !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&parent) {
+        if !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&parent)
+            && stock_output_stream::terminal_constructor(ty, ctx.current_constructor_decl, ctx)
+                != Some(true)
+        {
             return unsupported();
         }
     }
@@ -36784,6 +36801,9 @@ fn lower_planned_call_expr_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
+    if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
+        return Some(expr_stmt(value));
+    }
     if let Some(value) = reference_array_sort::lower(expr, env, ctx) {
         return Some(expr_stmt(value));
     }
@@ -42290,6 +42310,8 @@ mod retained_map_key_array;
 mod reference_array_sort;
 #[path = "lower_source_comparable.rs"]
 mod source_comparable;
+#[path = "lower_stock_output_stream.rs"]
+mod stock_output_stream;
 
 #[path = "lower_properties.rs"]
 mod properties;
@@ -43025,6 +43047,9 @@ fn lower_call_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
+        return value;
+    }
     if let Some((value, actual)) = lower_native_optional_factory(expr, None, env, ctx, refinements) {
         return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), value);
     }
@@ -98822,6 +98847,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
+        return value;
+    }
     if selected_source_field_missing_slot(expr,env,ctx){
         return crate::unsupported::compile_error_expr("selected SOURCE static field is missing its exact solved storage slot");
     }

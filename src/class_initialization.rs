@@ -212,7 +212,18 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
             && crate::native_operation_backend::default_owner(owner, facts)
         || native_map_initialization_is_empty(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
+        || owner == "java.io.OutputStream" && native_stock_output_stream_base(facts)
         || native_prerequisite_has_empty_initializer(owner)
+}
+
+/// OpenJDK 17 OutputStream defines no fields or class initializer. Closeable,
+/// Flushable, and AutoCloseable introduce abstract methods only.
+pub(crate) fn native_stock_output_stream_base(facts: &crate::facts::FactSet) -> bool {
+    // The JDK I/O provider checks the exact namespace, including the stock
+    // OutputStream and Object names. An unrelated nested OutputStream
+    // facade cannot change the lexical JDK base implementation.
+    crate::native_print_writer_original_provider::current("java.io.OutputStream", facts)
+        && crate::native_print_writer_original_provider::current("java.lang.Object", facts)
 }
 
 /// Pinned JDK19 Map and the AbstractMap/HashMap/LinkedHashMap chain have no
