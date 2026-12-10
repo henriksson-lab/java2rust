@@ -8434,6 +8434,18 @@ fn constructor_rust_name(
     facts: &FactSet,
     arg_count: usize,
 ) -> String {
+    let declared_owner = resolved.map(|constructor| constructor.declaring_type.as_str())
+        .or_else(|| java_type_name(owner_ty));
+    if let Some(owner @ ("java.util.StringTokenizer" | "StringTokenizer")) = declared_owner
+        && matches!(arg_count, 1..=3)
+        && !EffectiveFacts::new(facts).has_parsed_source_type_capability_for_name(owner)
+        && crate::native_operation_backend::default_owner("java.util.StringTokenizer", facts)
+        && facts.external_constructor_rust_result_for(owner, arg_count).is_some_and(|fact| {
+            fact.returns_result && fact.provenance == crate::facts::FactProvenance::BuiltinExternalModel
+        })
+    {
+        return format!("new_{arg_count}_result");
+    }
     if let Some(resolved) = resolved {
         let resolved_name = constructor_member_rust_name(&resolved.rust_name);
         // A selected emitted SOURCE declaration owns its member ABI. External

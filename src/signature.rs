@@ -32146,7 +32146,7 @@ class TrackingStream extends InputStream {
         assert!(constraints.contains(&SignatureConstraint::RequiredView(ViewShape::Native)));
         assert!(
             constraints.contains(&SignatureConstraint::RequiredStorageNullability(
-                NullabilityState::DefinitelyNonNull
+                NullabilityState::MaybeNull
             ))
         );
         assert!(

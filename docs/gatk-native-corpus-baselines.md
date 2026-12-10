@@ -662,7 +662,27 @@ covers unpaired UTF-16 surrogates, exhaustion, and the distinct null
 input and null delimiter failure sites. A standalone Rust diagnostic
 matched both Java runs at
 `f7c664808958c5b7e2203595493051c39c993d29e0631c0b566d576d6f9d434d`
-with empty stderr. The tokenizer still needs an executable lowering path.
+with empty stderr.
+
+The checked Native tokenizer lowering passes nullable Strings to all
+three modeled constructors and preserves Java exceptions through the
+generated calls. A translated fixture compiled and matched six Java
+rows with empty stderr at
+`a6d58092cf411505dcff39b0b063e8b998cbbe95883afff6da362873a7d1f556`.
+The emitted tokenizer runtime and managed String carrier matched 15
+rows with empty stderr at
+`b3da4c83fd39fa5efc5cfa553b977bc0ca29be03e90a5f23a6fac3d31767ec05`.
+The rows include zero remaining tokens on exhausted input with a null
+delimiter and the original exceptions from traversal. These checks cover
+the tokenizer calls used by DateParser.
+
+An authenticated DateParser emission trial that supplied only the
+`Calendar.get(int)` signature retained all four unresolved `get` calls.
+The integer argument was still unresolved at each site. The javac
+observations identify eight distinct `Calendar` constants whose field
+types must reach overload resolution. The generated `get` facade in
+this trial was a stub, so executable Calendar state and field access
+remain required.
 
 ### HTSJDK AbstractIterator
 

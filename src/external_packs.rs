@@ -33571,9 +33571,9 @@ pub fn java_platform_constructor_argument_effect_for(
                     arg_count,
                     parameter_index,
                     parameter_type: Some(JavaType::String),
-                    parameter_nullability: NullabilityState::DefinitelyNonNull,
+                    parameter_nullability: NullabilityState::MaybeNull,
                     argument_mutability: ReceiverMutabilityFact::ReadOnly,
-                    alias_policy: ExternalArgumentAliasPolicy::NoAlias,
+                    alias_policy: ExternalArgumentAliasPolicy::Escapes,
                     provenance: FactProvenance::BuiltinExternalModel,
                 });
             }

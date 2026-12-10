@@ -4568,35 +4568,18 @@ class JavaStringTokenizerUse {
 }
 "#,
     );
+    let source = translation.rust
+        .split("impl JavaStringTokenizerUse {")
+        .nth(1)
+        .expect("generated source owner");
 
     assert!(
-        translation
-            .rust
-            .contains("let mut tokenizer: StringTokenizer = StringTokenizer::new")
-            && translation
-                .rust
-                .contains("let mut total: i32 = tokenizer.count_tokens();")
-            && translation
-                .rust
-                .contains("while tokenizer.has_more_tokens()")
-            && translation
-                .rust
-                .contains("let first: char = tokenizer.next_token_result()?.chars().nth(0 as usize).ok_or_else(|| JavaException::new(\"StringIndexOutOfBoundsException\", \"Java string index out of bounds\".to_string()))?")
-            && translation.rust.contains(
-                "self.next_token_result()\n            .unwrap_or_else(|ex| panic!(\"uncaught Java exception: {:?}\", ex))"
-            )
-            && translation
-                .rust
-                .contains("pub fn count(text: String) -> Result<i32, JavaException>")
-            && !translation
-                .rust
-                .contains("pub fn count(text: Box<dyn std::any::Any>)")
-            && !translation.rust.contains("downcast::<String>()")
-            && !translation.rust.contains("downcast::<StringTokenizer>")
-            && !translation.rust.contains("has_more_tokens() { ()")
-            && !translation.rust.contains("next_token() -> ()"),
-        "{}",
-        translation.rust
+        source.contains("StringTokenizer::new_2_result(text,")
+            && source.contains("tokenizer.count_tokens_result()?")
+            && source.contains("while tokenizer.has_more_tokens_result()?")
+            && source.contains("java_string_char_at_result(&tokenizer.next_token_result()?, 0)?")
+            && source.contains("pub fn count(text: Option<JavaString>) -> Result<i32, JavaException>"),
+        "{source}"
     );
 
     cargo_check_generated_modules(
@@ -4611,11 +4594,13 @@ mod generated_tests {
 
     #[test]
     fn tokenizer_counts_and_advances() {
-        assert_eq!(JavaStringTokenizerUse::count("a|x|z".to_string()).unwrap(), 4);
-        assert_eq!(JavaStringTokenizerUse::count("x||y".to_string()).unwrap(), 3);
+        assert_eq!(JavaStringTokenizerUse::count(Some(JavaString::from("a|x|z"))).unwrap(), 4);
+        assert_eq!(JavaStringTokenizerUse::count(Some(JavaString::from("x||y"))).unwrap(), 3);
+        let null = JavaStringTokenizerUse::count(None).unwrap_err();
+        assert!(null.is_instance(&["NullPointerException"]));
         assert!(std::panic::catch_unwind(|| {
             let mut tokenizer = StringTokenizer::new_2("a", "|");
-            assert_eq!(tokenizer.next_token(), "a".to_string());
+            assert_eq!(tokenizer.next_token().units(), &[97]);
             tokenizer.next_token();
         })
         .is_err());
@@ -17855,14 +17840,15 @@ class ReusedExternalConstructorArgument {
 }
 "#,
     );
-    let rust_without_clone_notes = translation
-        .rust
+    let source = translation.rust
+        .split("impl ReusedExternalConstructorArgument {")
+        .nth(1)
+        .expect("generated source owner")
         .replace("/* TODO(translation): validate added clone */", "");
     assert!(
-        rust_without_clone_notes.contains("StringTokenizer::new_2(path.clone(),")
-            && rust_without_clone_notes.contains("FileInputStream::new(path.clone())"),
-        "{}",
-        translation.rust
+        source.contains("StringTokenizer::new_2_result(std::clone::Clone::clone(&path),")
+            && source.contains("FileInputStream::new(std::clone::Clone::clone(&path))"),
+        "{source}"
     );
 
     cargo_check_generated_modules(

@@ -2753,101 +2753,33 @@ fn add_jdk_iterator_abi_facts(facts: &mut FactSet) {
 
 fn add_jdk_string_tokenizer_abi_facts(facts: &mut FactSet) {
     for owner in ["StringTokenizer", "java.util.StringTokenizer"] {
-        facts.external_api_effect_facts.extend([
-            jdk_instance_api_fact(
-                owner,
-                "countTokens",
-                0,
-                JavaType::Primitive(PrimitiveType::Int),
-            ),
-            jdk_instance_api_fact(
-                owner,
-                "count_tokens",
-                0,
-                JavaType::Primitive(PrimitiveType::Int),
-            ),
-            jdk_instance_api_fact(
-                owner,
-                "hasMoreTokens",
-                0,
-                JavaType::Primitive(PrimitiveType::Boolean),
-            ),
-            jdk_instance_api_fact(
-                owner,
-                "has_more_tokens",
-                0,
-                JavaType::Primitive(PrimitiveType::Boolean),
-            ),
-            jdk_instance_api_fact(
-                owner,
-                "hasMoreElements",
-                0,
-                JavaType::Primitive(PrimitiveType::Boolean),
-            ),
-            jdk_instance_api_fact(
-                owner,
-                "has_more_elements",
-                0,
-                JavaType::Primitive(PrimitiveType::Boolean),
-            ),
-        ]);
-        for method in ["nextToken", "next_token", "nextElement", "next_element"] {
-            let mut effect = jdk_instance_api_fact(owner, method, 0, JavaType::String);
-            effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
-            effect.thrown = vec![JavaType::Named {
-                name: "NoSuchElementException".to_string(),
-                args: Vec::new(),
-            }];
-            facts.external_api_effect_facts.push(effect);
+        for arity in 1..=3 {
+            facts.external_constructor_rust_result_facts.push(jdk_constructor_result_fact(owner, arity));
+            facts.external_constructor_argument_effect_facts.extend(
+                (0..arity).filter_map(|index| {
+                    crate::external_packs::java_platform_constructor_argument_effect_for(owner, arity, index)
+                }),
+            );
         }
-        for method in ["countTokens", "count_tokens"] {
-            facts.facade_abi_facts.push(rust_stdlib_method_abi(
-                owner,
-                method,
-                0,
-                "StringTokenizer::count_tokens",
-                Vec::new(),
-                FacadeSlot::Owned,
-            ));
-        }
-        for method in [
-            "hasMoreTokens",
-            "has_more_tokens",
-            "hasMoreElements",
-            "has_more_elements",
+        for (methods, runtime, result, advances) in [
+            (&["countTokens", "count_tokens"][..], "StringTokenizer::count_tokens_result", JavaType::Primitive(PrimitiveType::Int), false),
+            (&["hasMoreTokens", "has_more_tokens", "hasMoreElements", "has_more_elements"][..], "StringTokenizer::has_more_tokens_result", JavaType::Primitive(PrimitiveType::Boolean), false),
+            (&["nextToken", "next_token"][..], "StringTokenizer::next_token_result", JavaType::String, true),
+            (&["nextElement", "next_element"][..], "StringTokenizer::next_element_result", JavaType::String, true),
         ] {
-            facts.facade_abi_facts.push(rust_stdlib_method_abi(
-                owner,
-                method,
-                0,
-                "StringTokenizer::has_more_tokens",
-                Vec::new(),
-                FacadeSlot::Owned,
-            ));
-        }
-        for method in ["nextToken", "next_token"] {
-            let mut abi = jdk_result_method_abi(
-                owner,
-                method,
-                0,
-                "StringTokenizer::next_token_result",
-                Vec::new(),
-                FacadeSlot::Owned,
-            );
-            abi.receiver = ReceiverAbi::MutBorrowedSelf;
-            facts.facade_abi_facts.push(abi);
-        }
-        for method in ["nextElement", "next_element"] {
-            let mut abi = jdk_result_method_abi(
-                owner,
-                method,
-                0,
-                "StringTokenizer::next_element_result",
-                Vec::new(),
-                FacadeSlot::Owned,
-            );
-            abi.receiver = ReceiverAbi::MutBorrowedSelf;
-            facts.facade_abi_facts.push(abi);
+            for method in methods {
+                let mut effect = jdk_instance_api_fact(owner, method, 0, result.clone());
+                let exception = |name: &str| JavaType::Named { name: name.into(), args: vec![] };
+                effect.thrown.push(exception("NullPointerException"));
+                let mut abi = jdk_result_method_abi(owner, method, 0, runtime, vec![], FacadeSlot::Owned);
+                if advances {
+                    effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+                    effect.thrown.push(exception("NoSuchElementException"));
+                    abi.receiver = ReceiverAbi::MutBorrowedSelf;
+                }
+                facts.external_api_effect_facts.push(effect);
+                facts.facade_abi_facts.push(abi);
+            }
         }
     }
 }
@@ -14893,90 +14825,7 @@ impl std::fmt::Display for AtomicBoolean {
         include_str!("java_bit_set_words.rs"),
         include_str!("java_bit_set.rs"),
         r#"
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct StringTokenizer {
-    tokens: Vec<String>,
-    index: usize,
-}
-
-impl StringTokenizer {
-    pub fn new_1<S: Into<String>>(text: S) -> StringTokenizer {
-        StringTokenizer::new_3(text, " \t\n\r\u{000c}".to_string(), false)
-    }
-
-    pub fn new_2<S: Into<String>, D: Into<String>>(text: S, delimiters: D) -> StringTokenizer {
-        StringTokenizer::new_3(text, delimiters, false)
-    }
-
-    pub fn new_3<S: Into<String>, D: Into<String>>(
-        text: S,
-        delimiters: D,
-        return_delimiters: bool,
-    ) -> StringTokenizer {
-        let text = text.into();
-        let delimiters = delimiters.into();
-        let mut tokens = Vec::new();
-        let mut current = String::new();
-        for ch in text.chars() {
-            if delimiters.contains(ch) {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                if return_delimiters {
-                    tokens.push(ch.to_string());
-                }
-            } else {
-                current.push(ch);
-            }
-        }
-        if !current.is_empty() {
-            tokens.push(current);
-        }
-        StringTokenizer { tokens, index: 0 }
-    }
-
-    pub fn count_tokens(&self) -> i32 {
-        self.tokens.len().saturating_sub(self.index) as i32
-    }
-
-    pub fn has_more_tokens(&self) -> bool {
-        self.index < self.tokens.len()
-    }
-
-    pub fn has_more_elements(&self) -> bool {
-        self.has_more_tokens()
-    }
-
-    pub fn next_token(&mut self) -> String {
-        self.next_token_result()
-            .unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
-    }
-
-    pub fn next_element(&mut self) -> String {
-        self.next_token()
-    }
-
-    pub fn next_token_result(&mut self) -> Result<String, JavaException> {
-        let token = self.tokens.get(self.index).cloned().ok_or_else(|| {
-            JavaException::new(
-                "NoSuchElementException",
-                "Java tokenizer has no more tokens".to_string(),
-            )
-        })?;
-        self.index += 1;
-        Ok(token)
-    }
-
-    pub fn next_element_result(&mut self) -> Result<String, JavaException> {
-        self.next_token_result()
-    }
-}
-
-impl std::fmt::Display for StringTokenizer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "java.util.StringTokenizer@0")
-    }
-}
+__JAVA_TOKENIZER_RUNTIME__
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ClassLoader;
@@ -17010,6 +16859,13 @@ pub mod logger {
         include_str!("java_float_parse.rs"),
     ].concat()
         .replace("__JAVA_CHAR_BUFFER_RUNTIME__", include_str!("java_char_buffer.rs"))
+        .replace("__JAVA_TOKENIZER_RUNTIME__", include_str!("java_string_tokenizer.rs"))
+        .replace("__JAVA_TOKENIZER_TEXT__", if lossless { "JavaString" } else { "String" })
+        .replace("__JAVA_TOKENIZER_SUBSTRING__", if lossless {
+            "Ok(self.text.substring(range.start as i32, range.end as i32).expect(\"validated token range\"))"
+        } else {
+            "Ok(String::from_utf16(&text.units()[range]).expect(\"scalar token boundaries\"))"
+        })
         .replace("__JAVA_CHARSET_ORIGINAL_TEXT_VALUE__", if lossless {
             "self.to_string()"
         } else { "String::from_utf16_lossy(&self.java_object_to_string_utf16())" })

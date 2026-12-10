@@ -47263,6 +47263,7 @@ fn stdlib_owns_known_jdk_content_method_facts() {
         .expect("StringTokenizer.hasMoreTokens ABI should come from selected JDK facade facts");
     assert_eq!(has_more_tokens_abi.receiver, ReceiverAbi::BorrowedSelf);
     assert_eq!(has_more_tokens_abi.return_slot, FacadeSlot::Owned);
+    assert_eq!(has_more_tokens_abi.result, ResultAbi::ResultWrapped);
 
     let has_more_elements_abi = stdlib_signature_facts
         .facade_abi_for_external_method("java.util.StringTokenizer", "hasMoreElements", 0)
@@ -47271,7 +47272,7 @@ fn stdlib_owns_known_jdk_content_method_facts() {
     assert_eq!(has_more_elements_abi.return_slot, FacadeSlot::Owned);
     assert_eq!(
         has_more_elements_abi.rust_path,
-        "StringTokenizer::has_more_tokens"
+        "StringTokenizer::has_more_tokens_result"
     );
 
     let next_token_abi = stdlib_signature_facts
@@ -47301,6 +47302,7 @@ fn stdlib_owns_known_jdk_content_method_facts() {
         .expect("StringTokenizer.countTokens ABI should come from selected JDK facade facts");
     assert_eq!(count_tokens_abi.receiver, ReceiverAbi::BorrowedSelf);
     assert_eq!(count_tokens_abi.return_slot, FacadeSlot::Owned);
+    assert_eq!(count_tokens_abi.result, ResultAbi::ResultWrapped);
 
     let bitset_set_abi = stdlib_signature_facts
         .facade_abi_for_external_method("java.util.BitSet", "set", 1)

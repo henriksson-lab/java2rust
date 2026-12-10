@@ -584,7 +584,7 @@ class ExternalStaticBoundary {
     assert!(
         translation
             .rust
-            .contains("Vec::with_capacity(tokenizer.count_tokens() as usize)"),
+            .contains("Vec::with_capacity(tokenizer.count_tokens_result()? as usize)"),
         "{}",
         translation.rust
     );
