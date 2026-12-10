@@ -836,6 +836,15 @@ observe after treeification throws. The checked map's fresh `Object[]`
 also preserves Java's bounds failure in that last case. The packaged
 String and Integer array-sort probe still matches all five Java rows.
 
+The checked map's immediate entry loop now pulls one live pair at a
+time and releases the map loan before the body runs. A separate generated
+probe matches four Java 17 rows with empty stderr for a merge, an aliased
+self-merge, a null count that throws on unboxing, and an Object query on a
+String collision tree. Its digest is
+`b65f9a4de1c78e5de35e9df15a5f83d1ec772acffdd642ca5583d5c97371da7a`.
+The pinned entry loop now emits this form. The pinned string-concatenation
+path still needs to retain the selected Object query through its lowering.
+
 | Original declaration | Current disposition |
 | --- | --- |
 | `CompressedDataList<T>` and derived no-argument constructor | Emitted source owner and default map allocation |

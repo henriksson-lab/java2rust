@@ -187,7 +187,7 @@ pub(super) fn augment_factory(
                 let right = java_source_comparable_argument::<{projected}>(right, {class_name:?})?;
                 {call}
             }})) as Box<dyn JavaCanonicalComparable>
-        }})"#,
+        }}).with_hash_map_comparable_class()"#,
     );
     Some((
         expression,

@@ -39608,7 +39608,6 @@ fn lower_enhanced_for_stmt(
             && map_entry_loop_uses_read_only_tuple(body, env, source_var_name, var_name)
         {
             retained_semantic_map_shape(map, env, ctx)
-                .filter(|shape| shape.view != ViewShape::CheckedHashMap)
         } else {
             None
         };
@@ -39630,6 +39629,13 @@ fn lower_enhanced_for_stmt(
                     && crate::stdlib::java_collection_kind_for_type(&ty)
                         .is_some_and(|kind| kind.is_map_like())
             });
+        if retained.is_none()
+            && native_parent.as_ref().is_some_and(|parent| parent.view == ViewShape::CheckedHashMap)
+        {
+            return RustStmt::Expr(crate::unsupported::compile_error_expr(
+                "checked HashMap entry traversal requires immediate key and value reads or a live Map.Entry adapter",
+            ));
+        }
         if let Some(parent) = &native_parent {
             for (path, placement) in &parent.nested_native_allocations {
                 entry_shape.require_native_allocation_at(path, *placement);
@@ -39675,8 +39681,17 @@ fn lower_enhanced_for_stmt(
         };
         if let (Some(map), Some(shape)) = (map_receiver, retained) {
             let source = capture_retained_map_reference(map, &shape, env, ctx);
-            let cursor = retained_map_entry_cursor(source, &shape, false, ctx);
-            let results = receiver_method_call_projection_exact(cursor, "into_results", Vec::new());
+            let results = if shape.view == ViewShape::CheckedHashMap {
+                let cursor = receiver_method_call_projection_exact(
+                    source, "entry_pairs_for_immediate_read", Vec::new(),
+                );
+                crate::runtime_support::RuntimeNeeds::one(
+                    crate::runtime_support::RuntimeNeed::NativeCheckedHashMap,
+                ).preserve(cursor)
+            } else {
+                let cursor = retained_map_entry_cursor(source, &shape, false, ctx);
+                receiver_method_call_projection_exact(cursor, "into_results", Vec::new())
+            };
             let item = env.fresh_local_name("__java_entry_result");
             let entry = apply_result_value_policy_from_ctx(RustExpr::Var(item.clone()), ctx);
             let mut loop_body = vec![ordered_assignment_let_stmt(&access_name, entry)];

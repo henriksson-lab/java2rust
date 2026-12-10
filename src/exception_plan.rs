@@ -2821,7 +2821,6 @@ fn block_has_unhandled_retained_iteration(
             {
                 let shape = crate::expr_shape::infer_expr_shape_with_context(map, env, ctx);
                 if shape.native_allocation.shared()
-                    && shape.view != crate::slot_shape::ViewShape::CheckedHashMap
                     && crate::effective_facts::EffectiveFacts::new(facts)
                         .retained_native_map_kind(&shape.java_ty).is_some()
                 {

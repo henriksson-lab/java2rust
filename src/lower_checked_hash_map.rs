@@ -228,8 +228,7 @@ pub(super) fn lower(
                 if matches!(
                     method,
                     NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
-                ) && native_string_materialization_has_header(&stored, ctx)
-                    && default_object_query_selected(expr, method, ctx)
+                ) && default_object_query_selected(expr, method, ctx)
                     && let Some(value) = object_query_header(argument, &actual, env, ctx)
                 {
                     endpoint = if method == NativeCollectionMethod::MapGet {

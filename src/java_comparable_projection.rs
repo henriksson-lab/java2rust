@@ -5,6 +5,9 @@ pub trait JavaCanonicalComparable {
     -> Result<i32, JavaException>;
 }
 
+/// Exact Comparable<C> on the original runtime class C, as required by HashMap.
+pub struct JavaHashMapComparableClass;
+
 pub struct JavaCanonicalComparableOperation<F>(F);
 
 impl<F> JavaCanonicalComparableOperation<F>
@@ -34,6 +37,10 @@ impl JavaErasedValue {
         F: Fn() -> Box<dyn JavaCanonicalComparable> + 'static,
     {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(factory)
+    }
+
+    pub fn with_hash_map_comparable_class(self) -> Self {
+        self.with_source_interface_projection::<JavaHashMapComparableClass, _>(|| JavaHashMapComparableClass)
     }
 }
 

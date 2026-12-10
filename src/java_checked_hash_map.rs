@@ -244,15 +244,10 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         Ok(keys)
     }
 
-    /// KeySet iteration for immediate checked TreeSet(Collection) consumption.
-    /// A queued node advances through its chain before control reaches compareTo.
-    /// Keep the logical key header and release the table loan before the callback.
-    fn tree_set_key_results(
+    fn entry_results<T>(
         &self,
-    ) -> impl Iterator<Item = Result<(K, Option<JavaErasedValue>), JavaException>> + use<K, V>
-    where
-        K: Clone,
-    {
+        copy: fn(&JavaCheckedMapEntry<K, V>) -> T,
+    ) -> impl Iterator<Item = Result<T, JavaException>> + use<K, V, T> {
         let map = self.clone();
         let mut next_bin = 0;
         let (expected, mut queued) = {
@@ -265,8 +260,8 @@ impl<K, V> JavaCheckedHashMap<K, V> {
             (state.structural_mod_count, next)
         };
         std::iter::from_fn(move || {
-            // addAll asks hasNext first. An exhausted cursor does not check
-            // modCount again, even if the last comparison changed the map.
+            // Java checks hasNext first. An exhausted cursor does not check
+            // modCount again, even if the most recent consumer changed the map.
             let (bucket, position, id) = queued.take()?;
             let state = map.0.borrow();
             if state.structural_mod_count != expected {
@@ -280,9 +275,29 @@ impl<K, V> JavaCheckedHashMap<K, V> {
             queued = order.get(position + 1).copied()
                 .map(|next| (bucket, position + 1, next))
                 .or_else(|| state.queue_next_key_bin(&mut next_bin));
-            let entry = &state.entries[id];
-            Some(Ok((entry.key.clone(), entry.header.clone())))
+            Some(Ok(copy(&state.entries[id])))
         })
+    }
+
+    /// Retain the typed key and its original header before running compareTo.
+    fn tree_set_key_results(
+        &self,
+    ) -> impl Iterator<Item = Result<(K, Option<JavaErasedValue>), JavaException>> + use<K, V>
+    where
+        K: Clone,
+    {
+        self.entry_results(|entry| (entry.key.clone(), entry.header.clone()))
+    }
+
+    /// Immediate key and value reads before the selected loop body can run Java.
+    pub fn entry_pairs_for_immediate_read(
+        &self,
+    ) -> impl Iterator<Item = Result<(K, V), JavaException>> + use<K, V>
+    where
+        K: Clone,
+        V: Clone,
+    {
+        self.entry_results(|entry| (entry.key.clone(), entry.value.clone()))
     }
 
     /// Copy the original typed key headers in the current table traversal order.
@@ -390,43 +405,47 @@ impl<'header> JavaCheckedMapObjectQuery<'header> {
     }
 }
 
-/// Exact adapter for a key allocation inside a checked tree bin. It is
-/// consulted only after matching the full hash and finding two children.
-pub trait JavaCheckedHashMapObjectQueryKey: JavaCheckedHashMapKey {
-    fn java_map_compare_object_query_result(
-        &self,
-        incoming: &JavaErasedValue,
-    ) -> Result<Option<i32>, JavaException>;
-}
-
-impl JavaCheckedHashMapObjectQueryKey for JavaString {
-    fn java_map_compare_object_query_result(
-        &self,
-        incoming: &JavaErasedValue,
-    ) -> Result<Option<i32>, JavaException> {
-        let left = java_erased_any_class_known(incoming)
-            .and_then(|class| class.original_reference_identity())
-            .expect("unsupported checked Java HashMap query: unknown incoming runtime class");
-        let right = JavaClass::<()>::literal("java.lang.String")
-            .original_reference_identity()
-            .expect("native Java String class object");
-        if left != right {
-            return Ok(None);
-        }
-        let incoming = java_erased_object_downcast_ref::<Self, _>(incoming)
-            .expect("unsupported checked Java HashMap query: missing original String projection");
-        incoming.java_map_comparable_result(self)
+/// HashMap compares only a key whose original runtime class directly declares
+/// Comparable of itself, and only against a key with that exact same class.
+fn java_hash_map_compare_headers(
+    incoming: &JavaErasedValue,
+    stored: &JavaErasedValue,
+) -> Result<Option<i32>, JavaException> {
+    let require_class = |value: &JavaErasedValue| {
+        java_erased_any_class_known(value)
+            .expect("unsupported checked Java HashMap query: unknown original key class")
+    };
+    let left = require_class(incoming);
+    let right = require_class(stored);
+    let identity = left.original_reference_identity().zip(right.original_reference_identity())
+        .expect("unsupported checked Java HashMap query: missing original key Class identity");
+    if identity.0 != identity.1 {
+        return Ok(None);
     }
-}
-
-impl<T: JavaCheckedHashMapObjectQueryKey> JavaCheckedHashMapObjectQueryKey for Option<T> {
-    fn java_map_compare_object_query_result(
-        &self,
+    fn compare_native<K: JavaCheckedHashMapKey + std::any::Any>(
         incoming: &JavaErasedValue,
+        stored: &JavaErasedValue,
     ) -> Result<Option<i32>, JavaException> {
-        self.as_ref().map_or(Ok(None), |key| {
-            key.java_map_compare_object_query_result(incoming)
-        })
+        let incoming = java_erased_object_downcast_ref::<K, _>(incoming)
+            .expect("unsupported checked Java HashMap query: missing incoming native key");
+        let stored = java_erased_object_downcast_ref::<K, _>(stored)
+            .expect("unsupported checked Java HashMap query: missing stored native key");
+        incoming.java_map_comparable_result(stored)
+    }
+    match left.get_name().as_str() {
+        "java.lang.String" => compare_native::<JavaString>(incoming, stored),
+        "java.lang.Integer" => compare_native::<JavaBoxedInteger>(incoming, stored),
+        name => {
+            if java_source_interface_projection::<JavaHashMapComparableClass, _>(incoming).is_some() {
+                let operation = java_source_interface_projection::<Box<dyn JavaCanonicalComparable>, _>(incoming)
+                    .expect("checked Java HashMap Comparable class lost its original operation");
+                return operation.java_compare_to_object(Some(stored)).map(Some);
+            }
+            match JavaClass::<()>::literal("java.lang.Comparable").is_assignable_from(&left) {
+                Ok(false) => Ok(None),
+                _ => panic!("unsupported checked Java HashMap query: missing Comparable<{name}> class declaration proof"),
+            }
+        }
     }
 }
 
@@ -883,7 +902,7 @@ pub fn java_collect_checked_integer_map_result<K: JavaCheckedHashMapKey>(
     Ok(map)
 }
 
-impl<K: JavaCheckedHashMapObjectQueryKey, V: Clone> JavaCheckedHashMap<K, V> {
+impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     fn lookup_object(
         &self,
         key: Option<&JavaErasedValue>,
@@ -894,9 +913,9 @@ impl<K: JavaCheckedHashMapObjectQueryKey, V: Clone> JavaCheckedHashMap<K, V> {
         let query = JavaCheckedMapObjectQuery::new(key)?;
         self.verify_revision(revision);
         self.lookup_probe(query, capacity, revision, |stored| {
-            key.map_or(Ok(None), |incoming| {
-                stored.java_map_compare_object_query_result(incoming)
-            })
+            let Some(incoming) = key else { return Ok(None); };
+            let Some(stored) = stored.clone().into_list_query_header() else { return Ok(None); };
+            java_hash_map_compare_headers(incoming, &stored)
         })
     }
 
