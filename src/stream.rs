@@ -151,7 +151,8 @@ impl<'a> StreamPlan<'a> {
     ) -> Option<CheckedIntegerCollector<'owner>> {
         use crate::original_java_authority::{InvocationMode, ReceiverRole};
 
-        if !crate::call_plan::native_reference_stream_default_backend(facts)
+        if !facts.java_string_identity_representation
+            || !crate::call_plan::native_reference_stream_default_backend(facts)
             || !self.ops.is_empty()
         {
             return None;
@@ -188,8 +189,7 @@ impl<'a> StreamPlan<'a> {
             let result = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
                 &Self::checked_string_integer_map_result_slot(), facts, representations?,
             );
-            if !facts.java_string_identity_representation
-                || crate::emit::emit_type(&result) != "std::collections::HashMap<JavaString, JavaBoxedInteger>"
+            if crate::emit::emit_type(&result) != "std::collections::HashMap<JavaString, JavaBoxedInteger>"
             {
                 return None;
             }

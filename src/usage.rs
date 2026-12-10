@@ -7962,6 +7962,81 @@ fn record_list_object_query_receiver_retention(
     }
 }
 
+/// A direct key view copies its original references into a fresh Object[].
+fn record_map_key_array_reference(
+    expr: &Expr,
+    facts: &mut MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) {
+    use crate::call_plan::{CallExprPlan, CallTargetPlan, NativeCollectionMethod};
+
+    if context.facts.original_object_equals_context.is_none()
+        || !context.facts.java_string_identity_representation
+    {
+        return;
+    }
+    let Expr::Call { receiver: Some(view), name, args, resolved, .. } = expr else {
+        return;
+    };
+    if !args.is_empty() || !matches!(name.as_str(), "toArray" | "to_array") {
+        return;
+    }
+    let Expr::Call { receiver: Some(map), name: view_name, args: view_args, resolved: view_resolved, .. } = view.as_ref() else {
+        return;
+    };
+    if !view_args.is_empty() || !matches!(view_name.as_str(), "keySet" | "key_set") {
+        return;
+    }
+    let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+    let selected = |receiver: &Expr, name: &str, args: &[Expr], resolution: Option<&ResolvedCall>| {
+        if crate::call_plan::facade_abi_for_receiver_call(
+            receiver, name, args, context.facts, &context.external_lookup, &storage_types,
+        ).is_some_and(|abi| matches!(abi.provenance,
+            crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+        {
+            return None;
+        }
+        match crate::call_plan::plan_call_expr_with_external_index(
+            Some(receiver), name, args, resolution, context.facts, &context.external_lookup, &storage_types,
+        ) {
+            CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method, .. }) => Some(method),
+            _ => None,
+        }
+    };
+    if selected(view, name, args, resolved.as_ref()) != Some(NativeCollectionMethod::ToArray { has_destination: false })
+        || selected(map, view_name, view_args, view_resolved.as_ref()) != Some(NativeCollectionMethod::MapKeys)
+    {
+        return;
+    }
+    let map_ty = native_storage_expr_type(map, facts, owner, &storage_types, context);
+    let effective = crate::effective_facts::EffectiveFacts::with_external_index(context.facts, &context.external_lookup);
+    if effective.retained_native_map_kind(&map_ty).is_none() {
+        return;
+    }
+    let Some(key) = crate::shape_projection::native_protocol_child_java_type(&map_ty, 0, &effective)
+    else {
+        return;
+    };
+    let key = crate::types::without_nullable(&key);
+    let binder = match key {
+        JavaType::Named { name, args } if args.is_empty() && facts.type_params_in_scope.contains(name) => Some(name),
+        _ => None,
+    };
+    if binder.is_none() && crate::native_jdk_string::owner(key, &effective).is_none() {
+        return;
+    }
+    if let Some(binder) = binder {
+        facts.generic_list_query_binders.insert(binder.clone());
+    }
+    if let Some(slot) = native_collection_storage_slot(map, facts, owner, &storage_types, context)
+        && !facts.native_collection_retention_requirements.contains(&slot)
+    {
+        facts.native_collection_retention_requirements.push(slot);
+    }
+}
+
 /// Query-only SOURCE header capability. Unlike a retained Map/array input,
 /// this has no erased storage destination and does not mark a value escaping.
 fn record_object_query_source_header(
@@ -13345,6 +13420,7 @@ fn analyze_expr_with_context(
                 }
             }
             record_list_object_query_receiver_retention(expr, facts, current_type, type_env, semantic_facts);
+            record_map_key_array_reference(expr, facts, current_type, type_env, semantic_facts);
             record_map_default_receiver_retention(expr, facts, current_type, type_env, semantic_facts);
             // Reject scalar/non-storage operations before enriching nested
             // expression types. This must not turn every call in a deep

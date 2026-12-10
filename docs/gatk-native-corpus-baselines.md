@@ -651,8 +651,16 @@ original checked reference and comparison operations. Executing a later,
 untranslated Java key would require its original executable `equals`,
 `hashCode`, text and applicable comparison bodies. The deployment
 alternative supplies these through a compatible Native key implementation.
-Multi-source Java callers of the returned map, live map views and mutations
-of a map during its own key callbacks still need compiler or runtime work.
+The exact GraphUtils source also compiled in a two-file translation with
+a Java caller of the returned map. The original return-type proof now
+uses the batch's declaration census. Native callers retain the checked
+map carrier through local declarations, returns, and chained access.
+The two-file observer matched five Java rows at
+`80d0c971cc7916396653c7cae1b70f3d8ee9da7e3e561ca3480055c6de7a9efd`.
+It exercises size, lookup, key membership, replacement, discarded
+replacement results, and the checked exception when a missing value is
+unboxed. Live map views, unrelated Object queries and structural map
+mutation inside a key callback still need compiler or runtime work.
 
 ### GATK CompressedDataList
 
@@ -684,6 +692,42 @@ General Map.Entry values need live entry handles. Map.get and Map.put also
 need checked query hashing, query-first equality, and a way to invoke
 callbacks after releasing the map loan. These operations need to preserve
 the distinction between an absent key and a present null value.
+
+A reduced retained-map traversal compiled in the normal Native package.
+The Native observer matched both Java runs for all three rows at
+`663eccba51ad75c64df9edfd0537ec4c6db1b77242d9f937d6a6e6b56786aa5b`.
+The original iterator can finish normally after a structural insertion
+in the last loop body. Advancing after an insertion throws
+`ConcurrentModificationException` when an original entry remains.
+The Native cursor releases its map loan before running the loop body.
+An entry retained by the body still needs its own live entry representation.
+
+A separate reduced generic map passed Cargo check and matched six Java
+oracle rows at
+`039d26e2900890b98577d974803119039ee9acc1fffd21fa56b8f83fe9cec56a`.
+A direct `keySet().toArray()` snapshots the original nullable key headers
+into a fresh array with runtime class `[Ljava.lang.Object;`. Writes to
+one array leave other snapshots and the map intact. Its sibling live key
+view still observes inserts. The Native observer sorts the two text
+labels for display. The source `Arrays.sort(Object[])` adapter and its
+checked Comparable dispatch remain pending.
+
+The reduced stateful anonymous iterator isolating the enclosing
+reference also produces two compile errors at the same allocation in
+the ordinary and retained-owner methods. Its independent Java oracle
+matched five rows at
+`568b7bed2a936df0db2142dcfdf2da7c27b8ba00c8e0366670e71f4ca6b41134`.
+It verifies initializer timing, live reads of enclosing fields, nullable
+results, identity across aliases, independent cursors, and the original
+remove exception. The compiler's current stateless lift excludes its
+fields, instance context, and generic platform interface.
+
+An authenticated replay of the exact one-file packet with both map-view
+repairs reduced the compile failures to four. The ordinary and
+retained-owner versions both need the anonymous iterator lift and the
+checked sort for the reference-array view. Reading the counts after
+sorting also needs a checked Object key query that preserves the
+snapshot's reference headers.
 
 ### HTSJDK PeekableIterator
 

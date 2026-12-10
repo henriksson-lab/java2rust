@@ -36774,6 +36774,9 @@ fn lower_planned_call_expr_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
+    if let Some((value, _)) = checked_hash_map::lower(expr, env, ctx, &ExprRefinements::default()) {
+        return Some(expr_stmt(value));
+    }
     if let Expr::Call { name, args, .. } = expr
         && name == "forEach"
         && args.len() == 1
@@ -38575,7 +38578,7 @@ fn lower_iterable_for_each_stmt(
     };
     if let Some(shape) = retained_map {
         let source = capture_retained_map_reference(receiver, &shape, env, ctx);
-        let cursor = retained_map_entry_cursor(source, &shape, ctx);
+        let cursor = retained_map_entry_cursor(source, &shape, true, ctx);
         let cursor_name = env.fresh_local_name("__java_map_cursor");
         let checked = |method| {
             apply_result_value_policy_from_ctx(
@@ -38616,6 +38619,40 @@ fn lower_iterable_for_each_stmt(
         &loop_body,
         None,
     ))
+}
+
+fn map_entry_loop_uses_read_only_tuple(body: &Block, env: &ShapeEnv, source_name: &str, name: &str) -> bool {
+    let entry = |expr: &Expr| matches!(expr, Expr::Var(current, _) if current == source_name || current == name);
+    let getter = |expr: &Expr| match expr {
+        Expr::Call { receiver: Some(receiver), name, args, .. } => {
+            entry(receiver) && args.is_empty() && matches!(name.as_str(), "getKey" | "get_key" | "getValue" | "get_value")
+        }
+        _ => false,
+    };
+    let other_leaf = |expr: &Expr| match expr {
+        Expr::Var(name, _) => !entry(expr) && env.local_type(name).is_some(),
+        Expr::Literal(_) | Expr::This => true,
+        _ => false,
+    };
+    let copied_operand = |expr: &Expr| getter(expr) || other_leaf(expr);
+    // A real Map.Entry keeps seeing value replacements after next(). Take an
+    // owned tuple only when the reads are staged before the body can call
+    // translated code, even when it calls through an alias of this map.
+    match body.statements.as_slice() {
+        [] => true,
+        [Stmt::Assign { target, value }] => other_leaf(target) && copied_operand(value),
+        [Stmt::Expr(Expr::Binary { op: BinaryOp::Assign | BinaryOp::CompoundAssign(_), left, right })] => {
+            other_leaf(left) && copied_operand(right)
+        }
+        [Stmt::Expr(Expr::Call { receiver, args, .. })] => {
+            receiver.as_deref().is_none_or(other_leaf) && args.iter().all(copied_operand)
+        }
+        _ => {
+            let mut used = false;
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| used |= entry(expr));
+            !used
+        }
+    }
 }
 
 fn retained_semantic_map_shape(
@@ -38664,12 +38701,13 @@ fn retained_map_copy_callback(shape: &RustSlotShape) -> RustExpr {
     )
 }
 
-fn retained_map_entry_cursor(source: RustExpr, shape: &RustSlotShape, ctx: LowerCtx) -> RustExpr {
+fn retained_map_entry_cursor(source: RustExpr, shape: &RustSlotShape, map_for_each: bool, ctx: LowerCtx) -> RustExpr {
     let key = native_collection_child_result_shape(shape, 0, ctx).expect("map key contract");
     let value = native_collection_child_result_shape(shape, 1, ctx).expect("map value contract");
     apply_result_value_policy_from_ctx(
         function_call_projection(
-            RustExpr::path(["java_native_map_entry_iterator_result"]),
+            RustExpr::path([if map_for_each { "java_native_map_entry_iterator_result" }
+                else { "java_native_map_entry_set_iterator_result" }]),
             vec![
                 force_shared_borrow_projection(source),
                 retained_map_copy_callback(&key),
@@ -39512,11 +39550,35 @@ fn lower_enhanced_for_stmt(
     {
         let mutates_entry_value = block_contains_map_entry_set_value_call(body, source_var_name)
             || block_contains_map_entry_set_value_call(body, var_name);
+        let map_receiver = map_entry_set_backing_receiver(Some(iterable), env);
+        let retained = if let Expr::Call { receiver: Some(map), name, args, resolved, .. } = iterable
+            && matches!(name.as_str(), "entrySet" | "entry_set") && args.is_empty()
+            && matches!(
+                plan_call_expr_with_lower_context(Some(map), name, args, resolved.as_ref(), ctx, env),
+                CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod {
+                    method: NativeCollectionMethod::MapIter, ..
+                })
+            )
+            && !crate::call_plan::facade_abi_for_receiver_call(
+                map, name, args, ctx.facts, ctx.external_index, env.type_env(),
+            ).is_some_and(|abi| matches!(abi.provenance,
+                crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+            && !var_is_assigned && !mutates_entry_value
+            && map_entry_loop_uses_read_only_tuple(body, env, source_var_name, var_name)
+        {
+            retained_semantic_map_shape(map, env, ctx)
+                .filter(|shape| shape.view != ViewShape::CheckedHashMap)
+        } else {
+            None
+        };
         let mut entry_shape = borrowed_sequence_element_shape(JavaType::Named {
             name: "java.util.Map.Entry".to_string(),
             args: vec![key_ty.clone(), value_ty.clone()],
         });
-        let native_parent = map_entry_set_backing_receiver(Some(iterable), env)
+        if retained.is_some() {
+            entry_shape.ownership = OwnershipShape::Owned;
+        }
+        let native_parent = map_receiver
             .map(|parent| infer_expr_shape_with_context(parent, env, ctx.expr_shape_context()))
             .filter(|parent| {
                 let ty = parent
@@ -39570,6 +39632,18 @@ fn lower_enhanced_for_stmt(
         } else {
             refinements.with_map_entry_local(var_name, key_ty, value_ty)
         };
+        if let (Some(map), Some(shape)) = (map_receiver, retained) {
+            let source = capture_retained_map_reference(map, &shape, env, ctx);
+            let cursor = retained_map_entry_cursor(source, &shape, false, ctx);
+            let results = receiver_method_call_projection_exact(cursor, "into_results", Vec::new());
+            let item = env.fresh_local_name("__java_entry_result");
+            let entry = apply_result_value_policy_from_ctx(RustExpr::Var(item.clone()), ctx);
+            let mut loop_body = vec![ordered_assignment_let_stmt(&access_name, entry)];
+            loop_body.extend(lower_block_with_refinements(
+                body, &mut loop_env, wrap_returns_in_ok, ctx, &loop_refinements,
+            ));
+            return render_enhanced_for_iterator(&item, &results, &loop_body, label);
+        }
         return render_enhanced_for_iterator(
             &access_name,
             &iterator,
@@ -42184,6 +42258,10 @@ fn lower_associated_facade_value_receiver_call(
 
 #[path = "lower_list_object_query.rs"]
 mod list_object_query;
+#[path = "lower_checked_hash_map.rs"]
+mod checked_hash_map;
+#[path = "lower_retained_map_key_array.rs"]
+mod retained_map_key_array;
 
 #[path = "lower_properties.rs"]
 mod properties;
@@ -42216,6 +42294,8 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = properties::lower(expr, env, ctx, refinements, None) { return value; }
     if let Some((value, _)) = string_reader_constructor::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = checked_hash_map::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = retained_map_key_array::lower(expr, env, ctx) { return value; }
     if let Some((value, _)) = list_object_query::lower(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_nullable_unmodifiable_factory(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = source_class_views::lower_erased_cast(expr, env, ctx, refinements) {
@@ -98784,6 +98864,13 @@ fn lower_expr_for_slot_with_refinements_impl(
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = checked_hash_map::lower(expr, env, ctx, refinements) {
+        let value = apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+        return make_java_null_expect_catchable_in_propagating_ctx(value, ctx);
+    }
+    if let Some((value, actual)) = retained_map_key_array::lower(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = list_object_query::lower(expr, env, ctx) {

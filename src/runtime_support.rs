@@ -24,7 +24,7 @@ impl RuntimeNeeds {
             if self.contains(RuntimeNeed::NativeFormatterLocale) {
                 self.0.insert(RuntimeNeed::NativeProcess);
             }
-            if self.contains(RuntimeNeed::NativeDecimalSymbols) {
+            if self.contains(RuntimeNeed::NativeDecimalSymbols) || self.contains(RuntimeNeed::NativeCheckedHashMap) {
                 self.0.insert(RuntimeNeed::ErasedObjectCore);
             }
             if self.contains(RuntimeNeed::NativeProperties) {

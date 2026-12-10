@@ -2779,6 +2779,18 @@ fn block_has_unhandled_retained_iteration(
             if !sites.contains(&(expr as *const Expr)) {
                 return false;
             }
+            if let Expr::Call { receiver: Some(map), name, args, .. } = expr
+                && matches!(name.as_str(), "entrySet" | "entry_set") && args.is_empty()
+            {
+                let shape = crate::expr_shape::infer_expr_shape_with_context(map, env, ctx);
+                if shape.native_allocation.shared()
+                    && shape.view != crate::slot_shape::ViewShape::CheckedHashMap
+                    && crate::effective_facts::EffectiveFacts::new(facts)
+                        .retained_native_map_kind(&shape.java_ty).is_some()
+                {
+                    return thrown != "NullPointerException" || shape.optional_element_type().is_some();
+                }
+            }
             let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
             let Some(element) =
                 crate::call_plan::retained_native_iteration_element_type(&shape, facts)
@@ -3206,6 +3218,38 @@ fn block_has_unhandled_retained_native_effect(
                 else {
                     return;
                 };
+                let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
+                if thrown == "NullPointerException"
+                    && facts.original_object_equals_context.is_some()
+                    && args.is_empty() && matches!(name.as_str(), "toArray" | "to_array")
+                    && let Expr::Call { receiver: Some(map), name: view_name, args: view_args, .. } = receiver.as_ref()
+                    && view_args.is_empty() && matches!(view_name.as_str(), "keySet" | "key_set")
+                {
+                    let map_shape = crate::expr_shape::infer_expr_shape_with_context(map, env, ctx);
+                    if map_shape.native_allocation.shared()
+                        && map_shape.optional_element_type().is_some()
+                        && crate::effective_facts::EffectiveFacts::new(facts)
+                            .retained_native_map_kind(&map_shape.java_ty).is_some()
+                    {
+                        found = true;
+                        return;
+                    }
+                }
+                if shape.view == crate::slot_shape::ViewShape::CheckedHashMap {
+                    if let Some(CallTargetPlan::NativeCollectionMethod { method, .. }) =
+                        crate::call_plan::plan_native_collection_receiver_call_for_type(
+                            receiver, name, Some(args), &shape.java_ty, env.type_env(),
+                        )
+                    {
+                        found = match thrown {
+                            "Throwable" => matches!(method, NativeCollectionMethod::MapGet
+                                | NativeCollectionMethod::MapContainsKey | NativeCollectionMethod::MapInsert),
+                            "NullPointerException" => shape.optional_element_type().is_some(),
+                            _ => false,
+                        };
+                    }
+                    return;
+                }
                 if thrown == "RuntimeException"
                     && !matches!(name.as_str(), "toString" | "to_string" | "contains" | "indexOf" | "index_of" | "remove")
                 {
@@ -3214,7 +3258,6 @@ fn block_has_unhandled_retained_native_effect(
                 if thrown == "Throwable" && !matches!(name.as_str(), "contains" | "indexOf" | "index_of") {
                     return;
                 }
-                let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
                 if crate::conversion_plan::native_collection_display_kind(&shape, facts).is_none()
                     || (!shape.native_allocation.shared() && thrown != "RuntimeException")
                 {

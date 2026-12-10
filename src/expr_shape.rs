@@ -3430,7 +3430,7 @@ fn native_java_call_expr_shape(
                 return Some(result);
             }
             shape.inherit_native_collection_child(&parent, child);
-            if parent.native_allocation.shared()
+            if (parent.native_allocation.shared() || parent.view == crate::slot_shape::ViewShape::CheckedHashMap)
                 && crate::effective_facts::EffectiveFacts::new(facts)
                     .retained_native_map_kind(&parent.java_ty)
                     .is_some()

@@ -219,14 +219,24 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         }) {
             return None;
         }
-        let original = self.replay.selected_original_method(id)?;
-        if original.owner.source_names != owner.source_names { return None; }
-        let member = original.owner.members.iter().find(|member| {
-            matches!(member, Member::Method(saved) if std::ptr::eq(saved, original.method))
-        })?;
-        let java = &original.method.return_type;
-        let mask = self.replay.member_type_transport_scope(original.unit)?
-            .member_type_transport(original.owner, member, MemberTypePosition::MethodReturn, java)?;
+        let names = owner.source_names.as_ref()?;
+        if !id.is_direct_method_of(names.original_declaration.as_ref()?) { return None; }
+        // The declared-type transport belongs to the immutable batch
+        // namespace. A per-file original image is not the same lease.
+        let namespace = self.replay.namespace();
+        let mut owners = crate::original_java_authority::source_declaration_sites(namespace)
+            .into_iter().map(|site| site.owner())
+            .filter(|saved| saved.source_names.as_ref() == Some(names));
+        let saved_owner = owners.next()?;
+        if owners.next().is_some() { return None; }
+        let mut members = saved_owner.members.iter()
+            .filter(|member| named_executable_context(member).as_ref() == Some(context));
+        let member = members.next()?;
+        let Member::Method(saved) = member else { return None; };
+        if members.next().is_some() { return None; }
+        let java = &saved.return_type;
+        let mask = self.replay.member_type_transport_scope(namespace)?
+            .member_type_transport(saved_owner, member, MemberTypePosition::MethodReturn, java)?;
         Some((java.clone(), mask))
     }
 
