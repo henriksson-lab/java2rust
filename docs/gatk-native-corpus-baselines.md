@@ -79,7 +79,8 @@ The probe checks nullable arguments, aliases, erased generic equality,
 key-before-value callbacks and key inequality short-circuiting.
 
 A diagnostic producer now compiles the exact production packet with the
-owning wildcard local and checked expanded hash arguments. A standalone
+owning wildcard local and checked expanded hash arguments. The authenticated
+compiler at `40edd48` also compiles that production packet. A standalone
 probe of the immutable String paths matched both Java runs for all four
 rows, covering getter identity, equal and unequal pairs, hash and display.
 The output digest is
@@ -434,6 +435,11 @@ with the boxed ordering repair then generated and compiled the exact
 production packet without changes to the emitted Rust. Its standalone
 observer again matched both Java runs with empty stderr at
 `f35fa9a61703b8e9a29496bebecc0f1cf8b0bc87b2dc7bb157b7bdf59d590514`.
+The authenticated `40edd48` producer reproduced the five rows with
+empty stderr. Its CLI SHA-256 is
+`4d5d4e20d8d7bc0d926b800f778e0ab128a6d0382fbb6bd1a23d51c1f25440fe`
+and its regular library SHA-256 is
+`b549daf861102579946951ccad70e6a0d627cdfc5ae9beb58f3cf3fb60a45004`.
 The observer also verifies ordering of both signed zeros, both infinities
 and two NaN payloads. A separate diagnostic with six decimal observations
 produced a one-bit
