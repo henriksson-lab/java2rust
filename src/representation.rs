@@ -4913,8 +4913,9 @@ fn anonymous_source_class_local_statement_body_is_supported(
         }
         | Stmt::Expr(value)
         | Stmt::Return(Some(value)) => {
-            anonymous_source_class_super_return_is_supported(value, field_names)
-                || anonymous_source_class_primitive_array_access_is_supported(value, params)
+            anonymous_source_class_return_with_primitive_formals_is_supported(
+                value, field_names, Some(params),
+            )
         }
         Stmt::Assign {
             target: Expr::FieldAccess(receiver, _, _),
@@ -5262,8 +5263,9 @@ fn anonymous_source_class_local_condition_is_supported(
         return false;
     }
     [left, right].into_iter().all(|operand| {
-        anonymous_source_class_super_return_is_supported(operand, field_names)
-            || anonymous_source_class_primitive_array_access_is_supported(operand, params)
+        anonymous_source_class_return_with_primitive_formals_is_supported(
+            operand, field_names, Some(params),
+        )
     })
 }
 
@@ -5303,6 +5305,19 @@ fn anonymous_source_class_mutable_assignment_value_is_supported(
 }
 
 fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[String]) -> bool {
+    anonymous_source_class_return_with_primitive_formals_is_supported(expr, field_names, None)
+}
+
+fn anonymous_source_class_return_with_primitive_formals_is_supported(
+    expr: &Expr,
+    field_names: &[String],
+    params: Option<&HashMap<String, JavaType>>,
+) -> bool {
+    if let Expr::ArrayAccess(..) = expr {
+        return params.is_some_and(|params| {
+            anonymous_source_class_primitive_array_access_is_supported(expr, params)
+        });
+    }
     if let Expr::Binary {
         op:
             crate::java_ir::BinaryOp::Add
@@ -5314,8 +5329,11 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
         right,
     } = expr
     {
-        return anonymous_source_class_super_return_is_supported(left, field_names)
-            && anonymous_source_class_super_return_is_supported(right, field_names);
+        return anonymous_source_class_return_with_primitive_formals_is_supported(
+            left, field_names, params,
+        ) && anonymous_source_class_return_with_primitive_formals_is_supported(
+            right, field_names, params,
+        );
     }
     if let Expr::Unary {
         op:
@@ -5326,7 +5344,9 @@ fn anonymous_source_class_super_return_is_supported(expr: &Expr, field_names: &[
         expr,
     } = expr
     {
-        return anonymous_source_class_super_return_is_supported(expr, field_names);
+        return anonymous_source_class_return_with_primitive_formals_is_supported(
+            expr, field_names, params,
+        );
     }
     if matches!(expr, Expr::Var(_, _)) {
         // A lexical outer value is materialized as an adapter field by class
@@ -7468,6 +7488,38 @@ class PlainFieldMap {
             &[],
             &params,
         ));
+    }
+
+    #[test]
+    fn anonymous_arithmetic_admits_only_checked_primitive_formal_reads() {
+        use crate::java_ir::{BinaryOp, Literal, PrimitiveType, UnaryOp};
+        let statement = |index| Stmt::Return(Some(Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: Box::new(Expr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(Expr::ArrayAccess(
+                    Box::new(Expr::Var("values".into(), Default::default())),
+                    Box::new(index),
+                )),
+                right: Box::new(Expr::Literal(Literal::Int(1))),
+            }),
+        }));
+        let admits = |statement, params: &HashMap<String, JavaType>| {
+            anonymous_source_class_local_statement_body_is_supported(
+                &[statement], &[], false, &HashSet::new(), &HashSet::new(), params,
+                &mut HashSet::new(),
+            )
+        };
+        let primitive = HashMap::from([(
+            "values".into(), JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double))),
+        )]);
+        let reference = HashMap::from([(
+            "values".into(), JavaType::Array(Box::new(JavaType::String)),
+        )]);
+        let index = || Expr::Literal(Literal::Int(0));
+        assert!(admits(statement(index()), &primitive));
+        assert!(!admits(statement(index()), &reference));
+        assert!(!admits(statement(Expr::Var("index".into(), Default::default())), &primitive));
     }
 
     #[test]

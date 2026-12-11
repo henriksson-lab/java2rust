@@ -35,44 +35,56 @@ pub(super) fn seed(
             let nullable =
                 SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
 
-            let assignment = match body.statements.as_slice() {
-                [statement] => Some((statement, &[][..])),
+            let (super_args, statements) = match body.statements.as_slice() {
                 [
                     Stmt::ConstructorInvocation {
                         kind: crate::java_ir::ConstructorInvocationKind::Super,
                         args,
                         ..
                     },
-                    statement,
-                ] => Some((statement, args.as_slice())),
-                _ => None,
+                    statements @ ..,
+                ] => (args.as_slice(), statements),
+                statements => (&[][..], statements),
             };
             if ctor
                 .params
                 .iter()
                 .any(|param| crate::types::without_nullable(&param.ty) == &JavaType::String)
-                && let Some((statement, super_args)) = assignment
-                && let Some((target, argument)) = retained_supplier_presence::assignment(statement)
-                && let Some((field, declared)) = retained_supplier_presence::original_instance_field(
-                    owner, &scope, &context, target,
-                )
-                && matches!(declared, OriginalJavaTypeSelection::Declared {
-                    binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
-                    enclosing: None, arguments,
-                } if binary_name == "java.lang.String" && module == "java.base" && arguments.is_empty())
-                && let Some(param) = original_formal(ctor, &context, argument)
-                && crate::types::without_nullable(&field.ty)
-                    == crate::types::without_nullable(&param.ty)
-                && !super_args.iter().any(|arg| {
-                    let mut reads = false;
-                    crate::semantic_analysis::walk_expr_outside_lambdas(arg, &mut |expr| {
-                        reads |= original_formal(ctor, &context, expr)
-                            .is_some_and(|read| read.name == param.name);
-                    });
-                    reads
-                })
+                && let Some(stores) = statements.iter().map(|statement| {
+                    let (target, value) = retained_supplier_presence::assignment(statement)?;
+                    if !matches!(value, Expr::Var(..) | Expr::Literal(_)) {
+                        return None;
+                    }
+                    let (field, declared) = retained_supplier_presence::original_instance_field(
+                        owner, &scope, &context, target,
+                    )?;
+                    Some((field, declared, value))
+                }).collect::<Option<Vec<_>>>()
             {
-                add_constructor_param_constraint(constraints, &key, &param.name, nullable.clone());
+                for (field, declared, value) in stores {
+                    let OriginalJavaTypeSelection::Declared {
+                        binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                        enclosing: None, arguments,
+                    } = declared else { continue; };
+                    if binary_name != "java.lang.String" || module != "java.base" || !arguments.is_empty() {
+                        continue;
+                    }
+                    let Some(param) = original_formal(ctor, &context, value) else { continue; };
+                    if crate::types::without_nullable(&field.ty)
+                        != crate::types::without_nullable(&param.ty)
+                        || super_args.iter().any(|arg| {
+                            let mut reads = false;
+                            crate::semantic_analysis::walk_expr_outside_lambdas(arg, &mut |expr| {
+                                reads |= original_formal(ctor, &context, expr)
+                                    .is_some_and(|read| read.name == param.name);
+                            });
+                            reads
+                        })
+                    {
+                        continue;
+                    }
+                    add_constructor_param_constraint(constraints, &key, &param.name, nullable.clone());
+                }
             }
 
             let Some(Stmt::ConstructorInvocation { args, .. }) = body.statements.first() else {

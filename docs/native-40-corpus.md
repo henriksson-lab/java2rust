@@ -446,3 +446,68 @@ Native message is `Java null receiver`. Java 17's helpful-null message names
 The callback must have a compiled Native implementation. A Rust cursor or
 Iterable factory can implement the same checked operations. Java callback
 bytecode supplied after translation lacks an executable Native body.
+
+## exp4j built-in operators
+
+The two registered files contain 49 explicit declarations and nine
+constructors derived by javac. The original source compiled on Java 17.
+The frozen Native baseline emitted one Rust compile error for the empty
+root `super()` call. With the authored caller it also failed to emit the
+unary-plus adapter because its checked primitive-array input was nullable.
+
+The repaired normal CLI and regular library have SHA-256 digests
+`b36ac2792b2c484fdd291351a491c0c0815c440e82b6772f7d1b49bcac417e0b`
+and `09a2325127ae41094eea7daa816b9b2dd71853cc8fab1e48a2107c537fa0a78f`.
+
+The fixed constructor consumes the established no-state root invocation
+and preserves source assignment order. An anonymous override can return
+a checked primitive-array access directly or use it within supported
+arithmetic. The array-read lowerer keeps bounds and null checks when the
+same formal becomes nullable through a compiled Java call site. The
+constructor signature solver recognizes the exact Java String field store
+among direct assignments and retains the original optional String reference
+in the standalone closure.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Operator` | Shared source hierarchy carrier and abstract virtual dispatch contract |
+| `PRECEDENCE_ADDITION`, `PRECEDENCE_SUBTRACTION`, `PRECEDENCE_MULTIPLICATION`, `PRECEDENCE_DIVISION`, `PRECEDENCE_MODULO`, `PRECEDENCE_POWER`, `PRECEDENCE_UNARY_MINUS`, `PRECEDENCE_UNARY_PLUS` | Eight original constants, including aliases |
+| `ALLOWED_OPERATOR_CHARS` | One mutable static UTF-16 array published through retained handles |
+| `numOperands`, `leftAssociative`, `symbol`, `precedence` | Original constructor fields retained on each base payload |
+| `Operator(String, int, boolean, int)` | Constructs the payload in original assignment order, preserving the optional String reference even in the standalone closure |
+| `isAllowedOperatorChar(char)` | Scans the original mutable static array by actual UTF-16 code units |
+| `isLeftAssociative()`, `getPrecedence()`, `getSymbol()`, `getNumOperands()` | Four original getter bodies and virtual base forwarding |
+| `apply(double...)` | Abstract checked virtual contract with the selected primitive-array representation |
+| `Operators`, implicit `Operators()` | Compiled source owner and default constructor |
+| `INDEX_ADDITION`, `INDEX_SUBTRACTION`, `INDEX_MUTLIPLICATION`, `INDEX_DIVISION`, `INDEX_POWER`, `INDEX_MODULO`, `INDEX_UNARYMINUS`, `INDEX_UNARYPLUS` | Eight original slot constants |
+| `builtinOperators`, static initializer | Allocates one eight-slot array and places the eight retained dispatch objects in original initialization order |
+| `Operators$1` through `Operators$8`, eight derived constructors | Eight distinct Native anonymous payload births with the original inherited constructor metadata |
+| `Operators$1.apply`, `Operators$2.apply`, `Operators$3.apply`, `Operators$4.apply`, `Operators$5.apply`, `Operators$6.apply`, `Operators$7.apply`, `Operators$8.apply` | Addition, subtraction, unary minus, unary plus, multiplication, checked division, power, and checked remainder, respectively |
+| `getBuiltinOperator(char, int)` | Switches on the UTF-16 unit, returns the cached object, and returns null for an unknown operator |
+
+The standalone and authored-caller observers compare results to Java 17,
+including signed-zero behavior, cached reference identity, character-array
+mutation, nullable symbols and arrays, exception text, and original source
+callbacks. NaN reporting uses Java's canonical `doubleToLongBits` value.
+The standalone 21-row output matched at
+`e4ebf32cce9fe96fe3555768e2f523080d2d656cf9a8923ba6e3a1c6a28d0a1a`.
+The authored caller matched all eight rows at
+`9c948240f554d82de1b5e1eb983573c0667b1ffd8b450c1c02275d062950e6d5`.
+Both Native runs and both Java 17 executions for each observation had empty
+stderr.
+
+The affected exp4j replays matched their established Java 17 results with
+empty stderr. This covers the nine value-token rows and the 47 standalone
+and eight authored-caller function rows.
+
+Four focused Rust regressions passed in an isolated test-only compatibility
+checkout that corrected nine existing libtest compile errors. The ordinary
+producer used the unmodified production build configuration. The constructor
+runtime verifier initially exhausted its five-minute package watchdog. The
+same CLI and library passed the affected fixture with a 900-second watchdog
+in the isolated verification recipe. All five runtime checks passed with
+`RUST_MIN_STACK=8388608`.
+
+An untranslated Java subclass supplied after translation has no executable
+Native override. Compile its source alongside the operator packet or provide
+a Native implementation of the generated dispatch trait at deployment.

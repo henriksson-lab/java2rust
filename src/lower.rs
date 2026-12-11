@@ -12932,17 +12932,21 @@ fn lower_constructor(
             prepend_class_init_for_constructor(ty, function, ctx), ty, ctor, ctx,
         );
     }
+    let has_empty_super_call = matches!(
+        ctor.body.as_ref().and_then(|body| body.statements.first()),
+        Some(Stmt::ConstructorInvocation {
+            kind: crate::java_ir::ConstructorInvocationKind::Super, args, ..
+        }) if args.is_empty()
+    );
+    let has_noop_object_super = has_empty_super_call && ty.extends.as_ref().is_none_or(|parent| {
+        crate::effective_facts::EffectiveFacts::new(constructor_ctx.facts)
+            .native_erased_object_carrier(&crate::parser::parse_hierarchy_type(parent))
+    });
     // A proven root Object.super() has no separate initialization phase.
     // Select ordered execution before the legacy SuperNoArgWithTrailing arm
     // can collapse later assignments into the initial field values.
     if let Some(body) = &ctor.body
-        && matches!(body.statements.first(), Some(Stmt::ConstructorInvocation {
-            kind: crate::java_ir::ConstructorInvocationKind::Super, args, ..
-        }) if args.is_empty())
-        && (stock_base == Some(true) || ty.extends.as_ref().is_none_or(|parent| {
-            crate::effective_facts::EffectiveFacts::new(constructor_ctx.facts)
-                .native_erased_object_carrier(&crate::parser::parse_hierarchy_type(parent))
-        }))
+        && (has_noop_object_super || (has_empty_super_call && stock_base == Some(true)))
         && crate::constructor_plan::constructor_requires_ordered_compound_execution(ty, body)
     {
         for stmt in &body.statements {
@@ -13041,9 +13045,9 @@ fn lower_constructor(
     if let Some(body) = &ctor.body
         && let Some(trailing) =
             crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(
-                &body.statements,
+                &body.statements[usize::from(has_noop_object_super)..],
             )
-        && normal_constructor_body_needs_ordered_statement_lowering(&trailing)
+        && (has_noop_object_super || normal_constructor_body_needs_ordered_statement_lowering(&trailing))
     {
         let returns_result = source_constructor_returns_result(ty, ctor, constructor_ctx);
         let mut function = constructor_function_shell_with_facts_and_support_contexts(
@@ -92618,7 +92622,8 @@ fn anonymous_source_class_return_expr(
     if let Expr::ArrayAccess(array, _) = expr
         && let Expr::Var(name, _) = array.as_ref()
         && env.local_shape(name).is_some_and(|shape| {
-            matches!(&shape.java_ty, JavaType::Array(element) if matches!(element.as_ref(), JavaType::Primitive(_)))
+            matches!(crate::types::without_nullable(&shape.java_ty),
+                JavaType::Array(element) if matches!(element.as_ref(), JavaType::Primitive(_)))
         })
     {
         return anonymous_source_class_adapter_operand(
@@ -163497,6 +163502,18 @@ mod constructor_compound_phase_contracts {
         let direct=generated("class PhaseDirectObjectSuper { int x=7; PhaseDirectObjectSuper(){super();this.x+=1;this.x=5;} }", "PhaseDirectObjectSuper");
         assert!(direct.contains("__java_declaration_initializer"), "direct compound statement must not preinstall future x=5: {direct}");
         assert!(!direct.contains("unsupported constructor statement"), "{direct}");
+    }
+
+    #[test]
+    fn explicit_object_super_preserves_direct_assignment_order() {
+        let rust = generated(
+            "class DirectRoot { int first; int second; DirectRoot() { super(); this.second = 2; this.first = 1; } }",
+            "DirectRoot",
+        );
+        let second = rust.find("= 2").expect("second assignment");
+        let first = rust.find("= 1").expect("first assignment");
+        assert!(second < first, "{rust}");
+        assert!(!rust.contains("unsupported Java statement: constructor delegation"), "{rust}");
     }
 }
 
