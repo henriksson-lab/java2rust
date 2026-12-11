@@ -31,7 +31,11 @@ pub(crate) fn selected(owner: &str, facts: &FactSet) -> Option<NativeCharacterRe
     let capabilities = effective.type_capability_overrides_for(&ty).collect::<Vec<_>>();
     if !capabilities.iter().any(|row| builtin(row.provenance)
         && row.clone == Some(true) && row.final_type == Some(true))
-        || capabilities.iter().any(|row| replaces_body(row.provenance))
+        || capabilities.iter().any(|row| {
+            replaces_body(row.provenance)
+                && (row.provenance != FactProvenance::ParsedSource
+                    || matches!(row.type_name.as_str(), "Character" | "java.lang.Character"))
+        })
         || crate::stdlib::known_external_method_return_type(
             Some("java.lang.Character"), "charValue", 0,
         ) != Some(JavaType::Primitive(PrimitiveType::Char))
@@ -127,6 +131,9 @@ mod contracts {
         row.provenance = FactProvenance::ParsedSource;
         source.type_capability_overrides.push(row);
         assert!(selected("Character", &source).is_none());
+        assert!(selected("java.lang.Character", &source).is_none());
+        source.type_capability_overrides.last_mut().unwrap().type_name = "Probe.Character".into();
+        assert!(selected("java.lang.Character", &source).is_some());
         let mut mapped = facts.clone();
         mapped.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact {
             type_name: "java.lang.Character".into(), rust_type_name: "JavaBoxedCharacter".into(),

@@ -1286,15 +1286,24 @@ fn apply_native_java_static_method(
         NativeJavaStaticMethod::CharacterPredicate {
             java_name,
             rust_method,
-        }
-        | NativeJavaStaticMethod::CharacterTransform {
-            java_name,
-            rust_method,
         } => {
             let Some(arg) = args.into_iter().next() else {
                 return compile_error_call(&format!("Character.{java_name} requires one argument"));
             };
             receiver_method_call_projection(arg, rust_method, Vec::new())
+        }
+        NativeJavaStaticMethod::CharacterTransform { primitive, upper } => {
+            if args.len() != 1 {
+                return compile_error_call("Character case conversion requires one argument");
+            }
+            let operation = match (primitive, upper) {
+                (PrimitiveType::Char, true) => "java_character_upper_unit",
+                (PrimitiveType::Char, false) => "java_character_lower_unit",
+                (_, true) => "java_character_upper_point",
+                (_, false) => "java_character_lower_point",
+            };
+            crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCharacterCase)
+                .preserve(function_call_projection(RustExpr::path([operation]), args))
         }
         NativeJavaStaticMethod::SystemCurrentTimeMillis => {
             if !args.is_empty() {return compile_error_call("native System.currentTimeMillis requires zero arguments");}

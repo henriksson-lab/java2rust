@@ -831,6 +831,10 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
             { return JavaType::Unknown("unproved Arrays.asList".into()); }
             if let Some(call) = resolved {
                 call.return_type.clone()
+            } else if let Some(ty) = crate::call_plan::native_character_case_return_type(
+                receiver.as_deref(), name, args, env,
+            ) {
+                ty
             } else if name == "nonNull" && !args.is_empty() {
                 infer_expr_type(&args[0], env)
             } else {

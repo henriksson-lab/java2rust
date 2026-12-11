@@ -1223,8 +1223,8 @@ pub enum NativeJavaStaticMethod {
         rust_method: &'static str,
     },
     CharacterTransform {
-        java_name: &'static str,
-        rust_method: &'static str,
+        primitive: PrimitiveType,
+        upper: bool,
     },
     SystemCurrentTimeMillis,
     SystemGc,
@@ -1598,6 +1598,11 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
     if matches!(target, CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::CharacterCharValue, .. }) {
         return Some(LoweredType::from_java(JavaType::Primitive(PrimitiveType::Char)));
     }
+    if let CallTargetPlan::NativeJavaStatic {
+        method: NativeJavaStaticMethod::CharacterTransform { primitive, .. },
+    } = target {
+        return Some(LoweredType::from_java(JavaType::Primitive(*primitive)));
+    }
     if let CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. } } = target {
         return Some(LoweredType::from_java(crate::java_number_plan::numeric_wrapper_java_type(*primitive).unwrap()));
     }
@@ -1837,9 +1842,6 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
         CallTargetPlan::NativeJavaInstance {
             method: NativeJavaInstanceMethod::StringCharAt,
             ..
-        }
-        | CallTargetPlan::NativeJavaStatic {
-            method: NativeJavaStaticMethod::CharacterTransform { .. },
         } => Some(LoweredType::from_java(JavaType::Primitive(
             PrimitiveType::Char,
         ))),
@@ -4793,7 +4795,9 @@ fn plan_call_target_with_external_index_impl<'a>(
             && let Some(target)=native_class_for_name_operation(owner,name,args,resolved,types,facts)
         {return target;}
         if let Some(target)=plan_native_java_static_owner_call_with_facts(owner,name,args,types,facts) {
-            return target;
+            if character_case_call_agrees(&target, resolved) {
+                return target;
+            }
         }
     }
 
@@ -7375,7 +7379,8 @@ fn plan_native_java_static_call<'a>(
             }
             // An explicitly qualified platform owner cannot be shadowed by
             // a same-named source declaration in another package.
-            return plan_native_java_static_owner_call_with_facts(&qualified_owner, name, args, types, facts);
+            return plan_native_java_static_owner_call_with_facts(&qualified_owner, name, args, types, facts)
+                .filter(|target| character_case_call_agrees(target, resolved));
         }
         _ => return None,
     };
@@ -7412,6 +7417,7 @@ fn plan_native_java_static_call<'a>(
         return None;
     }
     plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
+        .filter(|target| character_case_call_agrees(target, resolved))
 }
 
 fn unqualified_lowercase_native_static_owner_alias(
@@ -7640,6 +7646,14 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
         {return Some(target);}
     }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if let CallTargetPlan::NativeJavaStatic {
+        method: NativeJavaStaticMethod::CharacterTransform { primitive, .. },
+    } = target {
+        let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
+        if !character_case_backend(owner, name, primitive, types, facts) {
+            return None;
+        }
+    }
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterDigitChar }) {
         let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
         let ty = JavaType::Named { name: owner.into(), args: vec![] };
@@ -7752,6 +7766,9 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
         return Some(CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterScalarValueOf });
     }
     match &target {
+        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterTransform { primitive, .. } }
+            if !character_case_backend(&owner, name, *primitive, types, facts)
+                || !character_case_call_agrees(&target, resolved) => None,
         CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf }
             if !crate::java_character_reference_plan::selected(&crate::java_character_reference_plan::java_type(), types, facts)
                 || !crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
@@ -8065,11 +8082,12 @@ fn native_static_method_for_selected_owner<'a>(
         {
             NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar
         }
-        ("Character", "toUpperCase" | "to_upper_case") => {
-            character_transform("toUpperCase", "to_ascii_uppercase")
-        }
-        ("Character", "toLowerCase" | "to_lower_case") => {
-            character_transform("toLowerCase", "to_ascii_lowercase")
+        ("Character", "toUpperCase" | "to_upper_case" | "toLowerCase" | "to_lower_case") => {
+            let [argument] = args? else { return None; };
+            NativeJavaStaticMethod::CharacterTransform {
+                primitive: character_transform_primitive(argument, types)?,
+                upper: matches!(name, "toUpperCase" | "to_upper_case"),
+            }
         }
         ("System", "currentTimeMillis" | "current_time_millis") if args.is_some_and(|args|args.is_empty()) => NativeJavaStaticMethod::SystemCurrentTimeMillis,
         ("System", "identityHashCode" | "identity_hash_code") => NativeJavaStaticMethod::SystemIdentityHashCode,
@@ -8109,14 +8127,67 @@ fn character_predicate(
     }
 }
 
-fn character_transform(
-    java_name: &'static str,
-    rust_method: &'static str,
-) -> NativeJavaStaticMethod {
-    NativeJavaStaticMethod::CharacterTransform {
-        java_name,
-        rust_method,
+pub(crate) fn is_character_case_name(name: &str) -> bool {
+    matches!(name, "toUpperCase" | "to_upper_case" | "toLowerCase" | "to_lower_case")
+}
+
+pub(crate) fn native_character_case_return_type(
+    receiver: Option<&Expr>,
+    name: &str,
+    args: &[Expr],
+    types: &TypeEnv,
+) -> Option<JavaType> {
+    if !is_character_case_name(name) { return None; }
+    let [argument] = args else { return None; };
+    let written = static_owner_expr_java_type_name(receiver?, types)?;
+    let owner = native_static_namespace_owner(&written, types, "Character")?;
+    if !native_static_owner_matches(owner, "Character") || types.is_emitted_source_owner(owner) {
+        return None;
     }
+    character_transform_primitive(argument, types).map(JavaType::Primitive)
+}
+
+fn character_transform_primitive(argument: &Expr, types: &TypeEnv) -> Option<PrimitiveType> {
+    let ty = infer_expr_type(argument, types);
+    let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
+    let actual_primitive = match crate::types::without_nullable(&ty) {
+        JavaType::Primitive(primitive) => *primitive,
+        JavaType::Named { name, args } if args.is_empty() => {
+            let owner = types.static_type_alias(name).unwrap_or(name);
+            crate::stdlib::boxed_primitive_type(owner.strip_prefix("java.lang.").unwrap_or(owner))?
+        }
+        _ => return None,
+    };
+    match actual_primitive {
+        PrimitiveType::Char => Some(PrimitiveType::Char),
+        PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Int => Some(PrimitiveType::Int),
+        _ => None,
+    }
+}
+
+fn character_case_backend(owner: &str, name: &str, primitive: PrimitiveType, types: &TypeEnv, facts: &FactSet) -> bool {
+    let ty = JavaType::Named { name: owner.into(), args: vec![] };
+    let parameter = [JavaType::Primitive(primitive)];
+    native_static_owner_matches(owner, "Character")
+        && crate::java_character_reference_plan::selected(&ty, types, facts)
+        && crate::java_character_reference_plan::member_backend(name, &parameter, facts)
+}
+
+fn character_case_call_agrees(target: &CallTargetPlan<'_>, resolved: Option<&ResolvedCall>) -> bool {
+    let CallTargetPlan::NativeJavaStatic {
+        method: NativeJavaStaticMethod::CharacterTransform { primitive, upper },
+    } = target else { return true; };
+    let descriptor_type = JavaType::Primitive(*primitive);
+    let canonical = if *upper { "toUpperCase" } else { "toLowerCase" };
+    resolved.is_none_or(|call| {
+        call.kind == CallKind::Static
+            && call.invocation_is_consistent()
+            && matches!(call.declaring_type.as_str(), "Character" | "java.lang.Character")
+            && call.arg_target_types == [descriptor_type.clone()]
+            && call.return_type == descriptor_type
+            && call.invocation.as_ref().is_none_or(|invocation|
+                invocation.declaration.java_name == canonical)
+    })
 }
 
 fn math_unary_f64_method(
@@ -9727,6 +9798,15 @@ pub fn plan_call_arguments_with_facts_and_args(
     let arg_count = args.len();
     if let Some(plan) = native_stream_argument_plan(receiver, name, resolved, arg_count, facts, types) {
         return plan;
+    }
+    if is_character_case_name(name)
+        && let CallExprPlan::Target(CallTargetPlan::NativeJavaStatic {
+            method: NativeJavaStaticMethod::CharacterTransform { primitive, .. },
+        }) = plan_call_expr(receiver, name, args, resolved, facts, types)
+    {
+        return ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(
+            JavaType::Primitive(primitive),
+        )]);
     }
     if let CallTargetPlan::NativeJavaStatic { method } =
         plan_call_target_with_facts_and_arity(receiver, name, arg_count, resolved, facts, types)

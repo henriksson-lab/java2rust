@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals, NativeDecimalSymbols, NativeFormatterLocale, NativeConsumer, NativeRunnable, NativeStringIntegerMapCollector, NativeCheckedHashMap, NativeCheckedTreeMap, NativeCheckedReferenceSort, NativeCheckedMapKeyTree, NativeCheckedComparable, NativeMethodReflection, NativeCloseable, NativeIteratorObject, NativeListView, SyncPrimitiveArrayCopy }
+pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeCharacterCase, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals, NativeDecimalSymbols, NativeFormatterLocale, NativeConsumer, NativeRunnable, NativeStringIntegerMapCollector, NativeCheckedHashMap, NativeCheckedTreeMap, NativeCheckedReferenceSort, NativeCheckedMapKeyTree, NativeCheckedComparable, NativeMethodReflection, NativeCloseable, NativeIteratorObject, NativeListView, SyncPrimitiveArrayCopy }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RuntimeNeeds(BTreeSet<RuntimeNeed>, Option<FrameIdentity>);

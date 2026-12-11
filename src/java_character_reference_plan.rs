@@ -29,7 +29,13 @@ pub(crate) fn member_backend(method: &str, arguments: &[JavaType], facts: &FactS
 }
 fn member_contract_is_default(method: &str, arguments: &[JavaType], facts: &FactSet) -> bool {
     let authority = |p| matches!(p, FactProvenance::UserOverride | FactProvenance::ParsedSource | FactProvenance::ExternalLibraryPack);
-    let names = match method { "valueOf" | "value_of" => vec!["valueOf", "value_of"], "charValue" | "char_value" => vec!["charValue", "char_value"], other => vec![other] };
+    let names = match method {
+        "valueOf" | "value_of" => vec!["valueOf", "value_of"],
+        "charValue" | "char_value" => vec!["charValue", "char_value"],
+        "toUpperCase" | "to_upper_case" => vec!["toUpperCase", "to_upper_case"],
+        "toLowerCase" | "to_lower_case" => vec!["toLowerCase", "to_lower_case"],
+        other => vec![other],
+    };
     for name in names {
         let arity = arguments.len();
         if facts.facade_abi_for_external_call("java.lang.Character", name, arity, arguments).is_some_and(|row| authority(row.provenance))

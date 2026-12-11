@@ -2195,6 +2195,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             include_str!("../runtime/java-math/src/numeric_text.rs").into(),
         ));
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCharacterCase) {
+        file.items.push(RustItem::Raw(concat!(
+            include_str!("java_character_case_data.rs"),
+            include_str!("java_character_case.rs"),
+        ).into()));
+    }
     if uses_checked_java_hash {
         file.items.push(RustItem::Raw(
             crate::stdlib::java_checked_hash_runtime_support().into(),
@@ -68073,6 +68079,7 @@ fn native_numeric_parse_argument_plan(
         }
         crate::call_plan::NativeJavaStaticMethod::IntegralSignum { primitive }
         | crate::call_plan::NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive }
+        | crate::call_plan::NativeJavaStaticMethod::CharacterTransform { primitive, .. }
             if arg_count == 1 =>
         {
             Some(ArgumentLoweringPlan::Shaped(vec![value_shape(
@@ -73460,6 +73467,11 @@ fn preferred_planned_or_external_call_result_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    // A selected Character overload retains its primitive result even when a
+    // same-leaf source owner declares a method with the same name and arity.
+    if let Some(shape) = crate::expr_shape::native_character_case_result_shape(expr, env, ctx.expr_shape_context()) {
+        return Some(shape);
+    }
     if let Some(actual) = checked_hash_map::tree_cursor_next_shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = checked_hash_map::tree_iterator_shape(expr, env, ctx) { return Some(actual); }
     if let Some(actual) = checked_hash_map::tree_collection_shape(expr, env, ctx) { return Some(actual); }
@@ -100342,7 +100354,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         resolved,
         ..
     } = expr
-        && matches!(name.as_str(), "valueOf" | "value_of")
+        && (matches!(name.as_str(), "valueOf" | "value_of") || crate::call_plan::is_character_case_name(name))
         && let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
             receiver.as_deref(),
             name,
@@ -100354,14 +100366,17 @@ fn lower_expr_for_slot_with_refinements_impl(
         && matches!(
             target,
             CallTargetPlan::NativeJavaStatic {
-                method: crate::call_plan::NativeJavaStaticMethod::BoxedPrimitiveValueOf { .. } | crate::call_plan::NativeJavaStaticMethod::CharacterValueOf | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf,
+                method: crate::call_plan::NativeJavaStaticMethod::BoxedPrimitiveValueOf { .. }
+                    | crate::call_plan::NativeJavaStaticMethod::CharacterValueOf
+                    | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf
+                    | crate::call_plan::NativeJavaStaticMethod::CharacterTransform { .. },
             }
         )
         && let Some(actual) = crate::call_plan::native_java_call_lowered_type(&target)
     {
-        // Finish the selected factory's nominal wrapper before destination
-        // shortcuts (notably Object returns) can reinterpret its primitive
-        // argument as an already adapted reference.
+        // Adapt the selected Native result directly. Source and facade slot
+        // fallbacks can otherwise substitute the result of a same-leaf source
+        // owner, or reinterpret a factory's primitive as an already boxed value.
         let value = lower_expr_with_refinements(expr, env, ctx, refinements);
         return apply_expr_to_slot_via_plan(value, actual.into_slot_shape(), &slot, ctx.facts);
     }

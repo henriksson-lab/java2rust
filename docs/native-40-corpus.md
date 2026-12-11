@@ -227,3 +227,44 @@ The constructor staging, checked constructor frame, physical argument,
 and scoped reflection hosts passed on the same Native build. Both
 float-parsing regression tests passed. Replays matched the previous
 18 ArrayStack rows and 11 IntArrayList rows with empty stderr.
+
+## JTS Dimension, Location, and Position
+
+The three registered files contain 26 explicit declarations and three
+javac-derived constructors. The original Native emitter made the
+`Character.toUpperCase(char)` call a Rust ASCII method on `JavaCodeUnit`,
+which Cargo rejected. The repair preserves the selected `char` or `int`
+ABI and implements Java 17 simple uppercase and lowercase with a pinned
+Native table. Provider selection also retains the already qualified
+platform owner when an unrelated nested source uses the name `Character`.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Dimension`, `Location`, `Position` | Compiled source owners retain their original binary names |
+| `Dimension.P`, `L`, `A`, `FALSE`, `TRUE`, `DONTCARE` | Six signed integral dimension constants |
+| `Dimension.SYM_FALSE`, `SYM_TRUE`, `SYM_DONTCARE`, `SYM_P`, `SYM_L`, `SYM_A` | Six original UTF-16 code-unit constants |
+| `Dimension.toDimensionSymbol(int)` | Checked integer-to-symbol switch retains the original error class and message |
+| `Dimension.toDimensionValue(char)` | Simple uppercase of the original unit, switch to a dimension, and exact original text for rejected symbols |
+| `Location.INTERIOR`, `BOUNDARY`, `EXTERIOR`, `NONE` | Four signed integral location constants |
+| `Location.toLocationSymbol(int)` | Checked switch returning the original code unit or exception |
+| `Position.ON`, `LEFT`, `RIGHT` | Three signed integral position constants |
+| `Position.opposite(int)` | Exchanges left and right and returns the input for every other position |
+| Javac-derived `Dimension()`, `Location()`, `Position()` | Executable default initializers |
+
+Both Java 17 runs and the Native observer matched all 27 rows with empty
+stderr at `f0a0df9b16bcedd688aabacde96070f40fd681bc965bda3d12176b8c2572ee8a`.
+The oracle covers all accepted symbols, case variants, unknown positions,
+and the original messages for invalid values and Unicode input. A
+separate Native case-table diagnostic matched two independently compiled
+Java 17 runs over all UTF-16 code units, all Unicode code points and
+four invalid `int` values. Its binary transcript SHA-256 is
+`82c56239f73769900bd6852bf6dc4b1d6ac6bcd8f19ca0b93b1a39e2438c064c`.
+
+The frozen CLI and regular library SHA-256 digests are
+`ed85c9cc81b459755b1a6fc5f3eaa188e9c01744ac0c94ac896507644754c14d`
+and `38f4439f36bd6a4520c1799e209f6c97c98987dc30e44c76506a232be895390f`.
+The focused translated caller covers qualified ownership, the boxed null
+exception, widening from byte and short, and supplementary `int` values
+through local bindings and nested calls. The existing Native identifier
+fixture also verifies its complete Java 19 `char` domain and boxed null
+behavior on this translator build.
