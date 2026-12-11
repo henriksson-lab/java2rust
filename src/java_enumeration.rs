@@ -52,5 +52,5 @@ impl<T: 'static> Enumeration<T> {
 // Platform cursor identity is independent of the standalone iterator storage
 // kernel, which can be emitted without the Java object metadata protocol.
 impl<T> JavaReferenceIdentity for JavaIterator<T> {
-    fn java_reference_identity(&self) -> *const () { std::rc::Rc::as_ptr(&self.state).cast() }
+    fn java_reference_identity(&self) -> *const () { self.identity() }
 }

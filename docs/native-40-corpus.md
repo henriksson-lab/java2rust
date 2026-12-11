@@ -550,3 +550,60 @@ The null result includes Java 17's full member and parameter diagnostic.
 The masked-display case confirms that `toString()` reads the updated bits
 and displays the original numeric value. Both closures compiled without
 translator changes.
+
+## HTSJDK PeekIterator
+
+The registered one-file packet contains nine explicit declarations. The
+normal Native producer from the exp4j operators packet compiled the
+original source on the first attempt.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `PeekIterator<T>` | Compiled source owner with a checked native iterator interface |
+| `underlyingIterator`, `PeekIterator(Iterator<T>)` | Retains the original cursor reference, including its nullable receiver slot |
+| `peekedElement` | One nullable cache slot, with Java null as the empty sentinel |
+| `hasNext()` | A cached reference short-circuits the backing callback |
+| `next()` | Returns and clears the cached reference, or invokes the backing cursor when the cache is empty |
+| `peek()` | Reads the backing cursor only while the cache is empty and retains the returned reference |
+| `remove()` | Throws a checked `UnsupportedOperationException` independently of the cursor |
+| `getUnderlyingIterator()` | Returns the original backing cursor handle |
+
+The exact standalone Native output matched both independent Java 17 runs
+over nine rows with empty stderr at
+`abd666a8462e299188a606f5c2af3515f2081e887931b333c3328e8c7b4a6a89`.
+The oracle checks backing identity, cache and cursor interleaving, checked
+exhaustion text, and the original treatment of null elements. Peeking a null
+advances the backing cursor and leaves the cache empty.
+
+The authored caller exposed a separate interface boundary. The original
+Native build lost the concrete class's `Iterator<String>` parent during
+diamond inference and attempted three incompatible erased conversions. It
+also emitted Rust value equality between the cursor view and its source
+object. The repaired inference uses the original bound stock Iterator
+parent and routes both constructor sites through the existing checked
+live adapter. The comparison retains both operands in Java evaluation
+order and compares their original allocation identities.
+
+The repaired caller matched both Java 17 runs over four rows with empty
+stderr at
+`d56e0fe3f68d518f1e85788ba0e22d16edd768e9888ddb35cef13429083e81dd`.
+The backing class also implements the stock Serializable marker. The
+resolver retains the authenticated Iterator owner alongside that marker.
+The caller checks identity across the iterator view, shared cache traversal,
+removal through both the wrapper and its backing object, and the helpful
+null-receiver exception. The original source also matched all nine rows
+on the repaired normal producer. The four affected IterableAdapter and
+Iterables replays matched 6, 14, 6, and 4 rows with empty stderr.
+
+The authenticated normal CLI and regular library SHA-256 digests were
+`000bd21fd107322daf40a9ff6e4e972632c226f2654d5d489cc02fec1aa55c83`
+and `fb6c99fcc6c69c1f022e5ff8caa5352f6af222ea675023146fdad1831f49d736`.
+Four focused Rust checks passed with `RUST_MIN_STACK=8388608` in an
+isolated test-only checkout containing compatibility corrections for
+pre-existing libtest compilation errors. The isolated normal verification used a longer packaging timeout for the
+Character runtime regression after the earlier guarded run timed out during
+assembly.
+
+The backing cursor needs a compiled Native implementation. A Rust
+`JavaIterator` adapter can supply the checked operations. Java callback
+bytecode supplied after translation lacks an executable Native body.

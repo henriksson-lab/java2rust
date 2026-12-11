@@ -9,6 +9,7 @@ enum Retain {
         header: RustType,
         text: bool,
         native_spliterator: bool,
+        native_iterator: bool,
     },
     Producer {
         actual: RustSlotShape,
@@ -179,6 +180,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             },
             text: false,
             native_spliterator: false,
+            native_iterator: false,
         });
     }
     // A current complete native provider independently certifies that Clone
@@ -345,6 +347,19 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     let native_file = native_provider;
     let native_spliterator = native_spliterator_identity_header(actual,env,ctx)
         .is_some_and(|selected|selected==header);
+    let stock_iterator_type = |ty: &JavaType| {
+        matches!(crate::types::without_nullable(ty), JavaType::Named { name, .. }
+            if matches!(name.as_str(), "Iterator" | "java.util.Iterator")
+                && !crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts))
+            && effective.native_cursor_element_type(ty).is_some()
+    };
+    let native_iterator = !ctx.representations.world_plan().is_jvm()
+        && crate::native_operation_backend::default_owner("java.util.Iterator", ctx.facts)
+        && actual.view == ViewShape::Native
+        && actual.dispatch == DispatchShape::Concrete
+        && stock_iterator_type(&actual.java_ty)
+        && stock_iterator_type(actual.nominal_java_type())
+        && matches!(&header, RustType::Generic { base, .. } if base == "JavaIterator");
     let text = native_text_identity_header_name(actual, ctx).is_some();
     let boxed = boxed_identity_operand_plan(actual, ctx).is_some();
     let source_shared = concrete_java_type_name(
@@ -381,6 +396,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         || (native_bit_set && matches!(&header, RustType::Named(name) if matches!(name.as_str(), "BitSet" | "JavaUtilBitSet")))
         || charset_reference
         || native_spliterator
+        || native_iterator
         || source_throwable_union
         || native_throwable
         || text
@@ -426,6 +442,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         header,
         text,
         native_spliterator,
+        native_iterator,
     })
 }
 
@@ -611,15 +628,32 @@ pub(super) fn lower(
         .as_ref()
         .map(|p| snapshot(right, p, env, ctx, refinements))
         .unwrap_or_else(null);
+    let is_native_iterator = |plan: Option<&Retain>| {
+        matches!(plan, Some(Retain::Header { native_iterator: true, .. }))
+    };
+    let left_iterator = is_native_iterator(left_plan.as_ref());
+    let right_iterator = is_native_iterator(right_plan.as_ref());
     let comparison =
         crate::coercion::staged_instance_call_projection(left, vec![right], |left, right| {
-            let equal = function_call_projection(
-                RustExpr::path(["java_reference_equals"]),
-                vec![
-                    receiver_method_call_projection_exact(left, "as_ref", vec![]),
-                    receiver_method_call_projection_exact(right[0].clone(), "as_ref", vec![]),
-                ],
-            );
+            let left = receiver_method_call_projection_exact(left, "as_ref", vec![]);
+            let right = receiver_method_call_projection_exact(right[0].clone(), "as_ref", vec![]);
+            let equal = if left_iterator || right_iterator {
+                let identity = |reference, iterator| {
+                    let method = if iterator {
+                        RustExpr::path(["JavaIterator", "identity"])
+                    } else {
+                        RustExpr::path(["JavaReferenceIdentity", "java_reference_identity"])
+                    };
+                    receiver_method_call_projection_exact(reference, "map", vec![method])
+                };
+                RustExpr::Binary {
+                    op: "==".into(),
+                    left: Box::new(identity(left, left_iterator)),
+                    right: Box::new(identity(right, right_iterator)),
+                }
+            } else {
+                function_call_projection(RustExpr::path(["java_reference_equals"]), vec![left, right])
+            };
             if op == BinaryOp::Ne {
                 logical_not_projection(equal)
             } else {

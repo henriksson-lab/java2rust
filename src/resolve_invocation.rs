@@ -126,7 +126,7 @@ const NATIVE_PROJECTIONS:&[(&str,&str,usize,&[ProjectionSlot])]=&[
 fn projection_owner(name:&str)->Option<&'static str>{
     let key=crate::stdlib::canonical_external_receiver_type_key(name);
     NATIVE_PROJECTIONS.iter().flat_map(|(a,b,_,_)|[*a,*b])
-        .chain(std::iter::once("java.util.function.Supplier")).find(|owner| {
+        .chain(["java.util.function.Supplier", "java.util.Iterator"]).find(|owner| {
         if name.contains('.') {name==*owner}
         else{key==*owner||key==owner.rsplit('.').next().unwrap_or(owner)}
     })
@@ -181,6 +181,8 @@ fn reference_projection(actual:&JavaType,target:&str,symbols:&ProgramSymbols,fac
             // admitted by the same endpoint/facts authority as native calls.
             if !selected.contains('.')||!allows_native_owner(&selected,symbols,facts){return Err("unproven native source-parent owner".into())}
             if matches!(selected.as_str(),"java.lang.Object"|"java.lang.Number"){continue}
+            // The exact Java marker has no superinterfaces or parameters.
+            if selected == "java.io.Serializable" && args.is_empty() { continue; }
             let parent_type=JavaType::Named{name:selected.clone(),args:args.clone()};
             let projected=if selected==target_owner{Some(args)}else{native_projection(&parent_type,target_owner,symbols,facts)};
             if let Some(projected)=projected {
@@ -1638,6 +1640,59 @@ class Probe {
                 "projected return {:?}", call.return_type);
         }
     }
+
+    #[test]
+    fn diamond_projects_declared_iterator_elements_and_expected_view() {
+        let result = resolve(r#"
+import java.util.Iterator;
+abstract class Imported<U> implements Iterator<String> {}
+abstract class Qualified<U> implements java.util.Iterator<String>, java.io.Serializable {}
+class Wrapper<T> implements Iterator<T> {
+    Wrapper(Iterator<T> source) {}
+    public boolean hasNext() { return false; }
+    public T next() { return null; }
+}
+class Probe {
+    static Wrapper<String> imported(Imported<Integer> source) { return new Wrapper<>(source); }
+    static Iterator<String> qualified(Qualified<Integer> source) { return new Wrapper<>(source); }
+    static Wrapper<String> explicit(Qualified<Integer> source) { return new Wrapper<String>(source); }
+    static <T> T first(java.util.Iterator<T> source) { return source.next(); }
+    static Object invokes(Qualified<Integer> source) { return first(source); }
+}
+"#);
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let selected = calls(&result.program, "first");
+        let [first] = selected.as_slice() else { panic!("expected one generic Iterator call"); };
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let effective = crate::effective_facts::EffectiveFacts::new(&facts);
+        assert!(first.invocation_is_consistent());
+        assert!(crate::native_jdk_string::owner(&first.return_type, &effective).is_some());
+        let mismatched = resolve(r#"
+import java.util.Iterator;
+abstract class Backing implements Iterator<String> {}
+class Wrapper<T> implements Iterator<T> {
+    Wrapper(Iterator<T> source) {}
+    public boolean hasNext() { return false; }
+    public T next() { return null; }
+}
+class Probe {
+    static Iterator<Integer> bad(Backing source) { return new Wrapper<>(source); }
+}
+"#);
+        assert!(mismatched.diagnostics.has_errors());
+        let shadowed = resolve(r#"
+interface Iterator<T> {}
+abstract class Backing implements Iterator<String> {}
+class Wrapper<T> {
+    Wrapper(java.util.Iterator<T> source) {}
+}
+class Probe {
+    static Wrapper<String> bad(Backing source) { return new Wrapper<>(source); }
+}
+"#);
+        assert!(shadowed.diagnostics.has_errors());
+    }
+
     #[test]
     fn invocation_native_sam_requires_exact_supported_owner(){
         let symbols=ProgramSymbols::default();let facts=crate::stdlib::rust_stdlib_signature_facts();

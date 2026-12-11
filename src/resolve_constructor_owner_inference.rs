@@ -430,9 +430,14 @@ fn candidate(
                 name: c.declaring_type.clone(),
                 args: alpha_names.iter().cloned().map(nominal).collect(),
             };
-            let projected = symbols
-                .source_supertype_args(&owner, name)
-                .ok_or("unproven diamond expected generic hierarchy projection")?;
+            let projected = if projection_owner(name) == Some("java.util.Iterator")
+                && allows_native_owner(name, symbols, facts)
+            {
+                reference_projection(&owner, name, symbols, facts)?
+            } else {
+                symbols.source_supertype_args(&owner, name)
+            }
+            .ok_or("unproven diamond expected generic hierarchy projection")?;
             if projected.len() != expected_args.len() {
                 return Err("unproven diamond expected hierarchy arity".into());
             }

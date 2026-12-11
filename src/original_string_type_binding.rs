@@ -2075,26 +2075,63 @@ fn capture_raw_parent_declaration_owners(
     units: &[(&mut Program,&str)],
     hierarchy_owners: Option<&std::sync::Arc<crate::original_java_authority::VerifiedOriginalHierarchyOwners>>,
 )->Vec<OriginalParentDeclarationOwner> {
-    use crate::instantiated_native_ancestry::{BoundHierarchy,BoundType};
+    use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
+    use crate::original_java_authority::{
+        OriginalHierarchyRelation, OriginalHierarchySelectedOwner, PreparedOriginalHierarchyOwners,
+    };
     let refs=units.iter().map(|(unit,_)|&**unit).collect::<Vec<_>>();
     let captured=hierarchy_owners.map(|_|refs.iter().map(|unit|(**unit).clone()).collect::<Vec<_>>());
     let scope=hierarchy_owners.zip(captured.as_ref()).and_then(|(owners,inputs)|owners.prepare_captured_units(inputs));
     let (hierarchy,_)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,scope.as_ref());
-    fn collect(unit:&Program,ty:&TypeDecl,hierarchy:&BoundHierarchy,authenticated:bool,
+    fn collect(unit:&Program,ty:&TypeDecl,hierarchy:&BoundHierarchy,authority:Option<&PreparedOriginalHierarchyOwners>,
         records:&mut Vec<OriginalParentDeclarationOwner>) {
         if let Some(names)=ty.source_names.as_ref().filter(|names|names.original_declaration.is_some()) {
             let count=ty.extends.iter().chain(&ty.implements).count();
-            for position in 0..count {
+            for (position, written) in ty.extends.iter().chain(&ty.implements).enumerate() {
                 if let Ok(BoundType::Named{owner,args})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
                     records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner,
-                        authenticated_arguments:authenticated.then_some(args)});
+                        authenticated_arguments:authority.is_some().then_some(args)});
+                    continue;
+                }
+                // A direct owner receipt is still valid when a sibling parent
+                // prevents the catalog from proving closed ancestry.
+                let Some(authority) = authority else { continue };
+                let written = crate::parser::parse_hierarchy_type(written);
+                if !matches!(&written, JavaType::Named { name, args }
+                    if matches!(name.as_str(), "Iterator" | "java.util.Iterator") && args.len() == 1)
+                {
+                    continue;
+                }
+                let (relation, ordinal) = if ty.kind == TypeKind::Interface
+                    || (ty.extends.is_some() && position == 0)
+                {
+                    (OriginalHierarchyRelation::Extends, position)
+                } else {
+                    (
+                        OriginalHierarchyRelation::Implements,
+                        position - usize::from(ty.extends.is_some()),
+                    )
+                };
+                let Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module }) =
+                    authority.selected_owner(unit, ty, relation, ordinal, &written)
+                else {
+                    continue;
+                };
+                if canonical == "java.util.Iterator" && binary == canonical && module == "java.base" {
+                    records.push(OriginalParentDeclarationOwner {
+                        names: names.clone(),
+                        position,
+                        parent_count: count,
+                        owner: BoundOwner::External(canonical.clone()),
+                        authenticated_arguments: None,
+                    });
                 }
             }
         }
-        for member in &ty.members {if let Member::Type(child)=member {collect(unit,child,hierarchy,authenticated,records);}}
+        for member in &ty.members {if let Member::Type(child)=member {collect(unit,child,hierarchy,authority,records);}}
     }
     let mut records=Vec::new();
-    for unit in refs {for ty in &unit.types {collect(unit,ty,&hierarchy,scope.is_some(),&mut records);}}
+    for unit in refs {for ty in &unit.types {collect(unit,ty,&hierarchy,scope.as_ref(),&mut records);}}
     records
 }
 
@@ -3628,6 +3665,59 @@ class NamedLocalTypes {
 #[cfg(test)]
 mod parent_declaration_owner_transport_contracts {
     use super::*;
+
+    #[test]
+    fn authenticated_iterator_header_survives_an_incomplete_sibling_scope() {
+        use crate::instantiated_native_ancestry::BoundOwner;
+        use crate::original_java_authority::{
+            OriginalEncoding, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment,
+        };
+
+        let source = r#"
+import java.util.Iterator;
+abstract class Cursor implements Iterator<String>, java.io.Serializable {}
+abstract class Raw implements Iterator, java.io.Serializable {}
+class Foreign {
+    interface Iterator<T> {}
+    abstract class Cursor implements Iterator<String>, java.io.Serializable {}
+}
+"#;
+        let root = std::env::temp_dir().join(format!("original-iterator-header-{}-{}",
+            std::process::id(), std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("Cursors.java");
+        std::fs::write(&path, source).unwrap();
+        let jdk_home = std::env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "/usr/lib/jvm/java-19-openjdk-amd64".into());
+        let environment = std::sync::Arc::new(VerifiedOriginalEnvironment::analyze(
+            &OwnedOriginalAnalysisRequest {
+                jdk_home,
+                source_files: vec![path.clone()],
+                encoding: OriginalEncoding::Utf8,
+                workspace: root.join("analysis"),
+            },
+        ).unwrap());
+        let mut parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let role = OriginalTypeUnitRole::Primary;
+        let context = environment.type_selection_context(&[(path.clone(), role, &parsed)]).unwrap();
+        let hierarchy = context.validate_raw_units(&[OriginalTypeSelectionInput {
+            path: Some(path.as_path()), role, source, program: &parsed.program,
+        }]).unwrap().hierarchy_owners();
+        assert!(capture_raw_parent_declaration_owners(&[(&mut parsed.program, source)], None).is_empty());
+        let records = capture_raw_parent_declaration_owners(
+            &[(&mut parsed.program, source)], Some(&hierarchy),
+        );
+        let [record] = records.as_slice() else { panic!("expected one owned Iterator header: {records:?}"); };
+        assert_eq!(record.names.canonical, "Cursor");
+        assert_eq!(record.owner, BoundOwner::External("java.util.Iterator".into()));
+        assert_eq!((record.position, record.parent_count), (0, 2));
+        assert!(record.authenticated_arguments.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn raw_parent_owner_survives_string_preparation_and_keeps_unit_scope() {
         let source="import java.util.Spliterator; abstract class Cursor implements Spliterator<String> {}";
