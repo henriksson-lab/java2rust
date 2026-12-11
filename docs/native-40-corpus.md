@@ -144,3 +144,26 @@ rows with empty stderr at
 `5c5cd278cf40cfcffd03facbf44438d13001221e171a8f72f9af71bddf1c2510`.
 The oracle covers both directions of list mutation, null errors, and
 the identity of the static success object.
+
+## JTS Bintree Interval
+
+The same authenticated Native build emitted and compiled the one-file
+packet. The declaration census contains 17 explicit rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Interval` | Compiled source owner with a shared mutable receiver |
+| `min`, `max` | Original double endpoint fields |
+| `Interval()`, `Interval(double, double)`, `Interval(Interval)` | Executable default, normalized bounds, and independent snapshot constructions |
+| `init(double, double)` | Executable normalization into the retained interval |
+| `getMin()`, `getMax()`, `getWidth()` | Executable endpoint and width observations |
+| `expandToInclude(Interval)` | Executable comparisons and conditional endpoint writes |
+| `overlaps(Interval)`, `overlaps(double, double)` | Executable inclusive overlap through both entry points |
+| `contains(Interval)`, `contains(double, double)`, `contains(double)` | Executable containment over the original three overloads |
+| `toString()` | Executable endpoint formatting with Java double display |
+
+Both independent Java 17 runs and the Native observer matched all nine
+rows with empty stderr at
+`f82dcb96392ee8e422d59bd4126fe35602eda309cbf22a848da8ecc42fe5896b`.
+The oracle covers reversed and touching bounds, snapshot independence,
+signed zero, and using the receiver itself as the expansion argument.
