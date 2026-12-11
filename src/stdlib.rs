@@ -18012,7 +18012,7 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     native_text_runtime: bool,
 ) -> crate::rust_ir::RustItem {
     java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
-        programs,source_downcast_programs,facts,representations,native_text_runtime,None,
+        programs,source_downcast_programs,facts,representations,native_text_runtime,None,&[],
     )
 }
 
@@ -18023,6 +18023,7 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     representations: Option<&RepresentationPlan>,
     native_text_runtime: bool,
     equals_emissions: Option<&[crate::lower::SourceObjectEqualsEmission]>,
+    source_number_projections: &[String],
 ) -> crate::rust_ir::RustItem {
     // Only reference text protocols when the emitter selected their actual
     // platform runtime. A Number-only unit has no such input carrier.
@@ -18098,6 +18099,9 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     let source_capture_factories = equals_emissions.into_iter().flatten()
         .filter_map(|emission| emission.capture_factory.as_deref())
         .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join("\n");
+    let source_number_projections = source_number_projections.iter()
+        .map(String::as_str).collect::<BTreeSet<_>>()
+        .into_iter().collect::<Vec<_>>().join("\n");
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
     let provider = crate::external_original_reference_runtime::registries(facts, native_text_runtime);
@@ -18284,14 +18288,22 @@ impl JavaListQueryReference for JavaString {
     // Closed native endpoints: every wrapper already owns its immutable
     // original Arc header. Publishing equals/hash copies only that header;
     // arbitrary Rust Clone implementations never grant this capability.
-    let object_numeric_equals_factory = [
+    let numeric_reference_factories = [
         ("JavaBoxedByte", "byte"),
         ("JavaBoxedShort", "short"),
         ("JavaBoxedInteger", "integer"),
         ("JavaBoxedLong", "long"),
         ("JavaBoxedFloat", "float"),
         ("JavaBoxedDouble", "double"),
-    ].into_iter().map(|(wrapper, suffix)| format!(r#"
+    ];
+    let captured_numeric_references = numeric_reference_factories
+        .iter()
+        .map(|(wrapper, suffix)| format!(
+            "    if let Some(value) = value.downcast_ref::<{wrapper}>() {{ return Some(JavaErasedValue::from_java_boxed_{suffix}_with_object_equals(value.clone())); }}"
+        ))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let object_numeric_equals_factory = numeric_reference_factories.into_iter().map(|(wrapper, suffix)| format!(r#"
 impl JavaErasedValue {{
     pub fn from_java_boxed_{suffix}_with_object_equals(original: {wrapper}) -> Self {{
         let operation_original = <{wrapper} as std::clone::Clone>::clone(&original);
@@ -18455,7 +18467,7 @@ impl JavaArraysDeepToStringElement for JavaCodeUnit {
         ""
     };
     let captured_string_reference = if facts.java_string_identity_representation {
-        "    if let Some(value) = value.downcast_ref::<JavaString>() { return JavaErasedValue::from_native_reference(value.clone()); }"
+        "    if let Some(value) = value.downcast_ref::<JavaString>() { return Some(JavaErasedValue::from_native_reference(value.clone())); }"
     } else { "" };
     let object_string_join = if facts.java_string_identity_representation {
         r#"let mut result = JavaUtf16::from_scalar("");
@@ -18694,12 +18706,23 @@ pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<J
 {anonymous_local_headers}
     None
 }}
+/// Recover a complete header from its transport or an admitted original reference.
+pub fn java_original_reference_header_from_object(mut value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
+    if let Some(header) = java_erased_reference_header_from_transport(value) {{
+        return Some(header);
+    }}
+    while let Some(inner) = java_erased_reference_transport_inner(value) {{
+        value = inner;
+    }}
+{captured_string_reference}
+{captured_numeric_references}
+    java_source_capture_reference(value)
+        .or_else(|| java_erased_known_reference_header(value))
+}}
+
 /// Copy only an admitted owning reference at a lexical generic field read.
 pub fn java_retain_source_capture_field(value: &dyn std::any::Any) -> JavaErasedValue {{
-{captured_string_reference}
-    java_source_capture_reference(value)
-        .or_else(|| java_erased_reference_header_from_transport(value))
-        .or_else(|| java_erased_known_reference_header(value))
+    java_original_reference_header_from_object(value)
         .filter(|header| header.reference_identity.is_some())
         .expect("unsupported SOURCE capture: generic field does not carry an original reference")
 }}
@@ -18709,6 +18732,21 @@ pub fn java_source_capture_reference(value: &dyn std::any::Any) -> Option<JavaEr
 {source_capture_factories}
     // java2rust: additive-registry-end source_capture_reference
     None
+}}
+
+fn java_compiled_source_number_projection(mut value: &dyn std::any::Any) -> Option<JavaLocalNumber> {{
+    loop {{
+        // java2rust: additive-registry-begin source_number_projection
+{source_number_projections}
+        // java2rust: additive-registry-end source_number_projection
+        value = if let Some(header) = value.downcast_ref::<JavaErasedValue>() {{
+            header.as_any()
+        }} else if let Some(header) = value.downcast_ref::<JavaSyncErasedReference>() {{
+            header.as_any()
+        }} else {{
+            java_erased_reference_transport_inner(value)?
+        }};
+    }}
 }}
 
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
@@ -38388,6 +38426,31 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     // Native Consumer adaptations retain the complete original canonical
     // callback header. The factory is authored pure header copying, not a
     // user callback, and never captures the newly constructed view itself.
+    // Keep an erased operation selected for the actual Comparator's input
+    // domain. The type-erased slot avoids imposing the erased Object runtime
+    // on Comparator-only output units.
+    let (comparator_projection_field, comparator_projection_clone, comparator_projection_default,
+         comparator_projection_methods) = if ty == "Comparator" && !synchronized {
+        (
+            "comparator_projection: Option<std::rc::Rc<dyn std::any::Any>>,",
+            ", comparator_projection: self.comparator_projection.clone()",
+            ", comparator_projection: None",
+            r#"
+    pub(crate) fn with_java_comparator_projection<P: std::any::Any>(mut self, projection: P) -> Self {
+        if self.comparator_projection.is_none() {
+            self.comparator_projection = Some(std::rc::Rc::new(projection));
+        }
+        self
+    }
+
+    pub(crate) fn java_comparator_projection<P: std::any::Any>(&self) -> Option<&P> {
+        self.comparator_projection.as_deref()?.downcast_ref::<P>()
+    }
+"#,
+        )
+    } else {
+        ("", "", "", "")
+    };
     let native_consumer = canonical_external_receiver_type_key(ty.strip_prefix("__JavaSync").unwrap_or(ty)) == "Consumer"
         && arity == 1 && shape.method() == "accept"
         && shape.inputs() == [FunctionalTypeSource::TypeArgument(0)] && shape.returns().is_none();
@@ -38415,12 +38478,13 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     // the address of a movable Rust facade slot.
     reference_identity: Option<usize>,
     {original_reference_field}
+    {comparator_projection_field}
     {composition_fields}
     {collection_field}
 }}
 
 impl{impl_generics} std::clone::Clone for {ty_with_impl_generics} {{
-    fn clone(&self) -> Self {{ Self {{ callback: self.callback.clone(), reference_identity: self.reference_identity{original_reference_clone}{collection_clone}{composition_clone} }} }}
+    fn clone(&self) -> Self {{ Self {{ callback: self.callback.clone(), reference_identity: self.reference_identity{original_reference_clone}{comparator_projection_clone}{collection_clone}{composition_clone} }} }}
 }}
 
 impl{impl_generics} std::fmt::Debug for {ty_with_impl_generics} {{
@@ -38445,7 +38509,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
     pub fn from_fallible_fn<F>({callback_mut}callback: F) -> Self
     where F: {callback_trait}({input_types}) -> {result_type}{callback_bounds} + 'static,
     {{
-        Self {{ callback: {callback_construction}, reference_identity: None{original_reference_default}{collection_default}{composition_default} }}
+        Self {{ callback: {callback_construction}, reference_identity: None{original_reference_default}{comparator_projection_default}{collection_default}{composition_default} }}
     }}
 
     pub fn from_shared_fn<F>(callback: F) -> Self
@@ -38457,7 +38521,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
     pub fn from_shared_fallible_fn<F>(callback: F) -> Self
     where F: std::ops::Fn({input_types}) -> {result_type}{callback_bounds} + 'static,
     {{
-        Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{collection_default}{composition_default} }}
+        Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{comparator_projection_default}{collection_default}{composition_default} }}
     }}
 
     pub fn with_java_reference_identity(mut self, identity: *const ()) -> Self {{
@@ -38466,6 +38530,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
     }}
 
 {original_reference_methods}
+{comparator_projection_methods}
 
     pub fn {result_method}({method_params}) -> {result_type} {{ {callback_dispatch} }}
 
@@ -39654,12 +39719,21 @@ impl<T: 'static> JavaListView<T> {
 fn native_comparator_runtime_support(ty: &str) -> String {
     format!(
         r#"impl<T0> {ty}<T0> {{
+    pub(crate) fn java_stock_order_identity(reverse: bool) -> *const () {{
+        // Java returns one singleton per order across all generic instantiations.
+        static NATURAL: u8 = 0;
+        static REVERSE: u8 = 1;
+        std::ptr::from_ref(if reverse {{ &REVERSE }} else {{ &NATURAL }}).cast()
+    }}
+
     pub fn natural_order() -> Self where T0: JavaTreeKey + 'static {{
-        Self::from_fallible_fn(java_natural_compare_result::<T0>)
+        Self::from_shared_fallible_fn(java_natural_compare_result::<T0>)
+            .with_java_reference_identity(Self::java_stock_order_identity(false))
     }}
 
     pub fn reverse_order() -> Self where T0: JavaTreeKey + 'static {{
-        Self::natural_order().reversed()
+        Self::from_shared_fallible_fn(|left, right| java_natural_compare_result(right, left))
+            .with_java_reference_identity(Self::java_stock_order_identity(true))
     }}
 
     pub fn callback_or_natural(comparator: Option<Self>) -> impl std::ops::FnMut(T0, T0) -> Result<i32, JavaException>

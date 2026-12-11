@@ -458,6 +458,27 @@ pub(crate) fn checked_tree_collection_shape(
     Some(shape)
 }
 
+pub(crate) fn checked_tree_local_type_matches(
+    declared: &JavaType,
+    actual: &RustSlotShape,
+    facts: &FactSet,
+) -> bool {
+    if !matches!(actual.view, ViewShape::CheckedTreeCollection | ViewShape::CheckedTreeIterator) {
+        return false;
+    }
+    let nominal = actual.nominal_java_type();
+    if crate::slot_shape::java_types_have_same_erased_identity(declared, nominal) {
+        return true;
+    }
+    let (JavaType::Named { name: declared, .. }, JavaType::Named { name: nominal, .. }) =
+        (declared, nominal)
+    else {
+        return false;
+    };
+    nominal.strip_prefix("java.util.") == Some(declared.as_str())
+        && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(declared)
+}
+
 pub(crate) fn native_cursor_shape_with_element(
     owner: &str,
     mut child: RustSlotShape,
@@ -505,6 +526,12 @@ pub(crate) fn retained_native_collection_cursor_shape(
 )->Option<RustSlotShape>{
     use crate::call_plan::NativeCollectionMethod;
     let owner=match method{NativeCollectionMethod::Iterator=>"java.util.Iterator",NativeCollectionMethod::ListIterator=>"java.util.ListIterator",_=>return None};
+    if parent.view == ViewShape::CheckedTreeCollection && method == NativeCollectionMethod::Iterator {
+        let child = native_collection_stored_child_shape(parent, 0, facts, representations)?;
+        let mut cursor = native_cursor_shape_with_element(owner, child);
+        cursor.view = ViewShape::CheckedTreeIterator;
+        return Some(cursor);
+    }
     let effective=EffectiveFacts::new(facts);
     let JavaType::Named{name,..}=crate::types::without_nullable(&parent.java_ty)else{return None;};
     if !effective.allows_platform_hierarchy_fallback(name){return None;}
@@ -517,11 +544,7 @@ pub(crate) fn retained_native_collection_cursor_shape(
     if method==NativeCollectionMethod::ListIterator
         && (kind!=crate::stdlib::JavaCollectionKind::List || parent.native_allocation.sync()) {return None;}
     let child=native_collection_stored_child_shape(parent,0,facts,representations)?;
-    let mut cursor = native_cursor_shape_with_element(owner, child);
-    if parent.view == ViewShape::CheckedTreeCollection {
-        cursor.view = ViewShape::CheckedTreeIterator;
-    }
-    Some(cursor)
+    Some(native_cursor_shape_with_element(owner, child))
 }
 
 /// Retained element operations transfer an owned Java reference out of their

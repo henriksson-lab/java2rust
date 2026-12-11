@@ -1357,6 +1357,21 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             entry.reasons.push(FallibilityReason::IteratorProtocolThrow);
         }
     }
+    if !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        for key in shaped_immediate_effect_callables_with_return(
+            program, facts, signatures, representations,
+            |expr| matches!(expr, Expr::Call { name, args, .. }
+                if args.is_empty() && matches!(name.as_str(), "getValue" | "toString" | "to_string")),
+            None,
+            |body, env, ctx, locals, signatures, _| {
+                block_has_unhandled_checked_tree_endpoint(body, env, ctx, locals, signatures, prepared, program)
+            },
+        ) {
+            let entry = callables.entry(key).or_default();
+            entry.returns_result = true;
+            entry.reasons.push(FallibilityReason::RetainedNativeCollectionThrow);
+        }
+    }
     for key in shaped_immediate_effect_callables_with_return(
         program,
         facts,
@@ -3050,6 +3065,27 @@ fn block_has_unhandled_retained_stream(
                         .is_some_and(|plan| plan.find_first_may_throw_null_element()
                             || plan.comparator_extremum_callback().is_some())
                 });
+            if matches!(thrown, "ConcurrentModificationException" | "NullPointerException" | "Throwable")
+                && !found && prepared.is_some()
+            {
+                crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                    if let Expr::Call { name, .. } = node
+                        && name == "findFirst"
+                        && let Some(facts) = ctx.facts()
+                        && let Some(scope) = original_body_scope.get_or_init(|| {
+                            prepared?.constructor_body_scope(program).ok().flatten()
+                        })
+                    {
+                        let mut owners = Vec::new();
+                        for root in &program.types {
+                            collect_type_decls(root, &mut owners);
+                        }
+                        found |= owners.into_iter().any(|owner| {
+                            facts.native_checked_tree_map_fields.values_find_first(owner, node, scope, facts).is_some()
+                        });
+                    }
+                });
+            }
             if matches!(thrown, "IllegalStateException" | "Throwable") && prepared.is_some() {
                 crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
                     if let Expr::Call { name, .. } = node
@@ -3335,6 +3371,71 @@ fn block_has_unhandled_native_array_copy_effect(
         }
     }
     false
+}
+
+fn block_has_unhandled_checked_tree_endpoint(
+    body: &Block,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    program: &Program,
+) -> bool {
+    let Some(facts) = ctx.facts() else { return false; };
+    let Some(prepared) = prepared else { return false; };
+    let Some(scope) = prepared.constructor_body_scope(program).ok().flatten() else { return false; };
+    let mut owners = Vec::new();
+    for root in &program.types { collect_type_decls(root, &mut owners); }
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    };
+    ["NullPointerException", "Throwable"].into_iter().any(|thrown| {
+        let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
+            let mut found = false;
+            crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                let Expr::Call { receiver, name, args, .. } = node else { return; };
+                if found || !args.is_empty() { return; }
+                if thrown == "Throwable" && matches!(name.as_str(), "toString" | "to_string") {
+                    found = owners.iter().any(|owner| {
+                        facts.native_checked_tree_map_fields.object_to_string_site(owner, node, &scope, facts)
+                    });
+                    return;
+                }
+                let endpoint = if thrown == "NullPointerException" {
+                    if name != "getValue" { return; }
+                    node
+                } else {
+                    let Some(receiver) = receiver else { return; };
+                    if !matches!(receiver.as_ref(), Expr::Call { name, args, .. } if name == "getValue" && args.is_empty()) {
+                        return;
+                    }
+                    receiver.as_ref()
+                };
+                found = owners.iter().any(|owner| {
+                    let Some(get_value) = scope.method_selection(owner, endpoint).ok().flatten() else { return false; };
+                    if facts.native_checked_tree_map_fields.endpoint_value_call(
+                        owner, endpoint, get_value.original_selection(), facts,
+                    ).is_none() {
+                        return false;
+                    }
+                    if thrown == "NullPointerException" { return true; }
+                    let Some(consumer) = scope.method_selection(owner, node).ok().flatten() else { return false; };
+                    let consumer = consumer.original_selection();
+                    consumer.target_origin() == "SOURCE_DECLARED"
+                        && consumer.target_source_declaration().is_some()
+                        && consumer.invocation_mode() == crate::original_java_authority::InvocationMode::Virtual
+                        && consumer.declared_erasure_descriptor() == "()D"
+                });
+            });
+            found
+        };
+        block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+            expression: &expression,
+            handles: &|catches| catches_intrinsic_exception(catches, thrown),
+            learn: Some(&learn),
+        })
+    })
 }
 
 fn block_has_unhandled_retained_native_effect(

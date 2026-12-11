@@ -637,6 +637,7 @@ pub(crate) fn rust_impl_params_for_source_type(
                 if !unexpressible_existential_bound_is_unused(ty, name, bound, support_program) {
                     let retained_comparable = representations.is_some_and(|plan| {
                         plan.native_generic_field_comparable.retains_binder(ty, name)
+                            || plan.checked_tree_order_binders.iter().any(|binder| binder.matches(ty, name))
                     });
                     bounds.extend(rust_bounds_for_java_type_param_in_scope(
                         bound,
@@ -3538,6 +3539,9 @@ fn source_method_needs_class_type_param_clone_bound(
             && fields
                 .get(field)
                 .is_some_and(|field_ty| java_type_contains_type_param(field_ty, type_param))
+            && !storage_context.is_some_and(|context| {
+                context.facts.native_generic_field_object.retained_bounded_peer_read(expr, context.facts)
+            })
         {
             reads_generic_field_through_local = true;
         }
@@ -10008,14 +10012,7 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
                     bounds.push(bound);
                 }
             }
-            let needs_list_element_copy = cache.storage_context.is_some_and(|context| {
-                context.facts.native_hash_map_parent_layouts.lookup(ty, context.facts)
-                    .is_some_and(|layout| layout.requires_list_element_copy(method, type_param))
-            });
-            let needs_tree_key_copy = cache.storage_context.is_some_and(|context| {
-                context.facts.native_checked_tree_map_fields.method_copies_key(ty, method, type_param, context.facts)
-            });
-            if needs_list_element_copy || needs_tree_key_copy || source_method_class_type_param_needs_clone_bound(
+            if source_method_class_type_param_needs_clone_bound(
                 ty,
                 method,
                 type_param,
@@ -10474,7 +10471,14 @@ fn source_method_class_type_param_needs_clone_bound(
         },
     );
     let needs_clone = visiting.storage_context.is_some_and(|context| {
-        source_method_copies_solved_field(ty, method, type_param, context)
+        // These exact checked storage boundaries must seed the same graph as
+        // field copies. A caller of a checked getter needs the getter's actual
+        // bound even if its own body never mentions the backing map.
+        context.facts.native_checked_tree_map_fields
+            .method_copies_key(ty, method, type_param, context.facts)
+            || context.facts.native_hash_map_parent_layouts.lookup(ty, context.facts)
+                .is_some_and(|layout| layout.requires_list_element_copy(method, type_param))
+            || source_method_copies_solved_field(ty, method, type_param, context)
     }) || callable_type_param_needs_clone_bound_with_support_contexts_inner(
         type_param,
         &method.params,
@@ -11087,14 +11091,16 @@ fn source_callable_delegates_class_type_param_clone_requirement(
     };
     let caller_types = source_callable_type_env(ty, params);
     let mut needs_clone = false;
-    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+    // Receiver substitution must see the declared types of enhanced-for
+    // bindings and block locals as well as formal parameters.
+    crate::semantic_analysis::walk_block_exprs_with_types(body, &caller_types, &mut |expr, caller_types| {
         if needs_clone {
             return;
         }
         if expr_constructs_clone_requiring_generic_owner(
             expr,
             type_param,
-            &caller_types,
+            caller_types,
             support_programs,
             None,
             visiting,
@@ -11118,7 +11124,7 @@ fn source_callable_delegates_class_type_param_clone_requirement(
                 receiver.as_deref(),
                 name,
                 args.len(),
-                &caller_types,
+                caller_types,
                 support_programs,
             )
         else {
@@ -11177,7 +11183,7 @@ fn source_callable_delegates_class_type_param_clone_requirement(
             let Some(receiver) = receiver.as_deref() else {
                 return;
             };
-            let receiver_ty = infer_expr_type(receiver, &caller_types);
+            let receiver_ty = infer_expr_type(receiver, caller_types);
             let substitutions = source_receiver_owner_type_substitutions(
                 owner,
                 callee,
@@ -11468,9 +11474,7 @@ fn source_constructor_class_type_param_where_bounds(
     ty.type_params
         .iter()
         .filter(|type_param| {
-            cache.storage_context.is_some_and(|context| {
-                context.facts.native_checked_tree_map_fields.constructor_copies_key(ty, ctor, type_param, context.facts)
-            }) || source_constructor_class_type_param_needs_clone_bound(
+            source_constructor_class_type_param_needs_clone_bound(
                 ty,
                 ctor,
                 type_param,
@@ -11530,7 +11534,10 @@ fn source_constructor_class_type_param_needs_clone_bound(
     support_programs: &[&Program],
     visiting: &mut CloneRequirementSearch,
 ) -> bool {
-    enclosing_field_initializer_copy_types(ty, support_programs, visiting.storage_context)
+    visiting.storage_context.is_some_and(|context| {
+        context.facts.native_checked_tree_map_fields
+            .constructor_copies_key(ty, ctor, type_param, context.facts)
+    }) || enclosing_field_initializer_copy_types(ty, support_programs, visiting.storage_context)
         .iter().any(|field| rust_clone_requires_parameter(field, type_param))
     || callable_type_param_needs_clone_bound_with_support_contexts_inner(
         type_param,

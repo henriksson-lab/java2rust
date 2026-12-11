@@ -299,6 +299,384 @@ pub(super) fn emit_parameterized_companion(
     Some(core)
 }
 
+const ARGUMENT_PRESENT: &str = "__java_comparison_argument_present";
+const FIXED_ARGUMENT_COMPARISON: &str = "__java_compare_to_original_argument_presence";
+
+#[derive(Debug)]
+pub(super) struct ComparisonNullReads {
+    sites: Vec<crate::original_java_authority::OriginalFieldSiteId>,
+}
+
+fn null_comparison_variable<'a>(op: BinaryOp, left: &'a Expr, right: &'a Expr) -> Option<&'a Expr> {
+    if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+        return None;
+    }
+    match (left, right) {
+        (variable @ Expr::Var(..), Expr::Literal(Literal::Null))
+        | (Expr::Literal(Literal::Null), variable @ Expr::Var(..)) => Some(variable),
+        _ => None,
+    }
+}
+
+impl ComparisonNullReads {
+    pub(super) fn lower(&self, op: BinaryOp, left: &Expr, right: &Expr) -> Option<RustExpr> {
+        let variable = null_comparison_variable(op, left, right)?;
+        let site = variable.value_origin()?.field_selection_site()?;
+        if !self.sites.contains(site) {
+            return None;
+        }
+        let present = RustExpr::Var(ARGUMENT_PRESENT.into());
+        Some(if op == BinaryOp::Eq {
+            logical_not_projection(present)
+        } else {
+            present
+        })
+    }
+}
+
+/// A deliberately small body domain. Without a real typed argument, an
+/// escaping reference or anything that can inspect its fields is ineligible.
+fn null_comparison_formals(
+    method: &MethodDecl,
+) -> Option<
+    Vec<(
+        BinaryOp,
+        Option<crate::original_java_authority::OriginalFieldSiteId>,
+    )>,
+> {
+    let [formal] = method.params.as_slice() else {
+        return None;
+    };
+    let body = method.body.as_ref()?;
+    if !body
+        .statements
+        .iter()
+        .all(|stmt| matches!(stmt, Stmt::Expr(_) | Stmt::Return(Some(_))))
+    {
+        return None;
+    }
+    let mut opaque = false;
+    let mut reads = Vec::new();
+    let mut test_reads = Vec::new();
+    let mut tests = Vec::new();
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        if matches!(expr, Expr::Var(name, _) if name == &formal.name) {
+            reads.push(std::ptr::from_ref(expr));
+        }
+        if matches!(
+            expr,
+            Expr::Raw(_)
+                | Expr::Unsupported { .. }
+                | Expr::Lambda { .. }
+                | Expr::MethodReference { .. }
+                | Expr::New { body: Some(_), .. }
+                | Expr::Switch { .. }
+        ) {
+            opaque = true;
+        }
+        if let Expr::Binary { op, left, right } = expr
+            && let Some(variable @ Expr::Var(name, origin)) =
+                null_comparison_variable(*op, left, right)
+            && name == &formal.name
+        {
+            test_reads.push(std::ptr::from_ref(variable));
+            tests.push((*op, origin.field_selection_site().cloned()));
+        }
+    });
+    (!opaque && !tests.is_empty() && test_reads == reads).then_some(tests)
+}
+
+fn fixed_argument_override(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    ctx: LowerCtx<'_>,
+) -> Option<(String, ComparisonNullReads)> {
+    if owner.kind != TypeKind::Class
+        || !owner.modifiers.contains(&Modifier::Final)
+        || !owner.type_params.is_empty()
+        || !owner.implements.is_empty()
+        || !ctx.source_emission.contains_exact_named_declaration(owner)
+        || !ctx
+            .representations
+            .matches_current_source_identity(owner, ctx.facts)
+        || method.name != "compareTo"
+        || !method.modifiers.contains(&Modifier::Public)
+        || method
+            .modifiers
+            .iter()
+            .any(|modifier| matches!(modifier, Modifier::Static | Modifier::Synchronized))
+        || !method.type_params.is_empty()
+        || method.return_type != JavaType::Primitive(PrimitiveType::Int)
+    {
+        return None;
+    }
+    let placement = source_shared_storage_placement(&owner.name, ctx);
+    if !placement.shared() || placement.sync() || !placement.is_implemented() {
+        return None;
+    }
+    let [formal] = method.params.as_slice() else {
+        return None;
+    };
+    if formal.is_varargs() {
+        return None;
+    }
+    let names = owner.source_names.as_ref()?;
+    let owner_id = names.original_declaration.as_ref()?;
+    let declaration = method
+        .original_type_context
+        .as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    if !declaration.is_direct_method_of(owner_id) {
+        return None;
+    }
+    let prepared = ctx.prepared_original_types?;
+    if !prepared.matches_current_declaration_census(ctx.support_local_type_program) {
+        return None;
+    }
+    let original = prepared.selected_original_method(declaration)?;
+    if original.owner.source_names.as_ref() != Some(names)
+        || original.method.name != "compareTo"
+        || original.method.return_type != JavaType::Primitive(PrimitiveType::Int)
+    {
+        return None;
+    }
+    let [original_formal] = original.method.params.as_slice() else {
+        return None;
+    };
+    let OriginalHierarchySelectedOwner::Source {
+        canonical,
+        binary,
+        declaration: parent_id,
+    } = prepared.original_selected_superclass_owner(names, 1)?
+    else {
+        return None;
+    };
+    let (parent_owner, args) = prepared.original_bound_parent(names, 0, 1)?;
+    if parent_owner != &BoundOwner::Source(canonical.clone()) || args.is_empty() {
+        return None;
+    }
+    let current_super = crate::parser::parse_hierarchy_type(owner.extends.as_ref()?);
+    let JavaType::Named {
+        name: current_parent,
+        args: current_args,
+    } = current_super
+    else {
+        return None;
+    };
+    let parent = find_preferred_emitted_context_type_by_key(ctx, &current_parent)?;
+    let parent_names = parent.source_names.as_ref()?;
+    if &parent_names.canonical != canonical
+        || &parent_names.binary != binary
+        || parent_names.original_declaration.as_ref() != Some(parent_id)
+        || !ctx.source_emission.contains_exact_named_declaration(parent)
+        || parent.type_params.len() != args.len()
+        || current_args.len() != args.len()
+    {
+        return None;
+    }
+    // This existing receipt proves that the exact superclass implements the
+    // bootstrap Comparable of itself and emits the source typed body.
+    let mut certified_parent_operations = parent.members.iter().filter_map(|member| {
+        let Member::Method(method) = member else {
+            return None;
+        };
+        if method.modifiers.contains(&Modifier::Final) {
+            return None;
+        }
+        ctx.facts
+            .native_generic_field_comparable
+            .source_bridge(parent, method, ctx.facts)
+    });
+    certified_parent_operations.next()?;
+    if certified_parent_operations.next().is_some() {
+        return None;
+    }
+    let scope = prepared.hierarchy_owner_scope()?;
+    let units: Vec<_> = prepared.units().iter().collect();
+    let (mut types, _) =
+        BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&scope));
+    let expected = BoundType::Named {
+        owner: parent_owner.clone(),
+        args: args.to_vec(),
+    };
+    if types
+        .bind_original_method_type(
+            original.unit,
+            &names.canonical,
+            original.method,
+            &original_formal.ty,
+        )
+        .ok()?
+        != expected
+    {
+        return None;
+    }
+    let JavaType::Named {
+        name: current_formal_parent,
+        args: current_formal_args,
+    } = crate::types::without_nullable(&formal.ty)
+    else {
+        return None;
+    };
+    if current_formal_args.len() != args.len()
+        || find_preferred_emitted_context_type_by_key(ctx, current_formal_parent)?
+            .source_names
+            .as_ref()
+            != Some(parent_names)
+    {
+        return None;
+    }
+    let lexical = crate::original_java_authority::OriginalExecutableContext::NamedCallable(
+        declaration.clone(),
+    );
+    let original_tests = null_comparison_formals(original.method)?;
+    let tests = null_comparison_formals(method)?;
+    if !tests
+        .iter()
+        .map(|(op, _)| op)
+        .eq(original_tests.iter().map(|(op, _)| op))
+    {
+        return None;
+    }
+    let sites = tests
+        .into_iter()
+        .map(|(_, site)| {
+            let site = site?;
+            (site.executable_context() == &lexical
+                && site.original_name() == original_formal.source_name)
+                .then_some(site)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((binary.clone(), ComparisonNullReads { sites }))
+}
+
+pub(super) fn emit_fixed_argument_companion(
+    program: &Program,
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    entry: &mut RustFunction,
+    ctx: LowerCtx<'_>,
+) -> Option<RustFunction> {
+    let (_, reads) = fixed_argument_override(owner, method, ctx)?;
+    let [receiver, argument] = entry.params.as_slice() else {
+        return None;
+    };
+    let placement = source_shared_storage_placement(&owner.name, ctx);
+    if !emit::emit_type(&argument.ty).starts_with("Option<")
+        || !entry.where_bounds.is_empty()
+        || !entry.type_params.is_empty()
+        || !is_checked_or_plain_comparison(entry.return_type.as_ref()?)
+    {
+        return None;
+    }
+    let argument_binding = rust_parameter_binding_name(&argument.name);
+    let mut core = lower_method(
+        program,
+        owner,
+        method,
+        LowerCtx {
+            current_self_handle: Some("__java_self"),
+            comparison_null_reads: Some(&reads),
+            ..ctx
+        },
+    );
+    if core.params.len() != 1
+        || core.return_type != entry.return_type
+        || !core.type_params.is_empty()
+        || !core.where_bounds.is_empty()
+    {
+        return None;
+    }
+    let replacement = SelfReceiverReplacement::java_self_handle_receiver(placement);
+    core.body = core
+        .body
+        .into_iter()
+        .map(|stmt| replace_self_receiver_in_stmt_with_replacement(stmt, &replacement))
+        .collect();
+    core.name = FIXED_ARGUMENT_COMPARISON.into();
+    core.receiver = None;
+    core.is_pub = false;
+    core.is_pub_crate = true;
+    core.params = vec![
+        receiver.clone(),
+        RustParam {
+            name: ARGUMENT_PRESENT.into(),
+            ty: RustType::Bool,
+        },
+    ];
+    entry.body = vec![return_stmt(
+        Some(function_call_projection(
+            RustExpr::path(["Self", FIXED_ARGUMENT_COMPARISON]),
+            vec![
+                RustExpr::Var("__java_self".into()),
+                RustExpr::raw_leaf(format!("{argument_binding}.is_some()")),
+            ],
+        )),
+        false,
+    )];
+    Some(core)
+}
+
+fn is_checked_or_plain_comparison(result: &RustType) -> bool {
+    matches!(
+        emit::emit_type(result).as_str(),
+        "Result<i32, JavaException>" | "i32"
+    )
+}
+
+pub(super) fn attach_fixed_argument_override(
+    owner: &TypeDecl,
+    ctx: LowerCtx<'_>,
+) -> Option<String> {
+    let mut overrides = owner.members.iter().filter_map(|member| {
+        let Member::Method(method) = member else {
+            return None;
+        };
+        let (binary, _) = fixed_argument_override(owner, method, ctx)?;
+        Some((method, binary))
+    });
+    let (method, binary) = overrides.next()?;
+    if overrides.next().is_some() {
+        return None;
+    }
+    let rust_owner = crate::java_naming::rust_name_for_java_named_type(&owner.name);
+    let call = format!(
+        "{rust_owner}::{FIXED_ARGUMENT_COMPARISON}(std::clone::Clone::clone(&left), right.is_some())"
+    );
+    let call = if ctx
+        .callable_analysis
+        .method_exception_plan(owner, method)
+        .wrap_returns_in_result()
+    {
+        call
+    } else {
+        format!("Ok({call})")
+    };
+    Some(format!(
+        r#"
+{{
+    let captured = std::clone::Clone::clone(&value);
+    JavaErasedValue::from_unprojected_source_reference(value)
+       .with_java_canonical_comparable_projection(move || {{
+           let left = std::clone::Clone::clone(&captured);
+           Box::new(JavaCanonicalComparableOperation::from_fn(move |right: Option<&JavaErasedValue>| {{
+               if let Some(value) = right {{
+                   let original_class = java_erased_any_class_known(value)
+                       .expect("erased Comparable argument needs its original runtime class");
+                   if !JavaClass::<()>::literal({binary:?}).is_assignable_from(&original_class)
+                       .expect("erased Comparable argument needs its original class relation")
+                   {{
+                       return Err(JavaException::new("ClassCastException", format!("{{}} cannot be cast to {{}}", original_class.get_name(), {binary:?})));
+                   }}
+               }}
+               {call}
+           }})) as Box<dyn JavaCanonicalComparable>
+       }})
+}}
+"#
+    ))
+}
+
 fn direct_original_comparison<'a>(ty: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<&'a MethodDecl> {
     const COMPARABLE: &str = "java.lang.Comparable";
     let object = JavaType::Named {

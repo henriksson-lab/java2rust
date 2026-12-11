@@ -108,6 +108,30 @@ pub(super) fn lower(
         (keys, "|key| JavaListQueryReference::into_list_query_header(key).map(|header| Box::new(header) as Box<dyn std::any::Any>)",
             RuntimeNeed::ErasedObjectCore)
     };
+    Some(fresh_object_key_array(keys, boxing, object, runtime, ctx))
+}
+
+pub(super) fn lower_checked_tree_snapshot(
+    view: RustExpr,
+    ctx: LowerCtx,
+) -> (RustExpr, RustSlotShape) {
+    let keys = receiver_method_call_projection_exact(view, "key_array_headers", vec![]);
+    fresh_object_key_array(
+        keys,
+        "|header| header.map(|header| Box::new(header) as Box<dyn std::any::Any>)",
+        JavaType::Named { name: "java.lang.Object".into(), args: vec![] },
+        crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap,
+        ctx,
+    )
+}
+
+fn fresh_object_key_array(
+    keys: RustExpr,
+    boxing: &str,
+    object: JavaType,
+    runtime: crate::runtime_support::RuntimeNeed,
+    ctx: LowerCtx,
+) -> (RustExpr, RustSlotShape) {
     let boxed = receiver_method_call_projection_exact(
         receiver_method_call_projection_exact(keys, "into_iter", vec![]),
         "map",
@@ -127,5 +151,5 @@ pub(super) fn lower(
         ctx,
     );
     let need = crate::runtime_support::RuntimeNeeds::one(runtime);
-    Some((need.preserve(value), result))
+    (need.preserve(value), result)
 }

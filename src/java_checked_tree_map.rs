@@ -16,12 +16,19 @@ struct JavaCheckedTreeMapState<K, V> {
     reentered_structure: bool,
     size: i32,
     structural_mod_count: i32,
-    collection_identities: [std::cell::OnceCell<std::rc::Rc<()>>; 2],
+    collection_identities: [std::cell::OnceCell<std::rc::Rc<()>>; 3],
 }
 
 enum JavaCheckedTreeMapQuery<K> {
     Comparator(Comparator<Option<K>>),
     Natural(JavaNaturalOrderReceiver),
+}
+
+/// Positive typed recovery carried by the original erased Java key header.
+/// The weak token identifies its producing table, without retaining the map.
+struct JavaCheckedTreeSnapshotKey<K> {
+    table: std::rc::Weak<()>,
+    key: K,
 }
 
 enum JavaCheckedTreeMapPosition {
@@ -125,7 +132,14 @@ impl<K: Clone, V> JavaCheckedTreeMap<K, V> {
         if root.is_none() && inserting {
             compare(key)?;
         }
-        let mut current = root;
+        self.traverse(root, compare)
+    }
+
+    fn traverse(
+        &self,
+        mut current: Option<usize>,
+        mut compare: impl FnMut(&Option<K>) -> Result<std::cmp::Ordering, JavaException>,
+    ) -> Result<JavaCheckedTreeMapPosition, JavaException> {
         let mut parent = None;
         let mut left = false;
         while let Some(node) = current {
@@ -201,6 +215,21 @@ impl<K: Clone, V: Clone> JavaCheckedTreeMap<K, V> {
         };
         let removed = self.state.borrow_mut().delete_entry(node)?;
         Ok(Some(removed))
+    }
+
+    pub fn remove_snapshot_key_result(&self, key: &Option<JavaErasedValue>) -> Result<Option<V>, JavaException>
+    where K: 'static {
+        let key = key.as_ref().map(|header| {
+            let witness = header.source_interface_projection::<JavaCheckedTreeSnapshotKey<K>>()
+                .expect("checked TreeMap removal lacks its retained snapshot key witness");
+            let state = self.state.borrow();
+            let table = state.collection_identities[0].get()
+                .expect("checked TreeMap removal lacks its key view identity");
+            assert!(std::rc::Weak::ptr_eq(&witness.table, &std::rc::Rc::downgrade(table)),
+                "checked TreeMap removal requires a snapshot key from this table");
+            witness.key
+        });
+        self.remove_result(&key)
     }
 
     pub fn entries_snapshot(&self) -> Vec<(Option<K>, V)> {
@@ -372,7 +401,7 @@ impl<K, V> JavaCheckedTreeMapCursor<K, V> {
         }
     }
 
-    fn next_result<T>(&self, project: fn(&(Option<K>, V)) -> T) -> Result<T, JavaException> {
+    fn next_result<T>(&self, project: impl FnOnce(&(Option<K>, V)) -> T) -> Result<T, JavaException> {
         let node = self
             .next
             .get()
@@ -420,6 +449,58 @@ impl<K, V> Drop for JavaCheckedTreeMapCursor<K, V> {
         let mut state = self.map.state.borrow_mut();
         state.unpin_cursor_entry(self.last.get());
         state.unpin_cursor_entry(self.next.get());
+        if state.active_operations == 0 {
+            state.release_detached();
+        }
+    }
+}
+
+/// Sequential ValueSpliterator, separate from the eagerly bound Iterator.
+/// Retaining the next entry keeps it alive during a reentrant callback.
+struct JavaCheckedTreeValueCursor<K, V> {
+    map: JavaCheckedTreeMap<K, V>,
+    next: Option<usize>,
+    expected_mod_count: Option<i32>,
+}
+
+impl<K, V: Clone> JavaCheckedTreeValueCursor<K, V> {
+    fn new(map: JavaCheckedTreeMap<K, V>) -> Self {
+        Self { map, next: None, expected_mod_count: None }
+    }
+
+    fn try_advance(
+        &mut self,
+        action: &mut dyn FnMut(V) -> Result<(), JavaException>,
+    ) -> Result<bool, JavaException> {
+        let (value, expected_mod_count) = {
+            let mut state = self.map.state.borrow_mut();
+            let expected = *self.expected_mod_count.get_or_insert_with(|| {
+                self.next = state.tree.root.map(|root| state.tree.tree_map_extreme(root, true));
+                state.pin_cursor_entry(self.next);
+                state.structural_mod_count
+            });
+            let Some(current) = self.next else { return Ok(false); };
+            let value = state.entry(current).1.clone();
+            self.next = state.tree.tree_map_step(current, JavaCheckedTreeMapDirection::Ascending);
+            state.pin_cursor_entry(self.next);
+            state.unpin_cursor_entry(Some(current));
+            if state.active_operations == 0 {
+                state.release_detached();
+            }
+            (value, expected)
+        };
+        action(value)?;
+        if self.map.state.borrow().structural_mod_count != expected_mod_count {
+            return Err(tree_map_cursor_error("ConcurrentModificationException"));
+        }
+        Ok(true)
+    }
+}
+
+impl<K, V> Drop for JavaCheckedTreeValueCursor<K, V> {
+    fn drop(&mut self) {
+        let mut state = self.map.state.borrow_mut();
+        state.unpin_cursor_entry(self.next);
         if state.active_operations == 0 {
             state.release_detached();
         }
@@ -589,6 +670,10 @@ impl<K: Clone, V: Clone> JavaCheckedTreeMapState<K, V> {
     }
 
     fn entries_snapshot(&self) -> Vec<(Option<K>, V)> {
+        self.snapshot_by(Clone::clone)
+    }
+
+    fn snapshot_by<T>(&self, copy: fn(&(Option<K>, V)) -> T) -> Vec<T> {
         let mut ordered = Vec::with_capacity(self.size.max(0) as usize);
         let mut parents = Vec::new();
         let mut current = self.tree.root;
@@ -600,7 +685,7 @@ impl<K: Clone, V: Clone> JavaCheckedTreeMapState<K, V> {
             let Some(node) = parents.pop() else {
                 break;
             };
-            ordered.push(self.entry(node).clone());
+            ordered.push(copy(self.entry(node)));
             current = self.tree.child(node, false);
         }
         ordered

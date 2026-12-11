@@ -246,7 +246,25 @@ pub enum ConstructorDelegationPlan<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct SourceConstructorPhase<'a> {
+    pub owner: &'a TypeDecl,
+    pub constructor: &'a crate::java_ir::ConstructorDecl,
+    pub statements: &'a [Stmt],
+    /// In constructor parameter order. Each argument has already executed in
+    /// the caller's frame, and the staged local owns its selected physical ABI.
+    pub formals: Vec<SourceConstructorPhaseFormal>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceConstructorPhaseFormal {
+    pub access: String,
+    pub shape: RustSlotShape,
+    pub java_ty: crate::java_ir::JavaType,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum DelegatedConstructorTrailingStmt<'a> {
+    SourceConstructorPhase(SourceConstructorPhase<'a>),
     InstanceInitializer { owner: &'a TypeDecl, initializer: &'a crate::java_ir::InstanceInitializerDecl },
     FieldAssignment {
         field_name: String,

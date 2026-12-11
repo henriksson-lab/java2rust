@@ -23,6 +23,26 @@ const SORTED_MAP: &str = "java.util.SortedMap";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Catalog {
     layouts: Vec<Layout>,
+    order_binders: Vec<CheckedTreeOrderBinder>,
+}
+
+/// The stock raw Comparable bound of a checked tree key or its checked
+/// nested value binder uses Java ordering, rather than a Rust Ord contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckedTreeOrderBinder {
+    names: SourceTypeNames,
+    ordinal: usize,
+    binder: String,
+}
+
+impl CheckedTreeOrderBinder {
+    pub(crate) fn matches(&self, owner: &TypeDecl, binder: &str) -> bool {
+        owner.source_names.as_ref() == Some(&self.names)
+            && self.binder == binder
+            && owner.type_params.get(self.ordinal).is_some_and(|name| name == binder)
+            && owner.type_param_bounds.get(self.ordinal).and_then(Option::as_ref)
+                .is_some_and(raw_comparable_bound)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +59,7 @@ pub(crate) struct Layout {
     comparator_formals: Vec<(OriginalDeclarationId, usize)>,
     comparator_getters: Vec<OriginalDeclarationId>,
     view_getters: Vec<(OriginalDeclarationId, Operation)>,
+    snapshot_removal: Option<SnapshotRemoval>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +81,20 @@ impl PartialEq for BirthSite {
     }
 }
 
+#[derive(Clone, Debug)]
+struct SnapshotRemoval {
+    snapshot: Expr,
+    removal: Expr,
+}
+
+impl PartialEq for SnapshotRemoval {
+    fn eq(&self, other: &Self) -> bool {
+        exact_expr_image(&self.snapshot, &other.snapshot)
+            && exact_expr_image(&self.removal, &other.removal)
+    }
+}
+impl Eq for SnapshotRemoval {}
+
 // All admitted expressions are plain TreeMap allocations with no operand, a
 // formal reference, or a field access through that reference.
 impl Eq for BirthSite {}
@@ -74,13 +109,17 @@ pub(crate) enum Operation {
     IsEmpty,
     Comparator,
     KeySet,
+    DescendingKeySet,
     Values,
+    FirstEntry,
+    LastEntry,
 }
 
 impl Operation {
     pub(crate) fn view_child(self) -> Option<(usize, &'static str)> {
         match self {
             Self::KeySet => Some((0, "java.util.Set")),
+            Self::DescendingKeySet => Some((0, "java.util.NavigableSet")),
             Self::Values => Some((1, "java.util.Collection")),
             _ => None,
         }
@@ -95,7 +134,10 @@ impl Operation {
             ("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", 1) => Some(Self::Remove),
             ("containsKey", "(Ljava/lang/Object;)Z", 1) => Some(Self::ContainsKey),
             ("keySet", "()Ljava/util/Set;", 0) => Some(Self::KeySet),
+            ("descendingKeySet", "()Ljava/util/NavigableSet;", 0) => Some(Self::DescendingKeySet),
             ("values", "()Ljava/util/Collection;", 0) => Some(Self::Values),
+            ("firstEntry", "()Ljava/util/Map$Entry;", 0) => Some(Self::FirstEntry),
+            ("lastEntry", "()Ljava/util/Map$Entry;", 0) => Some(Self::LastEntry),
             ("size", "()I", 0) => Some(Self::Size),
             ("isEmpty", "()Z", 0) => Some(Self::IsEmpty),
             ("comparator", "()Ljava/util/Comparator;", 0) => Some(Self::Comparator),
@@ -110,7 +152,10 @@ impl Operation {
             Self::Remove => ("remove", 1),
             Self::ContainsKey => ("containsKey", 1),
             Self::KeySet => ("keySet", 0),
+            Self::DescendingKeySet => ("descendingKeySet", 0),
             Self::Values => ("values", 0),
+            Self::FirstEntry => ("firstEntry", 0),
+            Self::LastEntry => ("lastEntry", 0),
             Self::Size => ("size", 0),
             Self::IsEmpty => ("isEmpty", 0),
             Self::Comparator => ("comparator", 0),
@@ -192,7 +237,71 @@ impl Layout {
     }
 }
 
+pub(crate) struct ValuesFindFirst<'a> {
+    pub(crate) view: &'a Expr,
+    pub(crate) predicate: &'a Expr,
+}
+
 impl Catalog {
+    /// A sequential inline pipeline over this owner's original values getter.
+    /// The stock Java methods below grant the fused native endpoint, not the
+    /// shape or the spelling of an arbitrary Collection or Stream expression.
+    pub(crate) fn values_find_first<'a>(
+        &self,
+        owner: &TypeDecl,
+        expr: &'a Expr,
+        scope: &PreparedConstructorBodyScope<'_>,
+        facts: &FactSet,
+    ) -> Option<ValuesFindFirst<'a>> {
+        let Expr::Call { receiver: Some(filter), args, type_args, .. } = expr else { return None; };
+        if !args.is_empty() || !type_args.is_empty() || !backend_current(facts) { return None; }
+        let Expr::Call { receiver: Some(stream), args, type_args, .. } = filter.as_ref() else { return None; };
+        let [predicate @ Expr::Lambda { params, .. }] = args.as_slice() else { return None; };
+        if params.len() != 1 || !type_args.is_empty() { return None; }
+        let Expr::Call { receiver: Some(view), args, type_args, .. } = stream.as_ref() else { return None; };
+        if !args.is_empty() || !type_args.is_empty() { return None; }
+        let Expr::Call { receiver: None, args, type_args, .. } = view.as_ref() else { return None; };
+        if !args.is_empty() || !type_args.is_empty() { return None; }
+        let owner_id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+        let view_call = scope.method_selection(owner, view).ok().flatten()?;
+        let view_call = view_call.original_selection();
+        let getter = view_call.target_source_declaration()?;
+        if view_call.target_source_owner() != Some(owner_id)
+            || view_call.receiver_role() != ReceiverRole::None
+            || view_call.invocation_mode() != InvocationMode::Virtual
+            || view_call.declared_erasure_descriptor() != "()Ljava/util/Collection;"
+        { return None; }
+        let mut layouts = self.layouts.iter().filter(|layout| layout.matches_owner(owner)
+            && owner.members.iter().any(|member| matches!(member, Member::Field(field)
+                if layout.matches_field(field)))
+            && owner.members.iter().any(|member| matches!(member, Member::Method(method)
+                if named_executable_context(member) == Some(OriginalExecutableContext::NamedCallable(getter.clone()))
+                    && layout.view_getter(method) == Some(Operation::Values))));
+        layouts.next()?;
+        if layouts.next().is_some() { return None; }
+
+        let methods = [
+            (stream.as_ref(), "java.util.Collection", "stream", "()Ljava/util/stream/Stream;", 0),
+            (filter.as_ref(), "java.util.stream.Stream", "filter", "(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;", 1),
+            (expr, "java.util.stream.Stream", "findFirst", "()Ljava/util/Optional;", 0),
+        ];
+        for (call, binary, name, descriptor, arity) in methods {
+            let selected = scope.method_selection(owner, call).ok().flatten()?;
+            let original = selected.original_selection();
+            if original.context() != view_call.context() || original.target_binary_owner() != binary
+                || original.target_module() != "java.base" || original.target_origin() != "CLASS"
+                || original.target_source_owner().is_some() || original.target_source_declaration().is_some()
+                || original.receiver_role() != ReceiverRole::Expression
+                || original.invocation_mode() != InvocationMode::Interface
+                || original.java_name() != name || original.declared_erasure_descriptor() != descriptor
+                || original.declared_varargs() || original.argument_descriptors().len() != arity
+                || !crate::native_operation_backend::default_owner(binary, facts)
+                || !crate::native_operation_backend::default_member(binary, name, arity, &[], facts)
+            { return None; }
+        }
+        Some(ValuesFindFirst { view, predicate })
+    }
+
     pub(crate) fn extend_value_storage_requirements(
         &self,
         program: &Program,
@@ -273,13 +382,23 @@ impl Catalog {
                 }
             }
         }
-        Self { layouts }
+        let order_binders = collect_order_binders(&layouts, program, prepared, &scope, &types);
+        Self { layouts, order_binders }
+    }
+
+    pub(crate) fn order_binders(&self) -> &[CheckedTreeOrderBinder] {
+        &self.order_binders
     }
 
     pub(crate) fn extend_from(&mut self, other: Self) {
         for layout in other.layouts {
             if !self.layouts.contains(&layout) {
                 self.layouts.push(layout);
+            }
+        }
+        for binder in other.order_binders {
+            if !self.order_binders.contains(&binder) {
+                self.order_binders.push(binder);
             }
         }
     }
@@ -301,6 +420,62 @@ impl Catalog {
             .filter(|layout| layout.matches_owner(owner) && layout.matches_field(field));
         let layout = matches.next()?;
         matches.next().is_none().then_some(layout)
+    }
+
+    /// The original Object.toString on the current owner's proved checked
+    /// map field may run user key or value callbacks even with no Java throws.
+    pub(crate) fn object_to_string_site(
+        &self,
+        owner: &TypeDecl,
+        expr: &Expr,
+        scope: &PreparedConstructorBodyScope<'_>,
+        facts: &FactSet,
+    ) -> bool {
+        let Expr::Call { receiver: Some(receiver), args, type_args, .. } = expr else {
+            return false;
+        };
+        if !args.is_empty() || !type_args.is_empty() {
+            return false;
+        }
+        let Some(call) = scope.method_selection(owner, expr).ok().flatten() else {
+            return false;
+        };
+        let call = call.original_selection();
+        if call.target_binary_owner() != "java.lang.Object"
+            || call.target_module() != "java.base" || call.target_origin() != "CLASS"
+            || call.java_name() != "toString" || call.receiver_role() != ReceiverRole::Expression
+            || call.invocation_mode() != InvocationMode::Virtual || call.declared_varargs()
+            || call.declared_erasure_descriptor() != "()Ljava/lang/String;"
+            || call.instantiated_descriptor() != call.declared_erasure_descriptor()
+            || call.invocation_result_descriptor() != "Ljava/lang/String;"
+            || !crate::native_operation_backend::default_member("java.lang.Object", "toString", 0, &[], facts)
+        {
+            return false;
+        }
+        let Some(selected) = scope.field_selection_in_context(owner, call.context(), receiver).ok().flatten() else {
+            return false;
+        };
+        let selected = selected.original_selection();
+        let receiver_role = match receiver.as_ref() {
+            Expr::Var(..) => FieldReceiverRole::Implicit,
+            Expr::FieldAccess(base, _, _) if matches!(base.as_ref(), Expr::This) => FieldReceiverRole::Value,
+            _ => return false,
+        };
+        let Some(names) = owner.source_names.as_ref() else { return false; };
+        if selected.target_origin() != "SOURCE_DECLARED"
+            || selected.caller_binary_owner() != names.binary
+            || selected.target_source_owner() != names.original_declaration.as_ref()
+            || selected.receiver_role() != receiver_role || selected.is_static()
+            || !selected.can_view_as_declared_storage()
+        {
+            return false;
+        }
+        let Some(declaration) = selected.target_source_declaration() else { return false; };
+        owner.members.iter().any(|member| {
+            let Member::Field(field) = member else { return false; };
+            field.original_type_use.as_ref().is_some_and(|origin| origin.declaration() == declaration)
+                && self.field(owner, field, facts).is_some()
+        })
     }
 
     pub(crate) fn birth(
@@ -356,6 +531,50 @@ impl Catalog {
         self.call_layout(owner, expression, facts).map(|(_, operation)| operation)
     }
 
+    pub(crate) fn key_snapshot(&self, owner: &TypeDecl, expr: &Expr, facts: &FactSet) -> bool {
+        backend_current(facts)
+            && crate::native_operation_backend::default_owner("java.util.Set", facts)
+            && crate::native_operation_backend::default_member("java.util.Set", "toArray", 0, &[], facts)
+            && self.layouts.iter().filter(|layout| layout.matches_owner(owner)
+                && owner.members.iter().any(|member| matches!(member, Member::Field(field)
+                    if layout.matches_field(field)))
+                && layout.snapshot_removal.as_ref().is_some_and(|flow|
+                    exact_expr_image(&flow.snapshot, expr))).count() == 1
+    }
+
+    pub(crate) fn removes_snapshot_key(&self, owner: &TypeDecl, expr: &Expr, facts: &FactSet) -> bool {
+        self.call_layout(owner, expr, facts).is_some_and(|(layout, op)|
+            op == Operation::Remove && layout.snapshot_removal.as_ref().is_some_and(|flow|
+                exact_expr_image(&flow.removal, expr)))
+    }
+
+    /// The public endpoint returns an entry snapshot or null. Its selected
+    /// Map.Entry.getValue invocation is separate from the snapshot itself.
+    pub(crate) fn endpoint_value_call<'a>(
+        &self,
+        owner: &TypeDecl,
+        expr: &'a Expr,
+        selection: &crate::original_java_authority::PreparedOriginalMethodSelection,
+        facts: &FactSet,
+    ) -> Option<(&'a Expr, Operation)> {
+        let Expr::Call { receiver: Some(entry), args, type_args, .. } = expr else { return None; };
+        let Expr::Call { receiver: Some(map), .. } = entry.as_ref() else { return None; };
+        if !args.is_empty() || !type_args.is_empty()
+            || selection.target_binary_owner() != "java.util.Map$Entry"
+            || selection.target_module() != "java.base" || selection.target_origin() != "CLASS"
+            || selection.invocation_mode() != InvocationMode::Interface
+            || selection.receiver_role() != ReceiverRole::Expression
+            || selection.java_name() != "getValue" || selection.declared_varargs()
+            || !selection.argument_descriptors().is_empty()
+            || selection.declared_erasure_descriptor() != "()Ljava/lang/Object;"
+            || !crate::native_operation_backend::default_member("java.util.Map.Entry", "getValue", 0, &[], facts)
+        {
+            return None;
+        }
+        let operation = self.stock_call(owner, entry, facts)?;
+        matches!(operation, Operation::FirstEntry | Operation::LastEntry).then_some((map.as_ref(), operation))
+    }
+
     fn call_layout(
         &self, owner: &TypeDecl, expression: &Expr, facts: &FactSet,
     ) -> Option<(&Layout, Operation)> {
@@ -393,7 +612,9 @@ impl Catalog {
         crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
             copies |= self.call_layout(owner, expr, facts).is_some_and(|(layout, operation)| {
                 key_is_binder(layout, binder)
-                    && matches!(operation, Operation::Get | Operation::Put | Operation::Remove | Operation::ContainsKey)
+                    && matches!(operation, Operation::Get | Operation::Put | Operation::Remove
+                        | Operation::ContainsKey | Operation::KeySet | Operation::DescendingKeySet
+                        | Operation::Values | Operation::FirstEntry | Operation::LastEntry)
             });
         });
         copies
@@ -415,6 +636,145 @@ impl Catalog {
         });
         copies
     }
+}
+
+fn raw_comparable_bound(bound: &JavaType) -> bool {
+    matches!(bound, JavaType::Named { name, args }
+        if matches!(name.as_str(), "Comparable" | "java.lang.Comparable") && args.is_empty())
+}
+
+fn collect_order_binders(
+    layouts: &[Layout],
+    program: &Program,
+    prepared: &PreparedOriginalTypeReplay,
+    scope: &PreparedConstructorBodyScope<'_>,
+    types: &PreparedMemberTypeTransportScope<'_>,
+) -> Vec<CheckedTreeOrderBinder> {
+    use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
+    if !layouts.iter().any(|layout| layout.mutable_value_owner.is_some()) {
+        return Vec::new();
+    }
+    let Some(owner_scope) = prepared.hierarchy_owner_scope() else { return Vec::new(); };
+    let units: Vec<_> = prepared.units().iter().collect();
+    let (original_hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&owner_scope));
+    let mut result = Vec::new();
+    let declarations = source_declaration_sites(program);
+    let originals = source_declaration_sites(prepared.namespace());
+    let mut erasures = Vec::new();
+    for site in &declarations {
+        let owner = site.owner();
+        crate::semantic_analysis::walk_type_exprs(owner, &mut |expr| {
+            if !matches!(expr, Expr::Call { .. }) { return; }
+            let Some(selected) = scope.method_selection(owner, expr).ok().flatten() else { return; };
+            let row = selected.original_selection();
+            if row.target_origin() != "SOURCE_DECLARED" || row.declared_varargs() { return; }
+            let Some(id) = row.target_source_declaration() else { return; };
+            let Some((params, result)) = row.declared_erasure_descriptor().split_once(')') else { return; };
+            let first_raw_comparable = params.starts_with("(Ljava/lang/Comparable;");
+            let returns_raw_comparable = result == "Ljava/lang/Comparable;";
+            if first_raw_comparable || returns_raw_comparable {
+                erasures.push((id.clone(), first_raw_comparable, returns_raw_comparable));
+            }
+        });
+    }
+    for layout in layouts {
+        let Some(nested_value) = layout.mutable_value_owner.as_ref() else { continue; };
+        let JavaType::Named { name: key, args } = layout.key_type() else { continue; };
+        if !args.is_empty() { continue; }
+        for names in [&layout.owner, nested_value] {
+            let Some(owner) = declarations.iter().map(|site| site.owner())
+                .find(|ty| ty.source_names.as_ref() == Some(names)) else { continue; };
+            let Some(original) = originals.iter().map(|site| site.owner())
+                .find(|ty| ty.source_names.as_ref() == Some(names)) else { continue; };
+            let ordinal = if names == &layout.owner {
+                let Some(ordinal) = owner.type_params.iter().position(|name| name == key) else { continue; };
+                ordinal
+            } else {
+                if owner.type_params.len() != 1 { continue; }
+                0
+            };
+            let Some(binder) = owner.type_params.get(ordinal) else { continue; };
+            let Some(bound) = original.type_param_bounds.get(ordinal).and_then(Option::as_ref) else { continue; };
+            let Some(unit) = units.iter().copied().find(|unit| source_declaration_sites(unit).iter()
+                .any(|site| site.owner().source_names.as_ref() == Some(names))) else { continue; };
+            if original.type_params.get(ordinal) != Some(binder) || !raw_comparable_bound(bound)
+                || uses_legacy_generic_order(owner, binder, layout, scope)
+                || !matches!(original_hierarchy.bind_original_type(unit, &names.canonical, bound),
+                    Ok(BoundType::Named { owner: BoundOwner::External(name), args })
+                    if matches!(name.as_str(), "Comparable" | COMPARABLE_RAW_BOUND) && args.is_empty())
+            { continue; }
+            let binder_graph = |member, position, ty| {
+                matches!(types.member_declaration_graph(original, member, position, ty),
+                    Some(Selection::TypeVariable { identity }) if *identity == format!("{}:{binder}", names.binary))
+            };
+            if !original.members.iter().any(|member| {
+                let Member::Method(method) = member else { return false; };
+                let Some(OriginalExecutableContext::NamedCallable(id)) = named_executable_context(member) else { return false; };
+                let Some((_, first, returns)) = erasures.iter().find(|(target, _, _)| target == &id) else { return false; };
+                (*first && method.params.first().is_some_and(|param| {
+                    binder_graph(member, MemberTypePosition::MethodParameter(0), &param.ty)
+                })) || (*returns && binder_graph(member, MemberTypePosition::MethodReturn, &method.return_type))
+            }) { continue; }
+            let receipt = CheckedTreeOrderBinder { names: names.clone(), ordinal, binder: binder.clone() };
+            if !result.contains(&receipt) { result.push(receipt); }
+        }
+    }
+    result
+}
+
+const COMPARABLE_RAW_BOUND: &str = "java.lang.Comparable";
+
+fn uses_legacy_generic_order(owner: &TypeDecl, binder: &str, layout: &Layout, scope: &PreparedConstructorBodyScope<'_>) -> bool {
+    for member in &owner.members {
+        let (body, params) = match member {
+            Member::Method(method) => (method.body.as_ref(), method.params.as_slice()),
+            Member::Constructor(ctor) => (ctor.body.as_ref(), ctor.params.as_slice()),
+            _ => continue,
+        };
+        let Some(body) = body else { continue; };
+        let env = crate::item_assembly::source_callable_type_env(owner, params);
+        let mut uses_order = false;
+        crate::semantic_analysis::walk_block_exprs_with_types(body, &env, &mut |expr, env| {
+            match expr {
+                Expr::New { ty: JavaType::Named { name, args }, .. }
+                    if matches!(name.rsplit('.').next(), Some("TreeMap" | "TreeSet" | "PriorityQueue")) => {
+                    let checked_tree_birth = layout.matches_owner(owner)
+                        && layout.births.iter().any(|birth| exact_expr_image(&birth.expression, expr));
+                    uses_order |= !checked_tree_birth && (args.is_empty() || args.iter().any(|arg|
+                        crate::item_assembly::java_type_contains_type_param(arg, binder)));
+                }
+                Expr::Call { name, .. } if matches!(name.as_str(), "compareTo" | "compare_to") => {
+                    uses_order = true;
+                }
+                Expr::MethodReference { method, .. } if matches!(method.as_str(), "compareTo" | "compare_to"
+                    | "sort" | "binarySearch" | "binary_search" | "min" | "max") => {
+                    uses_order = true;
+                }
+                Expr::Call { name, args, receiver, .. } if matches!(name.as_str(), "sort" | "binarySearch" | "binary_search"
+                    | "min" | "max" | "naturalOrder" | "natural_order" | "reverseOrder" | "reverse_order") => {
+                    let Some(selected) = scope.method_selection(owner, expr).ok().flatten() else {
+                        uses_order = true;
+                        return;
+                    };
+                    let row = selected.original_selection();
+                    let owner = row.target_binary_owner();
+                    if row.target_module() == "java.base" && matches!(owner, "java.lang.Math" | "java.lang.StrictMath") {
+                        return;
+                    }
+                    let static_platform = row.target_module() == "java.base"
+                        && matches!(owner, "java.util.Collections" | "java.util.Arrays");
+                    uses_order |= args.iter().chain(receiver.iter().map(Box::as_ref).filter(|_| !static_platform)).any(|value| {
+                        let java = crate::types::infer_expr_type(value, env);
+                        matches!(java, JavaType::Unknown(_))
+                            || crate::item_assembly::java_type_contains_type_param(&java, binder)
+                    });
+                }
+                _ => {}
+            }
+        });
+        if uses_order { return true; }
+    }
+    false
 }
 
 fn key_is_binder(layout: &Layout, binder: &str) -> bool {
@@ -629,6 +989,7 @@ fn collect_field(
     };
     let (births, comparator_formals) = proof.all_births()?;
     let (calls, comparator_getters, view_getters) = proof.calls();
+    let snapshot_removal = proof.snapshot_removal(&view_getters);
     Some(Layout {
         owner: names.clone(),
         wire: owner.name.clone(),
@@ -642,6 +1003,7 @@ fn collect_field(
         comparator_formals,
         comparator_getters,
         view_getters,
+        snapshot_removal,
     })
 }
 
@@ -800,6 +1162,107 @@ impl ConstructorProof<'_, '_, '_> {
             }
         }
         (calls, getters, view_getters)
+    }
+
+    /// Follow a closed private Object-parameter helper fed by the unchanged
+    /// fresh array from this field's selected key view on the same receiver.
+    fn snapshot_removal(&self, getters: &[(OriginalDeclarationId, Operation)]) -> Option<SnapshotRemoval> {
+        let owner_names = self.owner.source_names.as_ref()?;
+        let owner_id = owner_names.original_declaration.as_ref()?;
+        if owner_names.binary.contains('$') {
+            return None;
+        }
+        let object = |ty: &JavaType| matches!(ty, JavaType::Named { name, args }
+            if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty());
+        let variable = |expr: &Expr, expected: &str| matches!(expr, Expr::Var(name, _) if name == expected);
+        let mut flows = Vec::new();
+        for member in &self.owner.members {
+            let Member::Method(method) = member else { continue; };
+            if method.modifiers.contains(&Modifier::Static) { continue; }
+            let Some(context) = named_executable_context(member) else { continue; };
+            let Some(body) = &method.body else { continue; };
+            for pair in body.statements.windows(2) {
+                let [Stmt::VarDecl { is_final: true, ty: JavaType::Array(element), name: keys,
+                        initializer: Some(snapshot), .. },
+                    Stmt::EnhancedFor { var_type, var_name, iterable, body: loop_body, .. }] = pair else { continue; };
+                if !object(element) || !object(var_type) || !variable(iterable, keys) { continue; }
+                let [Stmt::If { condition: Expr::Unary { op: crate::java_ir::UnaryOp::Not, expr: condition },
+                    then_block, else_block: None }] = loop_body.statements.as_slice() else { continue; };
+                // The only use before the removal must be a read of the loop
+                // value, with no route to reassign it or obtain the array.
+                let Expr::Call { receiver: Some(contains_on), name, args, .. } = condition.as_ref() else { continue; };
+                if name != "contains" || !matches!(contains_on.as_ref(), Expr::Var(name, _) if name != keys && name != var_name)
+                    || !matches!(args.as_slice(), [value] if variable(value, var_name)) { continue; }
+                let [Stmt::Expr(removal_call @ Expr::Call { receiver: None, name: removal_name,
+                    args: remove_args, .. })] = then_block.statements.as_slice() else { continue; };
+                if !matches!(remove_args.as_slice(), [arg] if variable(arg, var_name)) { continue; }
+                let Expr::Call { receiver: Some(view), args, .. } = snapshot else { continue; };
+                if !args.is_empty() || !matches!(view.as_ref(), Expr::Call { receiver: None, args, .. } if args.is_empty()) {
+                    continue;
+                }
+                let mut array_reads = 0;
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                    if variable(expr, keys) { array_reads += 1; }
+                });
+                if array_reads != 1 { continue; }
+                let select = |expr| self.scope.method_selection(self.owner, expr).ok().flatten()
+                    .map(|selected| selected.original_selection());
+                let (Some(array_call), Some(view_call), Some(wrapper_call)) =
+                    (select(snapshot), select(view), select(removal_call)) else { continue; };
+                if array_call.context() != &context || array_call.target_binary_owner() != "java.util.Set"
+                    || array_call.target_module() != "java.base" || array_call.target_origin() != "CLASS"
+                    || array_call.receiver_role() != ReceiverRole::Expression
+                    || array_call.invocation_mode() != InvocationMode::Interface
+                    || array_call.java_name() != "toArray" || array_call.declared_varargs()
+                    || array_call.declared_erasure_descriptor() != "()[Ljava/lang/Object;"
+                    || !array_call.argument_descriptors().is_empty()
+                    || view_call.context() != &context || view_call.target_source_owner() != Some(owner_id)
+                    || view_call.receiver_role() != ReceiverRole::None
+                    || view_call.invocation_mode() != InvocationMode::Virtual
+                    || !getters.iter().any(|(getter, operation)| *operation == Operation::KeySet
+                        && view_call.target_source_declaration() == Some(getter))
+                    || wrapper_call.context() != &context || wrapper_call.target_source_owner() != Some(owner_id)
+                    || wrapper_call.receiver_role() != ReceiverRole::None
+                    || wrapper_call.invocation_mode() != InvocationMode::Special
+                { continue; }
+                let Some(wrapper_id) = wrapper_call.target_source_declaration() else { continue; };
+                let wrapper_context = OriginalExecutableContext::NamedCallable(wrapper_id.clone());
+                let Some(Member::Method(wrapper)) = self.owner.members.iter().find(|member|
+                    named_executable_context(member).as_ref() == Some(&wrapper_context)) else { continue; };
+                let [parameter] = wrapper.params.as_slice() else { continue; };
+                if !object(&parameter.ty) || !wrapper.modifiers.contains(&Modifier::Private)
+                    || wrapper.modifiers.contains(&Modifier::Static) || !wrapper.type_params.is_empty()
+                { continue; }
+                let Some(wrapper_body) = &wrapper.body else { continue; };
+                let [Stmt::Return(Some(removal @ Expr::Call { args, .. }))] = wrapper_body.statements.as_slice()
+                    else { continue; };
+                if !matches!(args.as_slice(), [arg] if variable(arg, &parameter.name))
+                    || !self.stock_call(&wrapper_context, removal).is_some_and(|call| call.operation == Operation::Remove)
+                { continue; }
+                let Some(original_member @ Member::Method(original_wrapper)) = self.original.members.iter()
+                    .find(|member| named_executable_context(member).as_ref() == Some(&wrapper_context)) else { continue; };
+                let Some(formal) = self.types.member_declaration_graph(self.original, original_member,
+                    MemberTypePosition::MethodParameter(0), &original_wrapper.params.first()?.ty) else { continue; };
+                if stock_arguments(formal, "java.lang.Object") != Some(&[]) { continue; }
+                // A same-name secondary call or method reference in this Java
+                // nest is outside this proof. Private excludes other callers
+                // in the closed original source program.
+                let mut extra_calls = false;
+                crate::semantic_analysis::walk_type_exprs(self.owner, &mut |expr| {
+                    extra_calls |= match expr {
+                        Expr::Call { name, args, .. } if name == removal_name && args.len() == 1 => {
+                            !exact_expr_image(expr, removal_call) && !exact_expr_image(expr, removal)
+                        }
+                        Expr::MethodReference { method, .. } => method == removal_name,
+                        _ => false,
+                    };
+                });
+                if !extra_calls {
+                    flows.push(SnapshotRemoval { snapshot: snapshot.clone(), removal: removal.clone() });
+                }
+            }
+        }
+        (flows.len() == 1).then(|| flows.remove(0))
     }
 
     fn stock_call(

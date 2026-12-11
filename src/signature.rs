@@ -3908,10 +3908,8 @@ fn seed_checked_tree_map_fields(program: &Program, facts: &FactSet, constraints:
                 SignatureConstraint::RequiredView(ViewShape::CheckedTreeMap),
                 SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
                 SignatureConstraint::NullableMapKey,
+                SignatureConstraint::NullableValueAtPath(vec![1]),
             ]);
-            if matches!(layout.value_type(), JavaType::String) {
-                push_unique_signature_constraints(slot, &[SignatureConstraint::NullableValueAtPath(vec![1])]);
-            }
             let comparator = SignatureConstraint::RequiredView(ViewShape::CheckedTreeComparator(
                 Box::new(layout.key_type().clone()),
             ));
@@ -3925,17 +3923,13 @@ fn seed_checked_tree_map_fields(program: &Program, facts: &FactSet, constraints:
                         add_constructor_param_constraint(constraints, &key, &param.name, comparator.clone());
                     }
                     Member::Method(method) if layout.view_getter(method).is_some() => {
-                        let operation = layout.view_getter(method).expect("checked view getter");
-                        let (child, _) = operation.view_child().expect("checked view operation");
                         let key = MethodKey::source_method(owner, method);
                         add_method_return_constraint(constraints, &key,
                             SignatureConstraint::RequiredView(ViewShape::CheckedTreeCollection));
                         add_method_return_constraint(constraints, &key,
                             SignatureConstraint::RequiredOwnership(OwnershipShape::Owned));
-                        if child == 0 || matches!(layout.value_type(), JavaType::String) {
-                            add_method_return_constraint(constraints, &key,
-                                SignatureConstraint::NullableValueAtPath(vec![0]));
-                        }
+                        add_method_return_constraint(constraints, &key,
+                            SignatureConstraint::NullableValueAtPath(vec![0]));
                     }
                     Member::Method(method) if layout.comparator_getter(method) => {
                         let key = MethodKey::source_method(owner, method);
@@ -22160,7 +22154,11 @@ fn solve_signature_shape_with_extra_constraints(
             } else {
                 comparator
             };
-            shape.view = ViewShape::Native;
+            // Keep the checked input receipt through constructor call planning.
+            // The projected getter uses the same physical ABI without an ingress receipt.
+            if !matches!(role, SignatureSlotRole::Param { .. }) {
+                shape.view = ViewShape::Native;
+            }
         }
         shape
     })

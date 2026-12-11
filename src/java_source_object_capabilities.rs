@@ -93,3 +93,72 @@ impl JavaSyncErasedReference {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalObjectString>, _>(factory)
     }
 }
+/// A generated, declaration-keyed operation on the original owning header.
+/// The operation returns an owned snapshot and cannot leak a storage guard.
+pub struct JavaSourceFieldView<Tag, Value> {
+    read: std::rc::Rc<dyn Fn() -> Value>,
+    declaration: std::marker::PhantomData<fn() -> Tag>,
+}
+
+impl<Tag, Value> JavaSourceFieldView<Tag, Value> {
+    pub fn from_reader<F: Fn() -> Value + 'static>(read: F) -> Self {
+        Self {
+            read: std::rc::Rc::new(read),
+            declaration: std::marker::PhantomData,
+        }
+    }
+
+    pub fn read(&self) -> Value {
+        (self.read)()
+    }
+}
+
+/// A missing field facet does not determine Java class membership. This
+/// predicate relies on the original runtime Class, even for an empty object
+/// or for a subclass without an emitted field view.
+pub fn java_original_source_class_matches<B>(
+    input: &B,
+    target: &'static str,
+) -> bool
+where
+    B: JavaErasedObjectBorrow + ?Sized,
+{
+    let actual = java_erased_any_class_known(input.java_erased_object_borrow())
+        .expect("unsupported SOURCE class check: original class metadata is unavailable");
+    JavaClass::<()>::literal(target)
+        .is_assignable_from(&actual)
+        .unwrap_or_else(|error| panic!("unsupported SOURCE class check: {error:?}"))
+}
+
+/// Cast an Object header without rebuilding or invoking it. Null transports
+/// through this cast; the enclosing field access still performs its null check.
+pub fn java_check_original_source_field_class<B>(
+    input: &B,
+    target: &'static str,
+) -> Result<(), JavaException>
+where
+    B: JavaErasedObjectBorrow + ?Sized,
+{
+    if java_original_source_class_matches(input, target) {
+        Ok(())
+    } else {
+        Err(JavaException::new(
+            "ClassCastException",
+            format!("cannot cast to {target}"),
+        ))
+    }
+}
+
+/// Lowering provides the exact field declaration tag after the original
+/// cast. An absent producer is an unsupported capability, not a Java error.
+pub fn java_read_original_source_field<Tag: 'static, Value: 'static, B>(
+    input: Option<&B>,
+) -> Result<Value, JavaException>
+where
+    B: JavaErasedObjectBorrow + ?Sized,
+{
+    let input = input.ok_or_else(|| JavaException::new("NullPointerException", "Java null field receiver"))?;
+    let field = java_source_interface_projection::<JavaSourceFieldView<Tag, Value>, B>(input)
+        .expect("unsupported SOURCE field read: owning declaration projection is unavailable");
+    Ok(field.read())
+}

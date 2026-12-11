@@ -182,6 +182,7 @@ pub struct ShapeEnv {
     binding_ids: HashMap<String, BindingId>,
     binding_occurrences: HashMap<(BindingKind, String), usize>,
     proven_non_null_locals: HashSet<BindingId>,
+    projected_comparator_locals: HashMap<BindingId, crate::original_java_authority::OriginalDeclarationId>,
     /// Synthetic locals that preserve a Java constructor argument evaluated
     /// once and then read more than once by a flattened constructor body.
     /// Ordinary callable liveness cannot mention these post-analysis names,
@@ -1405,6 +1406,18 @@ impl ShapeEnv {
 
     pub fn binding_id(&self, name: &str) -> Option<&BindingId> {
         self.binding_ids.get(name)
+    }
+
+    pub(crate) fn mark_projected_comparator_local(
+        &mut self, binding: &BindingId, method: &crate::original_java_authority::OriginalDeclarationId,
+    ) {
+        self.projected_comparator_locals.insert(binding.clone(), method.clone());
+    }
+
+    pub(crate) fn is_projected_comparator_local(
+        &self, name: &str, method: &crate::original_java_authority::OriginalDeclarationId,
+    ) -> bool {
+        self.binding_id(name).and_then(|binding| self.projected_comparator_locals.get(binding)) == Some(method)
     }
 
     pub(crate) fn set_local_proven_non_null(&mut self, name: &str, proven_non_null: bool) {
@@ -4460,6 +4473,7 @@ pub(crate) fn learn_stmt_shapes_with_context(
             source_name,
             initializer,
             binding,
+            is_final,
             ..
         } => {
             let access_name = env
@@ -4472,15 +4486,12 @@ pub(crate) fn learn_stmt_shapes_with_context(
                 .map(|plan| plan.shape().clone())
                 .unwrap_or_else(|| fallback(ty));
             if let Some(ctx) = ctx
-                && local_plan.is_some_and(|plan| !plan.binding_mutable())
+                && (*is_final || local_plan.is_some_and(|plan| !plan.binding_mutable()))
                 && let Some(initializer) = initializer
+                && let Some(facts) = ctx.facts()
             {
                 let actual = infer_expr_shape_with_context(initializer, env, ctx);
-                if matches!(actual.view, ViewShape::CheckedTreeCollection | ViewShape::CheckedTreeIterator)
-                    && crate::slot_shape::java_types_have_same_erased_identity(
-                        shape.nominal_java_type(), actual.nominal_java_type(),
-                    )
-                {
+                if crate::shape_projection::checked_tree_local_type_matches(ty, &actual, facts) {
                     shape = actual;
                 }
             }

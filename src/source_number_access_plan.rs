@@ -42,6 +42,18 @@ impl SourceNumberAccessEmissionReceipt {
     pub(super) fn header(&self) -> &RustType { &self.header }
     pub(super) fn original_owner(&self) -> &crate::java_ir::SourceTypeNames { &self.original.owner }
     pub(super) fn placement(&self) -> crate::storage_strategy::StoragePlacement { self.placement }
+    pub(super) fn compiled_local_projection_arm(&self) -> Option<String> {
+        // Any dispatch requires one concrete Rust header. A generic declaration
+        // does not certify the TypeId or operations of an arbitrary instance.
+        if !self.impl_parameters.is_empty() || !self.placement.shared() || !self.placement.is_implemented() {
+            return None;
+        }
+        let header = emit::emit_type(&self.header);
+        Some(format!(
+            "    if let Some(original) = value.downcast_ref::<{header}>() {{ return Some(JavaLocalNumber::from_source(<{header} as std::clone::Clone>::clone(original))); }}"
+        ))
+    }
+
     pub(super) fn descriptor_identity(&self) -> String {
         use sha2::Digest;
         let mut digest = sha2::Sha256::new();

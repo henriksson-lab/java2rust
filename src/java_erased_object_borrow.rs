@@ -91,3 +91,88 @@ pub fn java_checked_number_reference_cast<N: Clone + std::any::Any, B: JavaErase
         }
     }
 }
+fn java_known_number_membership(value: &dyn std::any::Any) -> Option<bool> {
+    let class = java_erased_any_class_known(value)?;
+    let name = class.get_name();
+    if matches!(
+        name.as_str(),
+        "java.lang.String" | "java.lang.Boolean" | "java.lang.Character"
+    ) {
+        return Some(false);
+    }
+    java_runtime_class_is_assignable("java.lang.Number", &name).ok()
+}
+
+fn java_project_generic_number(value: &dyn std::any::Any) -> JavaNumberProjection<JavaLocalNumber> {
+    let projected = java_managed_number_projection::<JavaLocalNumber>(value);
+    if !matches!(
+        projected,
+        JavaNumberProjection::Unknown(JavaNumberProjectionUnknown::Unregistered)
+    ) {
+        return projected;
+    }
+
+    if let Some(number) = java_compiled_source_number_projection(value) {
+        return JavaNumberProjection::Number(number);
+    }
+
+    // Builtin canonical headers are independently owned reference evidence.
+    // Clone the original wrapper; an unboxed scalar would fabricate identity.
+    macro_rules! canonical {
+        ($($ty:ty),+ $(,)?) => {
+            $(
+                if let Some(header) = java_erased_object_downcast_ref::<$ty, _>(value) {
+                    return JavaNumberProjection::Number(JavaLocalNumber::from(header.clone()));
+                }
+            )+
+        };
+    }
+    canonical!(
+        JavaLocalNumber,
+        JavaSyncNumber,
+        JavaBoxedNumber,
+        JavaBoxedByte,
+        JavaBoxedShort,
+        JavaBoxedInteger,
+        JavaBoxedLong,
+        JavaBoxedFloat,
+        JavaBoxedDouble,
+    );
+    if java_known_number_membership(value) == Some(false) {
+        JavaNumberProjection::CertifiedNonNumber
+    } else {
+        projected
+    }
+}
+
+pub fn java_native_generic_number_instanceof(value: Option<&dyn std::any::Any>) -> bool {
+    let Some(value) = value else { return false };
+    match java_project_generic_number(value) {
+        JavaNumberProjection::Number(_) => true,
+        JavaNumberProjection::CertifiedNonNumber => false,
+        JavaNumberProjection::Unknown(JavaNumberProjectionUnknown::Unregistered) => {
+            java_known_number_membership(value)
+                .expect("unsupported Native Number membership: original class ancestry unavailable")
+        }
+        JavaNumberProjection::Unknown(reason) => {
+            panic!("unsupported Native Number membership: {reason:?}")
+        }
+    }
+}
+
+/// Keep null through the cast. The subsequent virtual call is the NPE site.
+pub fn java_native_generic_number_cast(
+    value: Option<&dyn std::any::Any>,
+) -> Result<Option<JavaLocalNumber>, JavaException> {
+    let Some(value) = value else { return Ok(None) };
+    match java_project_generic_number(value) {
+        JavaNumberProjection::Number(number) => Ok(Some(number)),
+        JavaNumberProjection::CertifiedNonNumber => Err(JavaException::new(
+            "ClassCastException",
+            "invalid Java Number cast",
+        )),
+        JavaNumberProjection::Unknown(reason) => {
+            panic!("unsupported Native Number cast: original executable projection unavailable: {reason:?}")
+        }
+    }
+}

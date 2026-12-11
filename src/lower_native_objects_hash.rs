@@ -259,6 +259,9 @@ fn lower_hash_object_argument(
     ctx: LowerCtx<'_>,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = checked_hash_map::lower_tree_hash_argument(arg, env, ctx, refinements) {
+        return value;
+    }
     if let Some(value) = lower_boxed_hash_argument(arg, descriptor, slot, env, ctx) {
         return value;
     }

@@ -202,6 +202,9 @@ pub(super) fn lower_captured_field(
     ctx: LowerCtx<'_>,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    if let Some(value) = raw_source_fields::lower_field(expr, env, ctx, refinements) {
+        return Some(value);
+    }
     let Expr::FieldAccess(receiver, _, _) = expr else { return None };
     let shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     let DispatchShape::SourceClassView { .. } = shape.dispatch else { return None };
@@ -285,8 +288,11 @@ fn snapshot_lexical_generic_field(
             || original.is_static() || original.is_volatile()
             || original.receiver_role() != receiver_role
             || original.declared_type() != original.use_type()
-            || original.declared_erasure_descriptor() != "Ljava/lang/Object;"
-            || original.use_erasure_descriptor() != "Ljava/lang/Object;"
+            || !matches!(original.declared_erasure_descriptor(), "Ljava/lang/Object;"
+                | crate::native_generic_field_object::COMPARABLE_ERASURE)
+            || original.use_erasure_descriptor() != original.declared_erasure_descriptor()
+            || (original.declared_erasure_descriptor() == crate::native_generic_field_object::COMPARABLE_ERASURE
+                && !["PRIVATE", "FINAL"].iter().all(|wanted| original.modifiers().iter().any(|flag| flag == wanted)))
             || !original.can_view_as_declared_storage()
         {
             return None;
@@ -296,6 +302,10 @@ fn snapshot_lexical_generic_field(
             let Member::Field(field) = member else { return None };
             (field.original_type_use.as_ref()?.declaration() == declaration).then_some(field)
         })?;
+        if original.declared_erasure_descriptor() == crate::native_generic_field_object::COMPARABLE_ERASURE
+            && (!field.modifiers.contains(&Modifier::Private) || !field.modifiers.contains(&Modifier::Final)) {
+            return None;
+        }
         if expected_field.is_some_and(|expected| !std::ptr::eq(expected, field)) {
             return None;
         }
@@ -336,6 +346,13 @@ fn erased_factory_name(layout: &ClassViewLayout, owner: &TypeDecl) -> String {
     name
 }
 
+fn capture_carrier_variant<'a>(variant: &str, ctx: LowerCtx<'a>) -> Option<&'a TypeDecl> {
+    // Support and summary copies share a canonical declaration. Resolve that
+    // declaration before applying the batch's exact emitted ownership guard.
+    let owner = find_preferred_emitted_context_type_by_key(ctx, variant)?;
+    ctx.source_emission.contains_exact_named_declaration(owner).then_some(owner)
+}
+
 fn capture_carrier<'a>(
     owner: &TypeDecl,
     ctx: LowerCtx<'a>,
@@ -348,10 +365,11 @@ fn capture_carrier<'a>(
         return None;
     }
     variants.iter().all(|variant| {
-        let placement = source_shared_storage_placement(variant, ctx);
+        let Some(owner) = capture_carrier_variant(variant, ctx) else {
+            return false;
+        };
+        let placement = source_shared_storage_placement(&owner.name, ctx);
         placement.shared() && placement.is_implemented() && !placement.sync()
-            && find_context_type_decl_by_erased_name(ctx, variant)
-                .is_some_and(|ty| ctx.source_emission.contains_exact_named_declaration(ty))
     }).then_some((carrier_name, variants))
 }
 
@@ -451,11 +469,11 @@ pub(super) fn append(owner:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_e
             if field.modifiers.contains(&Modifier::Public) && field.modifiers.contains(&Modifier::Final) {
                 let mut arms = Vec::new();
                 for variant in variants {
-                    let emitted = find_context_type_decl_by_erased_name(ctx, variant)
+                    let emitted = capture_carrier_variant(variant, ctx)
                         .ok_or("SOURCE class capture carrier lacks its selected variant")?;
                     let field_name = physical_field_name(owner, field, emitted, ctx)
                         .ok_or("SOURCE class capture carrier lacks inherited storage for the selected field")?;
-                    let value = capture_field_read(source_shared_storage_placement(variant, ctx), "value", &field_name);
+                    let value = capture_field_read(source_shared_storage_placement(&emitted.name, ctx), "value", &field_name);
                     arms.push(format!("{carrier_name}::{variant}(value, ..) => {value},"));
                 }
                 let marker = crate::representation_lowering::source_hierarchy_type_marker_name(variants);
@@ -531,6 +549,10 @@ pub fn {erased_factory}<{bounds}>(original: {header}) -> JavaErasedValue {{
         let marker = crate::representation_lowering::source_hierarchy_type_marker_name(variants);
         let arms = variants.iter().map(|variant| {
             let reference = attach_parameterized_comparison(variant, owner, view, &params, ctx)
+                .or_else(|| {
+                    let child = capture_carrier_variant(variant, ctx)?;
+                    super::source_comparable::attach_fixed_argument_override(child, ctx)
+                })
                 .unwrap_or_else(|| "JavaErasedValue::from_unprojected_source_reference(value)".into());
             format!("{carrier}::{variant}(value, ..) => {reference},")
         }).collect::<Vec<_>>().join("\n");
@@ -764,6 +786,17 @@ pub(super) fn lower_root_erasure(
     ctx: LowerCtx<'_>,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    lower_wildcard_root_erasure(expr, env, slot, ctx, refinements)
+        .or_else(|| raw_source_fields::lower_erasure(expr, env, slot, ctx, refinements))
+}
+
+fn lower_wildcard_root_erasure(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
     if ctx.representations.world_plan().is_jvm() {
         return None;
     }
@@ -819,7 +852,8 @@ pub(super) fn lower_root_erasure(
             }
             let (carrier, variants) = capture_carrier(owner, ctx)?;
             let variant = variants.iter().find(|variant| {
-                find_context_type_decl_by_erased_name(ctx, variant) == Some(source)
+                capture_carrier_variant(variant, ctx)
+                    .is_some_and(|owner| owner.source_names == source.source_names)
             })?;
             let parent_args = crate::inherited_members::source_class_ancestor_type_arguments(
                 program, source, owner,

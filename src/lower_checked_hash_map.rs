@@ -367,6 +367,10 @@ pub(super) fn lower_tree_birth(
         (Birth::Comparator, [comparator]) => {
             let shape = tree_comparator_shape(target, ctx)?;
             let comparator = lower_expr_for_slot_with_refinements(comparator, env, Slot::Argument(shape), ctx, refinements);
+            let comparator = function_call_projection(
+                RustExpr::path(["java_tree_admit_stock_comparator"]),
+                vec![comparator, copy_key()],
+            );
             function_call_projection(RustExpr::path(["JavaCheckedTreeMap", "with_comparator"]), vec![comparator, copy_key()])
         }
         (Birth::SortedCopy, [source]) => {
@@ -443,13 +447,278 @@ fn selected_tree_collection_operation(expr: &Expr, ctx: LowerCtx<'_>) -> Option<
             continue;
         }
         match (class, original.java_name(), original.declared_erasure_descriptor()) {
-            ("java.util.Collection" | "java.util.Set", "iterator", "()Ljava/util/Iterator;") => return Some("iterator"),
+            ("java.util.Collection" | "java.util.Set" | "java.util.NavigableSet", "iterator", "()Ljava/util/Iterator;") => return Some("iterator"),
             ("java.util.Collection" | "java.util.Set", "size", "()I") => return Some("size"),
             ("java.util.Iterator", "remove", "()V") => return Some("remove_result"),
+            ("java.util.Iterator", "next", "()Ljava/lang/Object;") => return Some("next_result"),
             _ => {}
         }
     }
     None
+}
+
+pub(super) fn tree_iterator_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'_>) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    if name != "iterator" || !args.is_empty() {
+        return None;
+    }
+    let parent = physical_call_value_shape(receiver, env, ctx);
+    if parent.view != ViewShape::CheckedTreeCollection || selected_tree_collection_operation(expr, ctx) != Some("iterator") {
+        return None;
+    }
+    crate::shape_projection::retained_native_collection_cursor_shape(
+        &parent, NativeCollectionMethod::Iterator, ctx.facts, ctx.representations,
+    )
+}
+
+pub(super) fn tree_cursor_next_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else {
+        return None;
+    };
+    if name != "next" || !args.is_empty() {
+        return None;
+    }
+    let parent = physical_call_value_shape(receiver, env, ctx);
+    if parent.view != ViewShape::CheckedTreeIterator
+        || selected_tree_collection_operation(expr, ctx) != Some("next_result")
+    {
+        return None;
+    }
+    tree_cursor_child(&parent, ctx)
+}
+
+fn tree_cursor_child(parent: &RustSlotShape, ctx: LowerCtx<'_>) -> Option<RustSlotShape> {
+    let mut child = native_collection_child_result_shape(parent, 0, ctx)?;
+    child.ownership = OwnershipShape::Owned;
+    child.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    Some(child)
+}
+
+pub(super) fn tree_object_value_codec(shape: &RustSlotShape, ctx: LowerCtx<'_>) -> Option<String> {
+    if shape.view != ViewShape::CheckedTreeMap {
+        return None;
+    }
+    let mut value = native_collection_child_result_shape(shape, 1, ctx)?;
+    value.ownership = OwnershipShape::Owned;
+    let JavaType::Named { name, args } = value.optional_element_type()? else { return None; };
+    let owner = find_context_type_decl_by_erased_name(ctx, &name)?;
+    if args.is_empty() || owner.type_params.len() != args.len()
+        || !ctx.source_emission.contains_exact_named_declaration(owner)
+    {
+        return None;
+    }
+    let physical = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &value, ctx.facts, ctx.representations,
+    ));
+    let source = rust_use_name_for_source_type(owner);
+    let source = source.split('<').next()?;
+    let factory = generic_source_object::factory_name(owner, ctx.support_local_type_program);
+    Some(format!("|slot: &{physical}| slot.as_ref().map(|value| {source}::{factory}(std::clone::Clone::clone(value)))"))
+}
+
+fn owned_tree_object_receiver(
+    expr: &Expr,
+    shape: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let value = materialize_current_self_handle_shared_field_receiver(expr, value, env, ctx);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let value = if shape.optional_element_type().is_some() {
+        unwrap_required_java_value(value, ctx)
+    } else {
+        value
+    };
+    let name = env.fresh_local_name("__java_checked_object_map");
+    RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&name, apply_clone_projection(force_shared_borrow_projection(value)))],
+        tail: Some(Box::new(RustExpr::Var(name))),
+    }
+}
+
+pub(super) fn lower_tree_hash_argument(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let shape = physical_call_value_shape(expr, env, ctx);
+    let codec = tree_object_value_codec(&shape, ctx)?;
+    let receiver = owned_tree_object_receiver(expr, &shape, env, ctx, refinements);
+    let header = receiver_method_call_projection_exact(receiver, "erased_object_hash_header", vec![RustExpr::raw_leaf(codec)]);
+    Some(option_some_projection(header))
+}
+
+pub(super) fn lower_tree_object_call(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    use crate::original_java_authority::{InvocationMode, ReceiverRole};
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    if !matches!(name.as_str(), "equals" | "toString" | "to_string") || ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    let selection = original_platform_call::selected(expr, ctx)?;
+    if selection.target_binary_owner() != "java.lang.Object"
+        || selection.target_module() != "java.base" || selection.target_origin() != "CLASS"
+        || selection.invocation_mode() != InvocationMode::Virtual || selection.receiver_role() != ReceiverRole::Expression
+        || selection.declared_varargs()
+    {
+        return None;
+    }
+    let (result, shape) = match (name.as_str(), args.as_slice(), selection.declared_erasure_descriptor()) {
+        ("equals", [other], "(Ljava/lang/Object;)Z") => {
+            let shape = physical_call_value_shape(other, env, ctx);
+            let codec = tree_object_value_codec(&shape, ctx)?;
+            let receiver = raw_source_fields::lower_checked_map_view(receiver, env, ctx, refinements)?;
+            let other = owned_tree_object_receiver(other, &shape, env, ctx, refinements);
+            let other = receiver_method_call_projection_exact(other, "retained_object_view", vec![RustExpr::raw_leaf(codec)]);
+            let result = crate::coercion::staged_instance_call_projection(receiver, vec![other], |receiver, mut args| {
+                let other = receiver_method_call_projection_exact(args.remove(0), "as_ref", vec![]);
+                receiver_method_call_projection_exact(receiver, "equals_result", vec![other])
+            });
+            (result, value_shape(JavaType::Primitive(PrimitiveType::Boolean)))
+        }
+        ("toString" | "to_string", [], "()Ljava/lang/String;") => {
+            let prepared = ctx.prepared_original_types?;
+            let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+            let applies = [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+                prepared.constructor_body_scope(program).ok().flatten().is_some_and(|scope| {
+                    ctx.facts.native_checked_tree_map_fields.object_to_string_site(owner, expr, &scope, ctx.facts)
+                })
+            });
+            if !applies { return None; }
+            let shape = physical_call_value_shape(receiver, env, ctx);
+            let codec = tree_object_value_codec(&shape, ctx)?;
+            let receiver = owned_tree_object_receiver(receiver, &shape, env, ctx, refinements);
+            let result = receiver_method_call_projection_exact(receiver, "object_map_to_string_result", vec![RustExpr::raw_leaf(codec)]);
+            (result, value_shape(JavaType::String))
+        }
+        _ => return None,
+    };
+    let result = apply_result_value_policy_from_ctx(result, ctx);
+    Some((RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(shape.clone()), result), shape))
+}
+
+pub(super) fn lower_key_set_equals(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    use crate::original_java_authority::{InvocationMode, ReceiverRole};
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    if name != "equals" || ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    let [argument] = args.as_slice() else { return None; };
+    let left = physical_call_value_shape(receiver, env, ctx);
+    let right = physical_call_value_shape(argument, env, ctx);
+    let key_shape = |shape: &RustSlotShape| {
+        if shape.view != ViewShape::CheckedTreeCollection {
+            return None;
+        }
+        let JavaType::Named { name, args } = crate::types::without_nullable(shape.nominal_java_type()) else {
+            return None;
+        };
+        let [key] = args.as_slice() else { return None; };
+        matches!(name.as_str(), "java.util.Set" | "Set" | "java.util.NavigableSet" | "NavigableSet")
+            .then(|| key.clone())
+    };
+    if key_shape(&left)? != key_shape(&right)? {
+        return None;
+    }
+    let call = original_platform_call::selected(expr, ctx)?;
+    if call.target_binary_owner() != "java.util.Set" || call.target_module() != "java.base"
+        || call.target_origin() != "CLASS" || call.invocation_mode() != InvocationMode::Interface
+        || call.receiver_role() != ReceiverRole::Expression || call.declared_varargs()
+        || call.declared_erasure_descriptor() != "(Ljava/lang/Object;)Z"
+        || call.instantiated_descriptor() != "(Ljava/lang/Object;)Z"
+        || !crate::native_operation_backend::default_member("java.util.Set", "equals", 1, &[], ctx.facts)
+    {
+        return None;
+    }
+    let (left, left_shape) = lower_native_comparison_operand(receiver, &left, env, ctx, refinements)?;
+    let (right, right_shape) = lower_native_comparison_operand(argument, &right, env, ctx, refinements)?;
+    if rust_type_for_slot_with_facts_and_representations(&left_shape, ctx.facts, ctx.representations)
+        != rust_type_for_slot_with_facts_and_representations(&right_shape, ctx.facts, ctx.representations)
+    {
+        return None;
+    }
+    let value = crate::coercion::staged_instance_call_projection(left, vec![right], |left, args| {
+        let right = receiver_method_call_projection_exact(args.into_iter().next().unwrap(), "as_ref", vec![]);
+        RustExpr::Block {
+            stmts: vec![ordered_assignment_let_stmt("__java_checked_set", unwrap_required_java_value(left, ctx))],
+            tail: Some(Box::new(RustExpr::Match {
+                expr: Box::new(right),
+                arms: vec![
+                    crate::rust_ir::RustMatchArm {
+                        pattern: "Some(__java_other_set)".into(),
+                        body: apply_result_value_policy_from_ctx(receiver_method_call_projection_exact(
+                            RustExpr::Var("__java_checked_set".into()), "key_set_equals_result",
+                            vec![RustExpr::Var("__java_other_set".into())],
+                        ), ctx),
+                    },
+                    crate::rust_ir::RustMatchArm { pattern: "None".into(), body: RustExpr::Literal("false".into()) },
+                ],
+            })),
+        }
+    });
+    let bool_shape = value_shape(JavaType::Primitive(PrimitiveType::Boolean));
+    Some((RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(bool_shape.clone()), value), bool_shape))
+}
+
+pub(super) fn lower_values_find_first(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    if !matches!(expr, Expr::Call { name, args, .. } if name == "findFirst" && args.is_empty()) {
+        return None;
+    }
+    let prepared = ctx.prepared_original_types?;
+    let lexical = ctx.inherited_method_declaring_type.map(|owner| owner.name.as_str()).or(ctx.current_type)?;
+    let owner = find_context_type_decl_by_erased_name(ctx, lexical)?;
+    let selected = [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
+        let scope = prepared.constructor_body_scope(program).ok().flatten()?;
+        ctx.facts.native_checked_tree_map_fields.values_find_first(owner, expr, &scope, ctx.facts)
+    })?;
+    let Expr::Lambda { params, body, .. } = selected.predicate else { return None; };
+    let parent = physical_call_value_shape(selected.view, env, ctx);
+    if parent.view != ViewShape::CheckedTreeCollection || parent.native_allocation.sync() {
+        return None;
+    }
+    let mut child = native_collection_child_result_shape(&parent, 0, ctx)?;
+    child.ownership = OwnershipShape::Owned;
+    child.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let view = lower_expr_with_refinements(selected.view, env, ctx, refinements);
+    let view = apply_result_propagation_policy_from_ctx(view, selected.view, env, ctx);
+    let view = if parent.optional_element_type().is_some() {
+        unwrap_required_java_value(view, ctx)
+    } else {
+        view
+    };
+    let cursor = receiver_method_call_projection_exact(view, "sequential_values_spliterator", vec![]);
+    let predicate = lower_callback_lambda_expr_with_shapes(params, body, env, ctx,
+        Some(&RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean))),
+        true, Some(std::slice::from_ref(&child)));
+    let select = if child.optional_element_type().is_some() {
+        RustExpr::raw_leaf("|item| item.ok_or_else(|| JavaException::from_constructor(\"NullPointerException\", None, None))")
+    } else {
+        RustExpr::path(["Ok"])
+    };
+    let find = receiver_method_call_projection_exact(cursor, "find_first_filter_result", vec![predicate, select]);
+    let result = crate::stream::stream_find_first_result_shape(child);
+    let value = apply_result_value_policy_from_ctx(find, ctx);
+    let need = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap);
+    Some((need.preserve(value), result))
 }
 
 pub(super) fn lower(
@@ -458,8 +727,23 @@ pub(super) fn lower(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    if let Some(value) = lower_tree_object_call(expr, env, ctx, refinements) {
+        return Some(value);
+    }
+    if let Some(value) = lower_key_set_equals(expr, env, ctx, refinements) {
+        return Some(value);
+    }
+    if let Some(value) = lower_values_find_first(expr, env, ctx, refinements) {
+        return Some(value);
+    }
     if let Some(tree) = lower_sorted_keys(expr, env, ctx, refinements) {
         return Some(tree);
+    }
+    if let Some(consumed) = lower_tree_endpoint_value_consumer(expr, env, ctx, refinements) {
+        return Some(consumed);
+    }
+    if let Some(entry_value) = lower_tree_endpoint_entry_value(expr, env, ctx, refinements) {
+        return Some(entry_value);
     }
     if let Some((parent, method, handle)) = inherited_stock_receiver(expr, ctx) {
         let Expr::Call { args, .. } = expr else { return None; };
@@ -477,6 +761,19 @@ pub(super) fn lower(
     };
     let parent = physical_call_value_shape(receiver, env, ctx);
     if parent.view == ViewShape::CheckedTreeCollection {
+        if ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+            .is_some_and(|owner| ctx.facts.native_checked_tree_map_fields.key_snapshot(owner, expr, ctx.facts))
+            && !parent.native_allocation.sync()
+        {
+            let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+            let value = apply_result_propagation_policy_from_ctx(value, receiver, env, ctx);
+            let value = if parent.optional_element_type().is_some() {
+                unwrap_required_java_value(value, ctx)
+            } else {
+                value
+            };
+            return Some(retained_map_key_array::lower_checked_tree_snapshot(value, ctx));
+        }
         let Some(endpoint) = selected_tree_collection_operation(expr, ctx) else {
             return Some((crate::unsupported::compile_error_expr(
                 "checked TreeMap collection lacks a selected native operation",
@@ -496,14 +793,18 @@ pub(super) fn lower(
         };
         return Some((lower_tree_collection_receiver(receiver, &parent, endpoint, env, ctx, refinements), shape));
     }
-    if parent.view == ViewShape::CheckedTreeIterator
-        && matches!(name.as_str(), "remove")
-    {
-        if selected_tree_collection_operation(expr, ctx) != Some("remove_result") {
+    if parent.view == ViewShape::CheckedTreeIterator && matches!(name.as_str(), "next" | "remove") {
+        let endpoint = if name == "next" { "next_result" } else { "remove_result" };
+        if selected_tree_collection_operation(expr, ctx) != Some(endpoint) {
             return Some((crate::unsupported::compile_error_expr(
-                "checked TreeMap cursor lacks a selected native removal",
+                "checked TreeMap cursor lacks a selected native operation",
             ), parent));
         }
+        let shape = if endpoint == "next_result" {
+            tree_cursor_child(&parent, ctx)?
+        } else {
+            RustSlotShape::for_storage(JavaType::Void)
+        };
         let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
         let value = apply_result_propagation_policy_from_ctx(value, receiver, env, ctx);
         let value = if parent.optional_element_type().is_some() {
@@ -514,9 +815,9 @@ pub(super) fn lower(
         // Clone the cursor header. The JavaIterator state and its removal
         // position are shared, so the mutable Rust receiver is a short loan.
         let cursor = apply_clone_projection(force_shared_borrow_projection(value));
-        let result = receiver_method_call_projection_exact(cursor, "remove_result", vec![]);
-        return Some((apply_result_value_policy_from_ctx(result, ctx),
-            RustSlotShape::for_storage(JavaType::Void)));
+        let result = receiver_method_call_projection_exact(cursor, endpoint, vec![]);
+        let result = apply_result_value_policy_from_ctx(result, ctx);
+        return Some((RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(shape.clone()), result), shape));
     }
     if !matches!(parent.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeMap) {
         return None;
@@ -565,7 +866,7 @@ pub(super) fn lower(
                 return Some((receiver_method_call_projection_exact(value, "comparator", vec![]),
                     tree_comparator_shape(&parent, ctx)?));
             }
-            Some(operation @ (Operation::KeySet | Operation::Values)) => {
+            Some(operation @ (Operation::KeySet | Operation::DescendingKeySet | Operation::Values)) => {
                 let shape = crate::shape_projection::checked_tree_collection_shape(
                     &parent, operation, ctx.facts, ctx.representations,
                 )?;
@@ -579,12 +880,15 @@ pub(super) fn lower(
                 };
                 let endpoint = match operation {
                     Operation::KeySet => "keys_collection",
+                    Operation::DescendingKeySet => "descending_keys_collection",
                     Operation::Values => "values_collection",
                     _ => unreachable!(),
                 };
                 return Some((receiver_method_call_projection_exact(value, endpoint, vec![]), shape));
             }
-            None => return refuse("checked TreeMap lacks a selected native operation"),
+            Some(Operation::FirstEntry | Operation::LastEntry) | None => {
+                return refuse("checked TreeMap lacks a selected native operation");
+            }
         }
     } else {
         let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method, .. }) =
@@ -620,6 +924,158 @@ pub(super) fn lower(
         )
     };
     lower_operation(expr, args, parent, method, receiver_value, env, ctx, refinements)
+}
+
+fn tree_endpoint_entry_value_plan<'a>(
+    expr: &'a Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<(&'a Expr, RustSlotShape, RustSlotShape, crate::native_checked_tree_map_field::Operation)> {
+    let Expr::Call { name, args, .. } = expr else { return None; };
+    if !args.is_empty() || !matches!(name.as_str(), "getValue" | "get_value") {
+        return None;
+    }
+    let lexical = ctx.inherited_method_declaring_type.map(|owner| owner.name.as_str()).or(ctx.current_type)?;
+    let owner = find_context_type_decl_by_erased_name(ctx, lexical)?;
+    let selected = original_platform_call::selected(expr, ctx)?;
+    let (map, operation) = ctx.facts.native_checked_tree_map_fields
+        .endpoint_value_call(owner, expr, selected, ctx.facts)?;
+    let parent = physical_call_value_shape(map, env, ctx);
+    if parent.view != ViewShape::CheckedTreeMap {
+        return None;
+    }
+    let mut value = native_collection_child_result_shape(&parent, 1, ctx)?;
+    value.ownership = OwnershipShape::Owned;
+    value.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    Some((map, parent, value, operation))
+}
+
+pub(super) fn tree_endpoint_entry_value_shape(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<RustSlotShape> {
+    tree_endpoint_entry_value_plan(expr, env, ctx).map(|(_, _, shape, _)| shape)
+}
+
+fn lower_tree_endpoint_entry_value(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    use crate::native_checked_tree_map_field::Operation;
+    let (map, parent, shape, operation) = tree_endpoint_entry_value_plan(expr, env, ctx)?;
+    let (endpoint, java_endpoint) = match operation {
+        Operation::FirstEntry => ("first_entry_snapshot", "firstEntry"),
+        Operation::LastEntry => ("last_entry_snapshot", "lastEntry"),
+        _ => return None,
+    };
+    let map_value = lower_expr_with_refinements(map, env, ctx, refinements);
+    let map_value = materialize_current_self_handle_shared_field_receiver(map, map_value, env, ctx);
+    let map_value = apply_result_propagation_policy_from_ctx(map_value, map, env, ctx);
+    let map_value = if parent.optional_element_type().is_some() {
+        unwrap_required_java_value(map_value, ctx)
+    } else {
+        map_value
+    };
+    let snapshot = receiver_method_call_projection_exact(map_value, endpoint, vec![]);
+    let message = format!(
+        "Cannot invoke \"java.util.Map$Entry.getValue()\" because the return value of \"java.util.NavigableMap.{java_endpoint}()\" is null",
+    );
+    let checked = receiver_method_call_projection_exact(snapshot, "ok_or_else", vec![RustExpr::Closure {
+        is_move: false, params: Vec::new(), return_type: None,
+        body: RustClosureBody::Expr(Box::new(crate::exception_lowering::new_exception_expr(
+            "NullPointerException", rust_string_literal_projection(&message),
+        ))),
+    }]);
+    let value = field_projection(apply_result_value_policy_from_ctx(checked, ctx), "1");
+    let need = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap);
+    Some((need.preserve(value), shape))
+}
+
+/// The lightweight resolver can erase Map.Entry.getValue to Object while
+/// javac selected a virtual source method. Stage the actual value slot and
+/// send the authenticated consumer through ordinary source call lowering.
+fn lower_tree_endpoint_value_consumer(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Call { receiver: Some(value), name, args, type_args, origin, .. } = expr else { return None; };
+    if !args.is_empty() || !type_args.is_empty() { return None; }
+    let (_, _, mut receiver, _) = tree_endpoint_entry_value_plan(value, env, ctx)?;
+    let selected = original_platform_call::selected(expr, ctx)?;
+    if selected.target_origin() != "SOURCE_DECLARED" || selected.java_name() != name
+        || selected.invocation_mode() != InvocationMode::Virtual
+        || selected.receiver_role() != ReceiverRole::Expression
+        || selected.declared_erasure_descriptor() != "()D" || selected.declared_varargs()
+        || !selected.argument_descriptors().is_empty()
+    {
+        return None;
+    }
+    let required = crate::types::without_nullable(&receiver.java_ty).clone();
+    let JavaType::Named { name: receiver_name, .. } = &required else { return None; };
+    let owner = find_context_type_decl_by_erased_name(ctx, receiver_name)?;
+    let names = owner.source_names.as_ref()?;
+    if names.original_declaration.as_ref() != selected.target_source_owner()
+        || names.binary != selected.target_binary_owner()
+        || !ctx.source_emission.contains_declaration(owner)
+    {
+        return None;
+    }
+    let target = selected.target_source_declaration()?;
+    let mut methods = owner.members.iter().filter_map(|member| {
+        let Member::Method(method) = member else { return None; };
+        (method.original_type_context.as_ref()?.named_declaration_at(method.span, "method_declaration")? == target)
+            .then_some(method)
+    });
+    let method = methods.next()?;
+    if methods.next().is_some() || !method.params.is_empty()
+        || method.return_type != JavaType::Primitive(PrimitiveType::Double)
+        || ctx.signatures.method_signature(owner, method).is_none()
+    {
+        return None;
+    }
+    let (mut value, _) = lower_tree_endpoint_entry_value(value, env, ctx, refinements)?;
+    if receiver.optional_element_type().is_some() {
+        let message = format!(
+            "Cannot invoke \"{}.{}()\" because the return value of \"java.util.Map$Entry.getValue()\" is null",
+            names.binary, name,
+        );
+        let checked = receiver_method_call_projection_exact(value, "ok_or_else", vec![RustExpr::Closure {
+            is_move: false, params: Vec::new(), return_type: None,
+            body: RustClosureBody::Expr(Box::new(crate::exception_lowering::new_exception_expr(
+                "NullPointerException", rust_string_literal_projection(&message),
+            ))),
+        }]);
+        value = apply_result_value_policy_from_ctx(checked, ctx);
+        receiver.java_ty = required;
+    }
+    let mut staged = env.clone();
+    let local = staged.fresh_local_name("__java_checked_tree_entry_value");
+    staged.insert_local_shape(local.clone(), receiver);
+    let source_call = Expr::Call {
+        receiver: Some(Box::new(Expr::Var(local.clone(), Default::default()))),
+        name: name.clone(), args: Vec::new(), type_args: Vec::new(), origin: origin.clone(),
+        resolved: Some(ResolvedCall {
+            invocation: None,
+            declaring_type: owner.name.clone(),
+            rust_name: crate::java_signature::source_method_rust_name(method),
+            kind: CallKind::Instance,
+            type_args: Vec::new(),
+            return_type: method.return_type.clone(),
+            arg_target_types: Vec::new(),
+            arg_coercions: Vec::new(),
+        }),
+    };
+    let result = value_shape(method.return_type.clone());
+    let body = lower_expr_for_slot_with_refinements(&source_call, &staged, Slot::Return(result.clone()), ctx, refinements);
+    Some((RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&local, value)],
+        tail: Some(Box::new(body)),
+    }, result))
 }
 
 fn inherited_stock_receiver(
@@ -691,6 +1147,19 @@ fn lower_operation(
         let argument_name = env.fresh_local_name(&format!("__java_checked_map_arg_{index}"));
         if index == 0 {
             let actual = physical_call_value_shape(argument, env, ctx);
+            let snapshot_removal = parent.view == ViewShape::CheckedTreeMap
+                && method == NativeCollectionMethod::MapRemove
+                && ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+                    .is_some_and(|owner| ctx.facts.native_checked_tree_map_fields.removes_snapshot_key(owner, expr, ctx.facts));
+            if snapshot_removal {
+                let Some(value) = object_query_header(argument, &actual, env, ctx) else {
+                    return refuse("checked TreeMap snapshot-key removal requires its original Object header");
+                };
+                endpoint = "remove_snapshot_key_result";
+                statements.push(ordered_assignment_let_stmt(&argument_name, value));
+                lowered.push(force_shared_borrow_projection(RustExpr::Var(argument_name)));
+                continue;
+            }
             let null_literal = crate::types::is_null_reference_expression(argument);
             let same_domain = crate::types::without_nullable(&actual.java_ty)
                 == crate::types::without_nullable(&stored.java_ty)
@@ -701,6 +1170,23 @@ fn lower_operation(
             if !(same_domain && (!actual_may_be_null || stored_may_be_null)
                 || null_literal && stored_may_be_null)
             {
+                if parent.view == ViewShape::CheckedTreeMap && matches!(
+                    method,
+                    NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
+                        | NativeCollectionMethod::MapRemove
+                ) && let Some(value) = object_query_header(argument, &actual, env, ctx)
+                {
+                    endpoint = match method {
+                        NativeCollectionMethod::MapGet => "get_original_key_result",
+                        NativeCollectionMethod::MapRemove => "remove_original_key_result",
+                        _ => "contains_original_key_result",
+                    };
+                    statements.push(ordered_assignment_let_stmt(&argument_name, value));
+                    lowered.push(receiver_method_call_projection_exact(
+                        RustExpr::Var(argument_name), "as_ref", vec![],
+                    ));
+                    continue;
+                }
                 if parent.view == ViewShape::CheckedHashMap && matches!(
                     method,
                     NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
@@ -885,9 +1371,8 @@ fn object_query_header(
     }
     let canonical = crate::erased_reference_storage::canonical_header_slot(actual, ctx.facts);
     if native_object_erasure_uses_default_backend(&actual.java_ty, ctx) && !canonical {
-        // A legacy Object ABI can retain a complete header inside its
-        // transport. Borrow only that header, with no reinterpretation
-        // as a stored key and no new allocation identity.
+        // A legacy Object ABI can transport either the complete header or a
+        // typed original reference. Recover the same allocation for lookup.
         let value = lower_argument_for_explicit_slot(
             argument,
             env,
@@ -895,9 +1380,9 @@ fn object_query_header(
             ctx,
         );
         let value = emit::emit_expr(&value);
-        let borrow = "java_erased_reference_header_from_transport(JavaErasedObjectBorrow::java_erased_object_borrow";
+        let borrow = "java_original_reference_header_from_object(JavaErasedObjectBorrow::java_erased_object_borrow";
         let missing =
-            ".expect(\"unsupported checked Java HashMap query: missing original Object header\")";
+            ".expect(\"unsupported checked Java map query: missing original Object header\")";
         return Some(RustExpr::raw_leaf(
             if actual.optional_element_type().is_some() {
                 format!("({value}).as_ref().map(|value| {borrow}(value)){missing})")

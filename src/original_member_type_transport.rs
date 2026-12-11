@@ -215,11 +215,18 @@ pub(super) fn capture(
                     continue;
                 };
                 for statement in &body.statements {
-                    let Stmt::VarDecl { original_span, source_name, initializer: Some(initializer), .. } = statement else {
+                    let Stmt::VarDecl { original_span, source_name, is_final, initializer: Some(initializer), .. } = statement else {
                         continue;
                     };
                     let Some(observation) = locals.local(statement) else { continue; };
                     let relevant = match (initializer, observation.selected()) {
+                        (producer, OriginalJavaTypeSelection::Declared {
+                            binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                            enclosing: None, arguments,
+                        }) if *is_final && module == "java.base" && binary_name == "java.util.Comparator"
+                            && arguments.len() == 1 => matches!(producer, Expr::Lambda { .. })
+                                || matches!(producer, Expr::Cast { expr, .. }
+                                    if matches!(expr.as_ref(), Expr::Lambda { .. })),
                         (Expr::New { args, .. }, OriginalJavaTypeSelection::Declared {
                             origin: OriginalSelectedTypeOrigin::Source, ..
                         }) => args.is_empty(),
