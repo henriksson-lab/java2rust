@@ -36,3 +36,25 @@ rows with empty stderr at
 The oracle covers the tolerance boundary, negative and signed-zero
 tolerances, NaN, infinity, and the least positive double. The production
 crate and its dependency linkage contain no JVM backend.
+
+## GATK Trilean
+
+The same authenticated Native build emitted and compiled the one-file
+enum packet. The declaration census contains five explicit rows and
+three javac-derived rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Trilean` | Compiled source enum with the original binary name |
+| `TRUE`, `FALSE`, `UNKNOWN` | Distinct variants with original names and ordinal order |
+| `of(boolean)` | Compiled branch returns the original true or false variant |
+| Javac-derived `values()` | Executable helper returns a fresh vector in declaration order |
+| Javac-derived `valueOf(String)` | Executable case-sensitive name lookup with checked nullable input |
+| Javac-derived private constructor | Enum constant initialization is represented by the variants |
+
+Both independent Java 17 runs and the Native observer matched all eight
+rows with empty stderr at
+`22cf47fb121e7ecb7a6a9cc5588fd2bdd04f4d9fd13f5a4eaee34fec1d8efb99`.
+The oracle covers boolean conversion, declaration order, lookup identity,
+independent values arrays, and the original exceptions for unknown and
+null names.
