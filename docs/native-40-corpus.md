@@ -104,3 +104,24 @@ rows with empty stderr at
 The oracle covers reserved slots, default and zero capacity, growth,
 bounds failures, and modifying the detached array without changing the
 list.
+
+## HTSJDK CodeUtil
+
+The same authenticated Native build emitted and compiled the one-file
+packet. It also compiled a separate Java caller that passes a null
+`Consumer`. The two production method bodies matched byte for byte
+between the standalone crate and the caller build.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `CodeUtil` | Compiled source owner with its original binary name |
+| `getOrElse(T, T)` | Executable choice between retained nullable generic references |
+| `applyIfNotNull(T, Consumer<T>)` | Executable null test, fallible Consumer invocation and exception propagation |
+| Javac-derived `CodeUtil()` | Executable default constructor |
+
+Both independent Java 17 runs and the Native observer matched all six
+rows with empty stderr at
+`704087c72468b0990b1dc8a3156eb72dcb2911b32d8c3cbd1ccaf8bd60f7dc79`.
+The oracle covers reference identity, mutation through a Consumer,
+skipped consumers for null input, a null Consumer on non-null input,
+and propagation of a callback exception.
