@@ -800,6 +800,842 @@
       "java_release": 17,
       "source_pin": "git-blobs",
       "scope": "Appending values, removal, key iteration order contract and aliasing of existing list instances."
+    },
+    {
+      "id": "jts-number-util",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/NumberUtil.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/NumberUtil.java": "e3a908e89ab4e476f1c456c8f74cefc54e31d4235dc560b9f018c70ba25b0887"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Tolerance boundary, signed zero, finite mismatch and NaN result."
+    },
+    {
+      "id": "gatk-trilean",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/Trilean.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/Trilean.java": "234da32a7499b0e26bf77bc34b1b3ce6726ecab30433feedbdac91a44760ab2d"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Boolean conversion, enum name/ordinal/values order including UNKNOWN."
+    },
+    {
+      "id": "exp4j-array-stack",
+      "checkout": ".tmp/corpus-sweep-candidates/exp4j-0.4.8",
+      "repository": "https://github.com/fasseg/exp4j.git",
+      "commit": "b7a41d00ada678d198ef6d7eff4b7208e9375420",
+      "source_files": [
+        "src/main/java/net/objecthunter/exp4j/ArrayStack.java"
+      ],
+      "source_sha256": {
+        "src/main/java/net/objecthunter/exp4j/ArrayStack.java": "5234324e761b50a37fedaaf6117f38a5fc4d54a10ec1cf3e0232b329679f3fa5"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "LIFO order, growth, size, signed zero, NaN and documented exceptions."
+    },
+    {
+      "id": "jts-int-array-list",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/IntArrayList.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/IntArrayList.java": "b65a136ea51ff305f8b47b9e1878c7680e683963cad921f8caf2c45fd81bc367"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Growth and bulk copies preserve element order and detached output, including empty and negative values."
+    },
+    {
+      "id": "htsjdk-code-util",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/CodeUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/CodeUtil.java": "f02fbea366f4fcb6fc2f62dc4f915a62d1015da178b60994b77794dc4ad17b1e"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Null fallback including both-null, selected identity, null-gated Consumer and thrown callback."
+    },
+    {
+      "id": "exp4j-validation-result",
+      "checkout": ".tmp/corpus-sweep-candidates/exp4j-0.4.8",
+      "repository": "https://github.com/fasseg/exp4j.git",
+      "commit": "b7a41d00ada678d198ef6d7eff4b7208e9375420",
+      "source_files": [
+        "src/main/java/net/objecthunter/exp4j/ValidationResult.java"
+      ],
+      "source_sha256": {
+        "src/main/java/net/objecthunter/exp4j/ValidationResult.java": "bbb3257ae1690e961db18ed20e0b8396281a95525b0a8eda3599049309f1efd2"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Errors list aliasing, null errors and static result identity."
+    },
+    {
+      "id": "jts-bintree-interval",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/index/bintree/Interval.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/index/bintree/Interval.java": "45b0f3b70356b96e99b127cb194879b72600e222d562e2d3aaf3c557ca2494e6"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Normalize constructor endpoints, copy, expand, overlap, containment and boundary touch."
+    },
+    {
+      "id": "htsjdk-tribble-math-utils",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/tribble/util/MathUtils.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/tribble/util/MathUtils.java": "8a8d78df6a3f803b115fabfa60ddafc98f376e1a4a10ba52d5097d882f199e8e"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "RunningStat nested owner, empty/single/incremental sample mean and variance, clear and reuse. Use exact representable results."
+    },
+    {
+      "id": "exp4j-value-tokens",
+      "checkout": ".tmp/corpus-sweep-candidates/exp4j-0.4.8",
+      "repository": "https://github.com/fasseg/exp4j.git",
+      "commit": "b7a41d00ada678d198ef6d7eff4b7208e9375420",
+      "source_files": [
+        "src/main/java/net/objecthunter/exp4j/tokenizer/Token.java",
+        "src/main/java/net/objecthunter/exp4j/tokenizer/NumberToken.java",
+        "src/main/java/net/objecthunter/exp4j/tokenizer/VariableToken.java"
+      ],
+      "source_sha256": {
+        "src/main/java/net/objecthunter/exp4j/tokenizer/Token.java": "02e79aa540c8ba2015fa7eba14e5826c43c8914cd1c22a9314980945c435659b",
+        "src/main/java/net/objecthunter/exp4j/tokenizer/NumberToken.java": "29fb63927afbd8b5d7183d6bc32f49690ac6fff10e279fb3a9f617a2bbf27d48",
+        "src/main/java/net/objecthunter/exp4j/tokenizer/VariableToken.java": "a09998c57bc4216ca5cd9af04238973a79a01adf79e74bbf057357026fda4166"
+      },
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Token tags, number slice parsing, signed zero and constructor errors."
+    },
+    {
+      "id": "jts-geometry-dimension-location",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/geom/Dimension.java",
+        "modules/core/src/main/java/org/locationtech/jts/geom/Location.java",
+        "modules/core/src/main/java/org/locationtech/jts/geom/Position.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/geom/Dimension.java": "a02d61969ded7f7ae4f8dd2e6bfde3a467d93fc70561c973186b2d8a76c1b75e",
+        "modules/core/src/main/java/org/locationtech/jts/geom/Location.java": "fb7b24c63b31e88830f4297cfb35920fa7e49d3852884b35080911c773f4aa94",
+        "modules/core/src/main/java/org/locationtech/jts/geom/Position.java": "fa9badf493fe665ad3bfb9c08d43f06a02cb7976c272bdb74149f3cc8ff191d3"
+      },
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Dimension symbol normalization and rejection, Location display, and Position opposite."
+    },
+    {
+      "id": "htsjdk-iterable-adapter",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/IterableAdapter.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/IterableAdapter.java": "0d1a9b4ab94191786aef77adea22a3d56ef73956d77ebe73be9a617b3009e8a0"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "One-use iterator identity, consumption, ConcurrentModificationException on second request."
+    },
+    {
+      "id": "exp4j-builtin-functions",
+      "checkout": ".tmp/corpus-sweep-candidates/exp4j-0.4.8",
+      "repository": "https://github.com/fasseg/exp4j.git",
+      "commit": "b7a41d00ada678d198ef6d7eff4b7208e9375420",
+      "source_files": [
+        "src/main/java/net/objecthunter/exp4j/function/Function.java",
+        "src/main/java/net/objecthunter/exp4j/function/Functions.java"
+      ],
+      "source_sha256": {
+        "src/main/java/net/objecthunter/exp4j/function/Function.java": "85bb7c9fdd55c08b47aecd3a7432055641902f40de3029cb6172c6b57a4cf78c",
+        "src/main/java/net/objecthunter/exp4j/function/Functions.java": "7b3c0fb4635aefc3a03f04f2c87f4f7733ce9f51d98a6eae6b9acb8950b83070"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Named singleton lookup, abstract varargs dispatch, name checks and representative exact-valued operations."
+    },
+    {
+      "id": "jts-matrix",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/math/Matrix.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/math/Matrix.java": "693be44b1755d5f55077e1c67fcd0d3d5a51b58a80a7355a4b47483373252220"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "In-place Gaussian elimination, row pivot swaps, singular null, and exact small systems."
+    },
+    {
+      "id": "htsjdk-iterables",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Iterables.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Iterables.java": "5b9692315a58a7f4209c5e46f6ee1f7653a595ea6a76b68448368452ec6f8d52"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Both slurp overloads, order, null entry, exhaustion and iterator reuse identity."
+    },
+    {
+      "id": "exp4j-builtin-operators",
+      "checkout": ".tmp/corpus-sweep-candidates/exp4j-0.4.8",
+      "repository": "https://github.com/fasseg/exp4j.git",
+      "commit": "b7a41d00ada678d198ef6d7eff4b7208e9375420",
+      "source_files": [
+        "src/main/java/net/objecthunter/exp4j/operator/Operator.java",
+        "src/main/java/net/objecthunter/exp4j/operator/Operators.java"
+      ],
+      "source_sha256": {
+        "src/main/java/net/objecthunter/exp4j/operator/Operator.java": "a67a82a1ef8335e3994560447cbcc5e0bc01985aa72d9db657e608af5a42f8e3",
+        "src/main/java/net/objecthunter/exp4j/operator/Operators.java": "3f4ef4c4d671a6255ae3832f47a6214dab02736b9347f71613df72d26e6eb8de"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Symbols, precedence, arity, dispatch and divide/modulo errors."
+    },
+    {
+      "id": "jts-quadtree-interval-bits",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/index/quadtree/DoubleBits.java",
+        "modules/core/src/main/java/org/locationtech/jts/index/quadtree/IntervalSize.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/index/quadtree/DoubleBits.java": "a52ae5e2122ba7770ead43fa20c349b3890b407c4c7b880c8deea81c1a821117",
+        "modules/core/src/main/java/org/locationtech/jts/index/quadtree/IntervalSize.java": "df77a441096eaa84402310c2eaccf75c6280330a804bd40f8d7147c62380f3b5"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "IEEE exponent extraction and powers, width threshold, signed values, and raw bit fields."
+    },
+    {
+      "id": "htsjdk-peek-iterator",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/PeekIterator.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/PeekIterator.java": "e3c5da9d12cbc57fe02c70f3c25b70a0df7ca490d34ddf67c8a59cdfbd174ea4"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Repeated peek on ordinary/null elements, underlying iterator alias, removal and exhaustion."
+    },
+    {
+      "id": "jahmm-exponential-distribution",
+      "checkout": "../java2rust/testdata/jahmm",
+      "repository": "https://github.com/jhauffa/jahmm.git",
+      "commit": "ddbef896810f3f922bc9706a6b62d724710fd00b",
+      "source_files": [
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/ExponentialDistribution.java"
+      ],
+      "source_sha256": {
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java": "6915821dd06ab10ca9007b85bea2a4ecea8b9fed4724cb90f0fc7780773bee5e",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/ExponentialDistribution.java": "b15462f8f8b42b04818fb9ce33fd034bb80e678dc5b6da3bea1230df1eb8b64b"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Rate, density and log density at exact reproducible inputs, and invalid construction."
+    },
+    {
+      "id": "jts-assert",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/Assert.java",
+        "modules/core/src/main/java/org/locationtech/jts/util/AssertionFailedException.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/Assert.java": "68fc0350b7d47f399cb0f90b377e253a94cf7e92345356e826481dd3f6498b84",
+        "modules/core/src/main/java/org/locationtech/jts/util/AssertionFailedException.java": "63e1553377d72a5853f1bdf6ce067c6624af7baba76c1e43fd3e5162d753d7fa"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Controlled true and false, lazy value stringification and exact exception message."
+    },
+    {
+      "id": "htsjdk-iterable-once",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/IterableOnceIterator.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/IterableOnceIterator.java": "acc931cc871a0617521808b3f97efce266bd159e3d21adca021f3678f28440c2"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Compiled concrete subclass iterator identity, reentry exception, remove and default close."
+    },
+    {
+      "id": "jahmm-gaussian-distribution",
+      "checkout": "../java2rust/testdata/jahmm",
+      "repository": "https://github.com/jhauffa/jahmm.git",
+      "commit": "ddbef896810f3f922bc9706a6b62d724710fd00b",
+      "source_files": [
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/GaussianDistribution.java"
+      ],
+      "source_sha256": {
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java": "6915821dd06ab10ca9007b85bea2a4ecea8b9fed4724cb90f0fc7780773bee5e",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/GaussianDistribution.java": "dfc9cb1de422bb699ac44e93e8a261257d5e735afbcd065f3e358eaf4febff4b"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Mean, variance, representative density/log density and invalid variance."
+    },
+    {
+      "id": "jts-object-counter",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/ObjectCounter.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/ObjectCounter.java": "ee6ff2c27857a69d3826fbee42b84e3d04f311f549c58ac30d5dff29ba16b030"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Equality, duplicate counts, absence, null keys and retained alias objects."
+    },
+    {
+      "id": "htsjdk-validation-utils",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/utils/ValidationUtils.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/utils/ValidationUtils.java": "d68223cfb45a5b6949467f017e68b265809dc7a07fadc901245c424101a8c9b1"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Overloads for nonNull and nonEmpty, supplier laziness and exactly-once messages, same-reference return."
+    },
+    {
+      "id": "jahmm-log-normal-distribution",
+      "checkout": "../java2rust/testdata/jahmm",
+      "repository": "https://github.com/jhauffa/jahmm.git",
+      "commit": "ddbef896810f3f922bc9706a6b62d724710fd00b",
+      "source_files": [
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/GaussianDistribution.java",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/LogNormalDistribution.java"
+      ],
+      "source_sha256": {
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/RandomDistribution.java": "6915821dd06ab10ca9007b85bea2a4ecea8b9fed4724cb90f0fc7780773bee5e",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/GaussianDistribution.java": "dfc9cb1de422bb699ac44e93e8a261257d5e735afbcd065f3e358eaf4febff4b",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/LogNormalDistribution.java": "91e99cb42038c6b26669de2948061959f6d09c3eeda9c3689304fe4272f505c3"
+      },
+      "own_files": 3,
+      "closure_files": 3,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Log-domain and arithmetic moments, representative density and invalid variance."
+    },
+    {
+      "id": "jts-priority-queue",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/PriorityQueue.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/PriorityQueue.java": "4888599ae1c3ceed9e47b01294af4139e8d1cb1ff06da1741da1b9018e362ada"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Ascending extraction, duplicate priorities, callback order, alias identity and empty behavior."
+    },
+    {
+      "id": "htsjdk-runtime-script-exception",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/RuntimeScriptException.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/RuntimeScriptException.java": "6748b20d491a5436871d1522d6577d3971a426387e5fe5e582096ff6f6db342c"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "All four constructors, message/cause identity, Java runtime-exception subtype."
+    },
+    {
+      "id": "jahmm-poisson-distribution",
+      "checkout": "../java2rust/testdata/jahmm",
+      "repository": "https://github.com/jhauffa/jahmm.git",
+      "commit": "ddbef896810f3f922bc9706a6b62d724710fd00b",
+      "source_files": [
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/DiscreteDistribution.java",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/PoissonDistribution.java"
+      ],
+      "source_sha256": {
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/DiscreteDistribution.java": "e1494c17369379f5bf7fe7d836bf7fd81f25cc96c317b1174c4102b396e12e22",
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/PoissonDistribution.java": "15c5744f018988d2e2fc0d3f76de50311e3ec98cf0ca55c32335e5c2b10edabd"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Discrete mass, log probability, mean and invalid parameters."
+    },
+    {
+      "id": "jts-item-boundable",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/index/strtree/Boundable.java",
+        "modules/core/src/main/java/org/locationtech/jts/index/strtree/ItemBoundable.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/index/strtree/Boundable.java": "9546bb8c0fa53f3d7af378aaf83989b6cc65d4a420d8e51a73b81ea161b33650",
+        "modules/core/src/main/java/org/locationtech/jts/index/strtree/ItemBoundable.java": "d8ec3d8500a16af218e43a5ef3af17fdde8ed96637d81ca7845063aace1becab"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Retain two erased Object references through interface calls with null and object identity."
+    },
+    {
+      "id": "htsjdk-stopwatch",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/StopWatch.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/StopWatch.java": "1543533bf311959bec4ea0c884db390f04455c68fda4aded7992390f14d2cba4"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Deterministic zero resets, stop/start accumulation invariants without comparing timestamps or elapsed speed."
+    },
+    {
+      "id": "jahmm-simple-matrix",
+      "checkout": "../java2rust/testdata/jahmm",
+      "repository": "https://github.com/jhauffa/jahmm.git",
+      "commit": "ddbef896810f3f922bc9706a6b62d724710fd00b",
+      "source_files": [
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/SimpleMatrix.java"
+      ],
+      "source_sha256": {
+        "src/main/java/be/ac/ulg/montefiore/run/distributions/SimpleMatrix.java": "b8fe7da5a7dbc49607bcfadeafd2993ab1a674c6817efa8648605bd692c4975a"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Matrix and vector copies, shape checks, multiplication and Cholesky reconstruction."
+    },
+    {
+      "id": "jts-collection-util",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/util/CollectionUtil.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/util/CollectionUtil.java": "de4822f77f9ec4e61a0fe803cb647ddb9c4bbaf8e75bda317d1fb9707d806e8e"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Callback transforms, select and apply preserve order, user exceptions and identity."
+    },
+    {
+      "id": "gatk-unique-id-wrapper",
+      "checkout": "../java2rust/testdata/gatk",
+      "repository": "https://github.com/broadinstitute/gatk.git",
+      "commit": "f0941754d12d5ed3e91eba449753fb0ad3b54bba",
+      "source_files": [
+        "src/main/java/org/broadinstitute/hellbender/utils/UniqueIDWrapper.java"
+      ],
+      "source_sha256": {
+        "src/main/java/org/broadinstitute/hellbender/utils/UniqueIDWrapper.java": "6dec7cec56e14ff9f91fbcc5f218b04a76d06b29fe4cedd0ec74487aaa9e5b91"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Allocation order and ID uniqueness, wrapped reference/null preservation, shared static counter across generic instantiations."
+    },
+    {
+      "id": "jts-math-util",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/math/MathUtil.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/math/MathUtil.java": "ec35fb95b9d61b61c5999d3f0d236490118faadbea1d269be20648ab60a8e539"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Numeric overloads, ceil, wrap, seeded shuffle, and quasi-random steps."
+    },
+    {
+      "id": "picard-atomic-iterator",
+      "checkout": "../java2rust/testdata/picard",
+      "repository": "https://github.com/broadinstitute/picard.git",
+      "commit": "dc7f254babaa6ebed1c1e57169465fa119c51b07",
+      "source_files": [
+        "src/main/java/picard/util/AtomicIterator.java",
+        "src/main/java/picard/util/Iterators.java"
+      ],
+      "source_sha256": {
+        "src/main/java/picard/util/AtomicIterator.java": "6a3280f8cd0c00d0db089161c5923414140f407ba4a9c041e0e66d9ff0eb52a0",
+        "src/main/java/picard/util/Iterators.java": "70d07873d390f7c76e37351a942f3e56a9d385a8eb81e40ee51df3aba876fa37"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Escaping synchronized callback across both overloads, empty/null Optional behavior and deterministic total observations."
+    },
+    {
+      "id": "jts-double-double",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/math/DD.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/math/DD.java": "a15fa71307698779201e31e3397ceb79157a56d3b6418de8e747884d3e3d7ee1"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Small compensated arithmetic, normalization and operation aliases, parsing and output."
+    },
+    {
+      "id": "htsjdk-resource-limited-map",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/ResourceLimitedMap.java",
+        "src/main/java/htsjdk/samtools/util/ResourceLimitedMapFunctor.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/ResourceLimitedMap.java": "1784cde2b5bd233295c8e04e87fd2d07a91270c199fa12bce476e987db098574",
+        "src/main/java/htsjdk/samtools/util/ResourceLimitedMapFunctor.java": "237a7ac017fa2221d69043fe3fb3c57b30f8a3cbc41662031f360796c459dc21"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "LinkedHashMap access-order eviction, create/finalize callback order, remove policy, finalizeAll order."
+    },
+    {
+      "id": "jts-array-list-visitor",
+      "checkout": "../java2rust/testdata/jts",
+      "repository": "https://github.com/locationtech/jts.git",
+      "commit": "a92aff4e7f54ea4398e55f80faf8d5ecebee4bea",
+      "source_files": [
+        "modules/core/src/main/java/org/locationtech/jts/index/ItemVisitor.java",
+        "modules/core/src/main/java/org/locationtech/jts/index/ArrayListVisitor.java"
+      ],
+      "source_sha256": {
+        "modules/core/src/main/java/org/locationtech/jts/index/ItemVisitor.java": "24952dab6b7f739265cbb780982dddeca61111c03f879480c28c7b2ebb4ef2db",
+        "modules/core/src/main/java/org/locationtech/jts/index/ArrayListVisitor.java": "046a805cee874605f7a6ec0a686744ae832de2786645eec5c72cbe0e9f3848a1"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Retained List alias, ordered duplicates, null and visitor dispatch."
+    },
+    {
+      "id": "htsjdk-collection-util",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/CollectionUtil.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/CollectionUtil.java": "b8751be58533370bb1d51b37418f5de16527210bc0d6f2fd4ddfdac29a99e8b6"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Varargs aliasing, unchecked set ordering via canonicalization, partition callbacks and inherited mutable defaulting map."
+    },
+    {
+      "id": "htsjdk-little-endian-streams",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/tribble/util/LittleEndianInputStream.java",
+        "src/main/java/htsjdk/tribble/util/LittleEndianOutputStream.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/tribble/util/LittleEndianInputStream.java": "6fbfb140f7bf71001f4749f9ad5f61e35fd86c08f8d10832cecdec1f5e9c4185",
+        "src/main/java/htsjdk/tribble/util/LittleEndianOutputStream.java": "175847bfd26bd9c3d94d637b7fb230241b13b5d1b9ba23cd7f845a8ca94cd453"
+      },
+      "own_files": 2,
+      "closure_files": 2,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Round-trip scalar and edge bytes with cross-read/write checks, EOF, NaN and signed zero where applicable."
+    },
+    {
+      "id": "htsjdk-custom-gzip-output",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/CustomGzipOutputStream.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/CustomGzipOutputStream.java": "f8b4e3e22fe1ecfdd5f2cfba148bebc41df286e553557173896bebb36ddbd596"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Both constructors, checked invalid settings, stream writes and finish, verify deterministic decompressed payload and gzip metadata."
     }
   ],
   "non_commons_reserve": [

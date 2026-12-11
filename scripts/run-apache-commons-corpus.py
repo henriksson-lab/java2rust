@@ -334,8 +334,13 @@ def main():
         require(len(expected) == 1 and sha(executable) in expected,
                 'Selected native build tool differs from authenticated producer toolchain: ' + str(executable))
     release = dict(line.split('=', 1) for line in (jdk / 'release').read_text().splitlines() if '=' in line)
-    require(release.get('JAVA_VERSION', '').strip('"').split('.')[0] == '19',
-            'This native/original compatibility profile requires an explicit pinned JDK19')
+    java_major = release.get('JAVA_VERSION', '').strip('"').split('.')[0]
+    allowed_java = {'19'}
+    if java_release == 17 and row.get('source_pin') == 'git-blobs':
+        allowed_java.add('17')
+    require(java_major in allowed_java,
+            'This native/original compatibility profile requires an explicit pinned JDK '
+            + ' or '.join(sorted(allowed_java)))
     guarded = {}
     def retain(path):
         path = Path(path).resolve()
