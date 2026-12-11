@@ -67413,7 +67413,13 @@ fn lower_args_for_call_target_impl(
         _ if external_generic_facade_target_borrows_actual_argument_shapes(target, env, ctx) => {
             lower_external_generic_facade_args_with_borrowed_actual_shapes(args, env, ctx)
         }
-        _ if external_generic_facade_target_keeps_argument_shapes(target, env, ctx) => {
+        _ if external_generic_facade_target_keeps_argument_shapes(target, env, ctx)
+            && (transitive_external_super
+                || !selected_source_instance_call(call_receiver, resolved, args.len(), ctx)) =>
+        {
+            // External facade facts can describe the same class as a
+            // co-emitted SOURCE definition. Use the actual source signature
+            // so widening to Object retains the original Java allocation.
             lower_external_generic_facade_args_with_actual_shapes(args, env, plan, ctx)
         }
         _ if matches!(plan, ArgumentLoweringPlan::Unshaped { .. }) => args

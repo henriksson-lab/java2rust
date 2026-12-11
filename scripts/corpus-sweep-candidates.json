@@ -676,26 +676,6 @@
       "scope": "Sizing and boundary behavior on practical and edge capacities."
     },
     {
-      "id": "htsjdk-histogram",
-      "checkout": "../java2rust/testdata/htsjdk",
-      "repository": "https://github.com/samtools/htsjdk.git",
-      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
-      "source_files": [
-        "src/main/java/htsjdk/samtools/util/Histogram.java"
-      ],
-      "source_sha256": {
-        "src/main/java/htsjdk/samtools/util/Histogram.java": "057d37a9a7308cbdc19392cb7e380acfcc89761e164378ed18d10d0c7c5f7e68"
-      },
-      "own_files": 1,
-      "closure_files": 1,
-      "resource_files": 0,
-      "production_dependencies": [],
-      "source_encoding": "UTF-8",
-      "java_release": 17,
-      "source_pin": "git-blobs",
-      "scope": "Generic bins and comparator ordering, weighted statistics, percentile errors, trimming, copying and independent mutation."
-    },
-    {
       "id": "htsjdk-positional-output",
       "checkout": "../java2rust/testdata/htsjdk",
       "repository": "https://github.com/samtools/htsjdk.git",
@@ -716,6 +696,26 @@
       "java_release": 17,
       "source_pin": "git-blobs",
       "scope": "Position for each write overload, exact delegated bytes, flush/close and position after a delegated failure."
+    },
+    {
+      "id": "htsjdk-histogram",
+      "checkout": "../java2rust/testdata/htsjdk",
+      "repository": "https://github.com/samtools/htsjdk.git",
+      "commit": "730f03f88154f9601adcc4d234d461464fa9f653",
+      "source_files": [
+        "src/main/java/htsjdk/samtools/util/Histogram.java"
+      ],
+      "source_sha256": {
+        "src/main/java/htsjdk/samtools/util/Histogram.java": "057d37a9a7308cbdc19392cb7e380acfcc89761e164378ed18d10d0c7c5f7e68"
+      },
+      "own_files": 1,
+      "closure_files": 1,
+      "resource_files": 0,
+      "production_dependencies": [],
+      "source_encoding": "UTF-8",
+      "java_release": 17,
+      "source_pin": "git-blobs",
+      "scope": "Generic bins and comparator ordering, weighted statistics, percentile errors, trimming, copying and independent mutation."
     },
     {
       "id": "picard-circular-byte-buffer",
