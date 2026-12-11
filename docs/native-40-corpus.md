@@ -125,3 +125,22 @@ rows with empty stderr at
 The oracle covers reference identity, mutation through a Consumer,
 skipped consumers for null input, a null Consumer on non-null input,
 and propagation of a callback exception.
+
+## exp4j ValidationResult
+
+The same authenticated Native build emitted and compiled the one-file
+packet. The declaration census contains seven explicit rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ValidationResult` | Compiled source owner with shared reference identity |
+| `valid`, `errors` | Boolean state and retained nullable list reference |
+| `ValidationResult(boolean, List<String>)` | Executable constructor retains the caller's list |
+| `isValid()`, `getErrors()` | Executable reads of the stored flag and original nullable list |
+| `SUCCESS` | Initialized static slot retains one shared source allocation |
+
+Both independent Java 17 runs and the Native observer matched all five
+rows with empty stderr at
+`5c5cd278cf40cfcffd03facbf44438d13001221e171a8f72f9af71bddf1c2510`.
+The oracle covers both directions of list mutation, null errors, and
+the identity of the static success object.
