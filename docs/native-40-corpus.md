@@ -377,3 +377,37 @@ supplied after translation as Java bytecode alone lacks a Native `apply`
 body and is unsupported. Include its source in the Native build or deploy
 a Rust implementation of `FunctionAnonymousDispatch` with the selected
 array and exception contract.
+
+## JTS Matrix
+
+The registered one-file packet contains four explicit declarations and
+one javac-derived constructor. The frozen normal producer from the exp4j
+verification compiled the exact source on its first run.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Matrix` | Compiled source owner retaining `org.locationtech.jts.math.Matrix` |
+| `swapRows(double[][], int, int)` | Checked cell-by-cell swap through the original row references, retaining completed column swaps if a later checked read throws |
+| `swapRows(double[], int, int)` | Checked swap of two cells in the original vector, with the original same-index return |
+| `solve(double[][], double[])` | Checked in-place elimination and back substitution, original overload calls and exception ordering, and a fresh solution vector or the original singular null |
+| Javac-derived `Matrix()` | Executable default constructor |
+
+The generated outer array retains optional row handles and the right-hand
+vector can share one of those rows. Compound updates read the old value and
+evaluate the right-hand operand before they take a mutable loan. The pivot
+swap leaves row identities in place and retains mutations from any completed
+columns when a later row is too short.
+
+Both independent Java 17 runs and the Native observer matched 17 rows with
+empty stderr at `ff8cb89336070cd1601215553f2a5d2ab61a76a0ee6c9dbe3dcd3cd1d9bef5a4`.
+The oracle covers single-row and larger solutions, signed zero, singularity
+after mutation, wrong dimensions, empty and missing rows, a right-hand vector
+that aliases a row, duplicate row references, a partially completed ragged
+pivot, and the independence of solution allocations across calls.
+
+A two-file variant adds an authored Java caller with explicit null matrix
+and vector arguments. The Native observer matched all five Java 17 rows with
+empty stderr at `ab2505169756b3dca976446d26861fc61667a89b57f62ac50d0b37688dbee615`.
+That replay checks the original null-pointer messages and which argument
+fails first when both are null. It also checks that the supplied non-null
+array is unchanged after each failing call.
