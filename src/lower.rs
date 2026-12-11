@@ -53800,14 +53800,23 @@ fn capture_source_field_assignment_place(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<CapturedAssignmentPlace> {
-    fn required_source_type(ty: &JavaType) -> Option<(&str, bool)> {
+    fn required_source_type(ty: &JavaType) -> Option<(&str, &[JavaType], bool)> {
         let (ty, nullable) = match ty {
             JavaType::Nullable(inner) => (inner.as_ref(), true),
             _ => (ty, false),
         };
         match ty {
-            JavaType::Named { name, args } if args.is_empty() => Some((name, nullable)),
+            JavaType::Named { name, args } => Some((name, args, nullable)),
             _ => None,
+        }
+    }
+    fn exact_generic_argument(ty: &JavaType, ctx: LowerCtx) -> bool {
+        match ty {
+            JavaType::Named { args, .. } => args.iter().all(|arg| exact_generic_argument(arg, ctx)),
+            JavaType::Array(inner) | JavaType::Nullable(inner) => exact_generic_argument(inner, ctx),
+            JavaType::String | JavaType::Primitive(_) => true,
+            JavaType::Unknown(_) => native_bulk_copy_type_is_parameter(ty, ctx),
+            JavaType::Void | JavaType::Wildcard(_) | JavaType::Intersection(_) => false,
         }
     }
     fn strict_required(ty: &JavaType) -> Option<&JavaType> {
@@ -53882,7 +53891,7 @@ fn capture_source_field_assignment_place(
         return None;
     }
     let actual = physical_call_value_shape(receiver, env, ctx);
-    let (source_name, nullable) = required_source_type(&actual.java_ty)?;
+    let (source_name, source_args, nullable) = required_source_type(&actual.java_ty)?;
     if java_type_is_in_scope_type_parameter(&actual.java_ty, ctx)
         || actual.dispatch != DispatchShape::Concrete
         || actual.view != ViewShape::Native
@@ -53898,16 +53907,17 @@ fn capture_source_field_assignment_place(
     }
     let owner = find_preferred_emitted_context_type_by_key(ctx, source_name)?;
     if owner.kind != TypeKind::Class
-        || !owner.type_params.is_empty()
+        || owner.type_params.len() != source_args.len()
+        || !source_args.iter().all(|arg| exact_generic_argument(arg, ctx))
         || owner.compiler_anonymous_origin.is_some()
         || !ctx.source_emission.contains_declaration(owner)
     {
         return None;
     }
     if let Some(nominal) = &actual.nominal_java_ty {
-        let (name, _) = required_source_type(nominal)?;
+        let (name, args, _) = required_source_type(nominal)?;
         let selected = find_preferred_emitted_context_type_by_key(ctx, name)?;
-        if !same_source_owner(owner, selected) {
+        if !same_source_owner(owner, selected) || args != source_args {
             return None;
         }
     }
@@ -53937,8 +53947,26 @@ fn capture_source_field_assignment_place(
             .or_else(|| ctx.source_emission.rust_owner(&names.binary)),
         None => ctx.source_emission.rust_owner(&owner.name),
     }?;
-    let required_header =
-        native_bulk_header_type(placement, RustType::Named(emitted_owner.into()))?;
+    let payload = if source_args.is_empty() {
+        RustType::Named(emitted_owner.into())
+    } else {
+        let selected = ctx.representations.current_source_java_type(
+            strict_required(&actual.java_ty)?, ctx.facts,
+        );
+        let (selected_name, selected_args, _) = required_source_type(
+            selected.as_ref().unwrap_or(&actual.java_ty),
+        )?;
+        let selected_owner = find_preferred_emitted_context_type_by_key(ctx, selected_name)?;
+        if !same_source_owner(owner, selected_owner) {
+            return None;
+        }
+        let facts = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+        crate::slot_render::rust_generic_type(emitted_owner, selected_args.iter().enumerate()
+            .map(|(index, arg)| crate::slot_render::rust_type_for_source_generic_argument(
+                selected_name, index, arg, &facts, ctx.representations,
+            )).collect())
+    };
+    let required_header = native_bulk_header_type(placement, payload)?;
     let mut owned = actual.clone();
     owned.ownership = OwnershipShape::Owned;
     owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
@@ -53952,16 +53980,17 @@ fn capture_source_field_assignment_place(
     if owned_rust != expected {
         return None;
     }
-    // Reuse the already approved pure source-header copy receipt on this
-    // SAME source owner and full schema. This is not an Object/array sink.
-    let mut required_owned = owned.clone();
-    required_owned.java_ty = strict_required(&owned.java_ty)?.clone();
-    if let Some(nominal) = &owned.nominal_java_ty {
-        required_owned.nominal_java_ty = Some(strict_required(nominal)?.clone());
-    }
-    if !matches!(receiver.as_ref(), Expr::New { .. }) {
+    if source_args.is_empty() && !matches!(receiver.as_ref(), Expr::New { .. }) {
+        // Keep the existing source-header proof for non-generic receivers.
+        let mut required_owned = owned.clone();
+        required_owned.java_ty = strict_required(&owned.java_ty)?.clone();
+        if let Some(nominal) = &owned.nominal_java_ty {
+            required_owned.nominal_java_ty = Some(strict_required(nominal)?.clone());
+        }
         native_bulk_pure_header_copy(&required_owned, env, ctx)?;
     }
+    // The exact instantiated concrete header above proves the generic
+    // receiver copy is Rc/Arc Clone. It cannot clone a generic payload.
     let actual_rust =
         rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations);
     if !matching_header_loan(
@@ -53979,6 +54008,26 @@ fn capture_source_field_assignment_place(
         || !ctx.source_emission.contains_declaration(declaring)
     {
         return None;
+    }
+    if !source_args.is_empty() {
+        // A directly declared primitive does not require substituting the
+        // owner's type parameters into the field's location or storage ABI.
+        // Keep inherited and generic-typed field storage on their own path.
+        if !same_source_owner(owner, declaring)
+            || !matches!(field.ty, JavaType::Primitive(_))
+            || captured_source_field_original_name(field) != Some(original_field.as_str())
+        {
+            return None;
+        }
+        let (selected_owner, selected_name, selected_type) = ctx.source_symbols
+            .source_field_identity_for_receiver(&actual.java_ty, original_field)?;
+        let selected_owner = find_preferred_emitted_context_type_by_key(ctx, &selected_owner)?;
+        if !same_source_owner(declaring, selected_owner)
+            || selected_name != *original_field
+            || selected_type != field.ty
+        {
+            return None;
+        }
     }
     let shape = ctx
         .signatures

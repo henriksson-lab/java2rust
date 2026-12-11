@@ -980,6 +980,10 @@ fn plan_storage_strategies_with_provider_requirements(
     for (name, requirement) in requirements {
         if let Some(source) = types.get_mut(name) {
             source.borrowed_object_dispatch |= requirement.shared();
+            // A retained provider can expose writes that are outside the
+            // receiver's own method bodies. Keep the requested cell even
+            // when the ordinary scan would prove those bodies read-only.
+            source.mutation_provably_absent &= !requirement.interior_mutable();
         }
     }
 

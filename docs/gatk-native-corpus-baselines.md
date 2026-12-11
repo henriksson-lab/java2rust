@@ -1761,3 +1761,15 @@ upcasts through `HashMap` and `Map`, the overriding subclass, and the
 immutable-list callback remain separate verification cases. The new
 ArrayList path uses an element reference-copy bound on the allocating
 method so later List reads and iterators can retain the original elements.
+
+### Checked TreeMap values retained by source classes
+
+The focused `GenericCheckedFieldProbe` fixture exercises a generic tree
+key and an allocated, mutable source value. The translated operation
+retains the selected value once, releases the receiver loan before the
+right-hand side, and writes through the original reference. Java 17 and
+Native Rust agree on all three rows at
+`9e579b58411980ff18ff7928d5e4bd851cda6c53bcce8cb4f50f208f245f81df`.
+The rows cover receiver identity after a reentrant update, a throwing
+callback with no final write, and a null receiver that prevents the
+callback. Native stderr is empty.

@@ -10012,7 +10012,10 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
                 context.facts.native_hash_map_parent_layouts.lookup(ty, context.facts)
                     .is_some_and(|layout| layout.requires_list_element_copy(method, type_param))
             });
-            if needs_list_element_copy || source_method_class_type_param_needs_clone_bound(
+            let needs_tree_key_copy = cache.storage_context.is_some_and(|context| {
+                context.facts.native_checked_tree_map_fields.method_copies_key(ty, method, type_param, context.facts)
+            });
+            if needs_list_element_copy || needs_tree_key_copy || source_method_class_type_param_needs_clone_bound(
                 ty,
                 method,
                 type_param,
@@ -11465,7 +11468,9 @@ fn source_constructor_class_type_param_where_bounds(
     ty.type_params
         .iter()
         .filter(|type_param| {
-            source_constructor_class_type_param_needs_clone_bound(
+            cache.storage_context.is_some_and(|context| {
+                context.facts.native_checked_tree_map_fields.constructor_copies_key(ty, ctor, type_param, context.facts)
+            }) || source_constructor_class_type_param_needs_clone_bound(
                 ty,
                 ctor,
                 type_param,

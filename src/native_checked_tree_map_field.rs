@@ -304,6 +304,12 @@ impl Catalog {
         expression: &Expr,
         facts: &FactSet,
     ) -> Option<Operation> {
+        self.call_layout(owner, expression, facts).map(|(_, operation)| operation)
+    }
+
+    fn call_layout(
+        &self, owner: &TypeDecl, expression: &Expr, facts: &FactSet,
+    ) -> Option<(&Layout, Operation)> {
         if !backend_current(facts) {
             return None;
         }
@@ -315,9 +321,9 @@ impl Catalog {
                 matches!(member, Member::Field(field) if layout.matches_field(field))
             })
             })
-            .flat_map(|layout| &layout.calls)
-            .filter(|site| exact_expr_image(&site.expression, expression));
-        let site = matches.next()?;
+            .flat_map(|layout| layout.calls.iter().map(move |site| (layout, site)))
+            .filter(|(_, site)| exact_expr_image(&site.expression, expression));
+        let (layout, site) = matches.next()?;
         let (name, arity) = site.operation.member();
         (matches.next().is_none()
             && crate::native_operation_backend::default_member(
@@ -327,8 +333,44 @@ impl Catalog {
                 &[],
                 facts,
             ))
-        .then_some(site.operation)
+        .then_some((layout, site.operation))
     }
+
+    pub(crate) fn method_copies_key(
+        &self, owner: &TypeDecl, method: &MethodDecl, binder: &str, facts: &FactSet,
+    ) -> bool {
+        let Some(body) = &method.body else { return false; };
+        let mut copies = false;
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            copies |= self.call_layout(owner, expr, facts).is_some_and(|(layout, operation)| {
+                key_is_binder(layout, binder)
+                    && matches!(operation, Operation::Get | Operation::Put | Operation::Remove | Operation::ContainsKey)
+            });
+        });
+        copies
+    }
+
+    pub(crate) fn constructor_copies_key(
+        &self, owner: &TypeDecl, ctor: &ConstructorDecl, binder: &str, facts: &FactSet,
+    ) -> bool {
+        let Some(body) = &ctor.body else { return false; };
+        if !birth_backend_current(Birth::SortedCopy, facts) {
+            return false;
+        }
+        let mut copies = false;
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            copies |= self.layouts.iter().any(|layout| layout.matches_owner(owner)
+                && key_is_binder(layout, binder) && layout.births.iter().any(|site| {
+                    site.birth == Birth::SortedCopy && exact_expr_image(&site.expression, expr)
+                }));
+        });
+        copies
+    }
+}
+
+fn key_is_binder(layout: &Layout, binder: &str) -> bool {
+    matches!(layout.key_type(), JavaType::Named { name, args }
+        if name == binder && args.is_empty() && layout.owner.original_declaration.is_some())
 }
 
 fn private_final_field(field: &FieldDecl) -> bool {
