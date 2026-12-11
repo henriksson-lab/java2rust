@@ -167,3 +167,24 @@ rows with empty stderr at
 `f82dcb96392ee8e422d59bd4126fe35602eda309cbf22a848da8ecc42fe5896b`.
 The oracle covers reversed and touching bounds, snapshot independence,
 signed zero, and using the receiver itself as the expansion argument.
+
+## HTSJDK Tribble MathUtils
+
+The same authenticated Native build emitted and compiled the one-file
+packet. The declaration census contains 13 explicit and two
+javac-derived rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `MathUtils`, `RunningStat` | Compiled source owners retain the original outer and nested class names |
+| `oldMean`, `newMean`, `oldStdDev`, `newStdDev`, `recordCount` | Four double accumulators and the signed long sample count |
+| `push(double)`, `clear()` | Executable first-sample and incremental updates, and count reset |
+| `numDataValues()`, `mean()`, `variance()`, `standardDeviation()` | Executable sample count, mean, sample variance and square root |
+| Javac-derived `MathUtils()`, `RunningStat()` | Executable default initializers |
+
+Both independent Java 17 runs and the Native observer matched all nine
+rows with empty stderr at
+`99b53dddd398de56614242858c47a85ac476aa7ea5bb43f27d8dc43b527b63bc`.
+The oracle compares the double results by raw bits and covers empty,
+first sample, subsequent samples, reset, reuse, and independent
+accumulators.
