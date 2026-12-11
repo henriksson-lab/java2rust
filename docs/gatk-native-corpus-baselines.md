@@ -431,6 +431,17 @@ directions. The callback receives a null argument and returns the minimum
 signed integer. A null receiver throws before any callback runs. The
 standalone Native observer also checks a null containing operand.
 
+The same frozen producer translated both pinned files with a Java
+Comparable payload supplied at translation time. The Native observer
+matched both Java 17 runs across all twelve rows with empty stderr at
+`0aa759ffe89ea63d688c876034e9ca322fd86fe28f4deead69ca28864982f71e`.
+The replay exercises the signed field callbacks, both original class
+identities, nullable fields, virtual equality, hashing and text, and
+the constructor's null rejection. It enters through the emitted typed
+comparison and the erased Tuple class view. A raw Comparable call on
+the parameterized Tuple allocation still needs its own executable
+bridge and replay.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with
