@@ -630,6 +630,7 @@ fn direct_local_alias_mutation_is_represented(alias: &ObservableAlias, facts: &F
 struct NativeAliasStorage<'a> {
     allocations: HashMap<crate::binding_id::BindingId, crate::storage_strategy::StoragePlacement>,
     shapes: HashMap<crate::binding_id::BindingId, &'a crate::slot_shape::RustSlotShape>,
+    checked_map_sources: HashMap<crate::binding_id::BindingId, &'a crate::binding_id::BindingId>,
     params: HashMap<String, crate::binding_id::BindingId>,
     fields: HashMap<String, crate::storage_strategy::StoragePlacement>,
     signatures: Option<&'a crate::signature::SignaturePlan>,
@@ -637,6 +638,18 @@ struct NativeAliasStorage<'a> {
 }
 
 impl<'a> NativeAliasStorage<'a> {
+    fn with_checked_map_sources(
+        mut self, owner: &TypeDecl, method: &crate::java_ir::MethodDecl,
+        signatures: &'a crate::signature::SignaturePlan,
+    ) -> Self {
+        for binding in self.shapes.keys() {
+            if let Some(original) = signatures.checked_source_map_alias_original(owner, method, binding) {
+                self.checked_map_sources.insert(binding.clone(), original);
+            }
+        }
+        self
+    }
+
     fn from_slots(
         params: &[crate::java_ir::Param],
         slots: &'a [crate::signature::ParamPlan],
@@ -764,6 +777,7 @@ fn collect_in_type(
                                     facts,
                                 )
                                 .with_fields(ty, signatures, facts)
+                                .with_checked_map_sources(ty, method, signatures)
                             })
                         })
                         .unwrap_or_default();
@@ -976,6 +990,16 @@ fn collect_in_body(
                         .zip(placement_at(name))
                         .is_some_and(|(original, alias)| original == alias)
                 });
+            if let Stmt::VarDecl { binding: Some(target), initializer: Some(Expr::Var(source, _)), .. } = point.stmt
+                && let Some(original) = native_storage.checked_map_sources.get(target)
+                && binding_at(source) == Some(*original)
+                && let Some(actual) = native_storage.shapes.get(*original)
+                && let JavaType::Named { name, .. } = crate::types::without_nullable(&actual.java_ty)
+            {
+                let placement = facts.storage_placement_for(name);
+                alias.native_allocation_preserved |= placement.shared()
+                    && placement.is_implemented() && !placement.sync();
+            }
             if matches!(point.stmt, Stmt::VarDecl { .. })
                 && matches!(point.original_ty.as_ref(), Some(JavaType::Array(_)))
                 && crate::shape_projection::java_type_is_erased_object_storage(&point.ty)

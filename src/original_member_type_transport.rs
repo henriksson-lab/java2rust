@@ -67,9 +67,19 @@ struct Row {
     graph: OriginalJavaTypeSelection,
     sealed: Option<OwnedClassTypeMask>,
 }
+#[derive(Debug)]
+struct LocalTypeRow {
+    owner: OriginalDeclarationId,
+    member: OriginalDeclarationId,
+    span: crate::diagnostics::Span,
+    source_name: String,
+    graph: OriginalJavaTypeSelection,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct MemberTypeTransports {
     rows: Vec<Row>,
+    locals: Vec<LocalTypeRow>,
 }
 
 fn member_id(member: &Member) -> Option<&OriginalDeclarationId> {
@@ -199,6 +209,51 @@ pub(super) fn capture(
                         }
                     }
                     _ => {}
+                }
+                let Member::Method(method) = member else { continue; };
+                let (Some(body), Some(locals)) = (&method.body, unit.method_locals(method)) else {
+                    continue;
+                };
+                for statement in &body.statements {
+                    let Stmt::VarDecl { original_span, source_name, initializer: Some(initializer), .. } = statement else {
+                        continue;
+                    };
+                    let Some(observation) = locals.local(statement) else { continue; };
+                    let relevant = match (initializer, observation.selected()) {
+                        (Expr::New { args, .. }, OriginalJavaTypeSelection::Declared {
+                            origin: OriginalSelectedTypeOrigin::Source, ..
+                        }) => args.is_empty(),
+                        (Expr::Var(..), OriginalJavaTypeSelection::Declared {
+                            binary_name, module, origin: OriginalSelectedTypeOrigin::Class, ..
+                        }) => module == "java.base"
+                            && matches!(binary_name.as_str(), "java.util.Map" | "java.util.HashMap"),
+                        // Preserve the List declaration graph for a checked
+                        // Map value producer or read. The consumer must still
+                        // prove its exact constructor or selected Map call.
+                        (Expr::New { ty: JavaType::Named { name, .. }, args, .. },
+                            OriginalJavaTypeSelection::Declared {
+                                binary_name, module, origin: OriginalSelectedTypeOrigin::Class, ..
+                            }) => module == "java.base" && binary_name == "java.util.List"
+                                && matches!(name.as_str(), "ArrayList" | "java.util.ArrayList")
+                                && args.is_empty() && crate::call_plan::new_expression_is_plain(initializer),
+                        (Expr::Call { receiver: Some(_), name, args, .. },
+                            OriginalJavaTypeSelection::Declared {
+                                binary_name, module, origin: OriginalSelectedTypeOrigin::Class, ..
+                            }) => module == "java.base" && binary_name == "java.util.List"
+                                && matches!((name.as_str(), args.len()),
+                                    ("get" | "remove", 1) | ("put" | "getOrDefault", 2)),
+                        _ => false,
+                    };
+                    if !relevant {
+                        continue;
+                    }
+                    result.locals.push(LocalTypeRow {
+                        owner: owner_id.clone(),
+                        member: id.clone(),
+                        span: *original_span,
+                        source_name: source_name.clone(),
+                        graph: observation.selected().clone(),
+                    });
                 }
             }
         }
@@ -398,6 +453,36 @@ pub(crate) struct PreparedMemberTypeTransportScope<'a> {
     input: &'a Program,
 }
 impl PreparedMemberTypeTransportScope<'_> {
+    /// Original TYPE graph for a direct local declaration. The current body
+    /// must independently pass the authenticated resolver replay.
+    pub(crate) fn local_declaration_graph(
+        &self,
+        current: &PreparedConstructorBodyScope<'_>,
+        owner: &TypeDecl,
+        method: &MethodDecl,
+        local: &Stmt,
+    ) -> Option<&OriginalJavaTypeSelection> {
+        if !current.contains_current_type(owner) {
+            return None;
+        }
+        let owner_id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+        let member = method.original_type_context.as_ref()?
+            .named_declaration_at(method.span, "method_declaration")?;
+        if !member.is_direct_method_of(owner_id)
+            || !owner.members.iter().any(|entry| matches!(entry, Member::Method(candidate)
+                if candidate == method))
+            || !method.body.as_ref()?.statements.iter().any(|candidate| candidate == local)
+        {
+            return None;
+        }
+        let Stmt::VarDecl { original_span, source_name, .. } = local else { return None; };
+        let mut rows = self.prepared._census.member_type_transports.as_ref()?.locals.iter()
+            .filter(|row| row.owner == *owner_id && row.member == *member
+                && row.span == *original_span && row.source_name == *source_name);
+        let row = rows.next()?;
+        rows.next().is_none().then_some(&row.graph)
+    }
+
     pub(crate) fn member_type_transport(
         &self,
         owner: &TypeDecl,

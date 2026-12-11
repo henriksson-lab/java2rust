@@ -1756,11 +1756,15 @@ list remains available through its previous reference.
 | Implicit no-argument constructor | Executable constructor with one stock HashMap allocation |
 | `add(K,V)` | Checked lookup and insertion, retained ArrayList allocation, and checked List append with separate nullable key, list and element slots |
 
-This replay uses Native callers of the projected map. Co-translated Java
-upcasts through `HashMap` and `Map`, the overriding subclass, and the
-immutable-list callback remain separate verification cases. The new
-ArrayList path uses an element reference-copy bound on the allocating
-method so later List reads and iterators can retain the original elements.
+The co-translated `PinnedListMapAliasControl` fixture also passes all five
+Java 17 rows with empty Native stderr at
+`cfd07d1df9f276122681d5ecd2aa2aa8be29367cf02739fdd2d34a0567efc15e`.
+The ordinary `HashMap` and `Map` upcasts share the original ListMap allocation.
+The fixture covers a missing key, a null mapping, mutation through both
+aliases, and retention of a removed list. The overriding subclass and
+immutable-list callback remain separate verification cases. The ArrayList
+path uses an element reference-copy bound so later List reads and iterators
+can retain the original elements.
 
 ### Checked TreeMap values retained by source classes
 

@@ -10147,6 +10147,7 @@ pub(crate) fn clone_native_allocation_reference_for_evaluation(
     let checked_reference = match shape.view {
         ViewShape::CheckedHashMap => Some("JavaCheckedHashMap"),
         ViewShape::CheckedTreeCollection => Some("JavaCheckedTreeCollection"),
+        ViewShape::ListInterface => Some("JavaListView"),
         _ => None,
     };
     if let Some(carrier) = checked_reference {

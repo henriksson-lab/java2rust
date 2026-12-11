@@ -299,12 +299,16 @@ impl<K, V> JavaCheckedMapState<K, V> {
 /// handle preserves Java map identity and shares all later writes.
 pub struct JavaCheckedHashMap<K, V>(
     std::rc::Rc<std::cell::RefCell<JavaCheckedMapState<K, V>>>,
-    Option<std::rc::Rc<JavaLinkedMapSourceView<K, V>>>,
+    Option<std::rc::Rc<JavaCheckedMapSourceView<K, V>>>,
 );
 
-struct JavaLinkedMapSourceView<K, V> {
+type JavaCheckedMapEviction<K, V> =
+    dyn Fn(&dyn std::any::Any, JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>;
+
+struct JavaCheckedMapSourceView<K, V> {
     identity: *const (),
-    remove_eldest: Box<dyn Fn(JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>>,
+    owner: Box<dyn std::any::Any>,
+    remove_eldest: Option<Box<JavaCheckedMapEviction<K, V>>>,
 }
 
 impl<K, V> Clone for JavaCheckedHashMap<K, V> {
@@ -351,9 +355,24 @@ impl<K, V> JavaCheckedHashMap<K, V> {
     ) -> Self {
         assert!(self.0.borrow().linked.is_some(), "linked source view requires a linked map allocation");
         let identity = std::rc::Rc::as_ptr(&owner).cast();
-        self.1 = Some(std::rc::Rc::new(JavaLinkedMapSourceView {
+        self.1 = Some(std::rc::Rc::new(JavaCheckedMapSourceView {
             identity,
-            remove_eldest: Box::new(move |entry| remove_eldest(&owner, entry)),
+            owner: Box::new(owner),
+            remove_eldest: Some(Box::new(move |owner, entry| {
+                let owner = owner.downcast_ref::<std::rc::Rc<O>>()
+                    .expect("checked map source view retains the eviction owner's header");
+                remove_eldest(owner, entry)
+            })),
+        }));
+        self
+    }
+
+    pub fn with_source<O: 'static>(mut self, owner: std::rc::Rc<O>) -> Self {
+        let identity = std::rc::Rc::as_ptr(&owner).cast();
+        self.1 = Some(std::rc::Rc::new(JavaCheckedMapSourceView {
+            identity,
+            owner: Box::new(owner),
+            remove_eldest: None,
         }));
         self
     }
@@ -1090,11 +1109,13 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     }
 
     pub fn put_result(&self, key: K, value: V) -> Result<Option<V>, JavaException> {
-        if let Some(view) = &self.1 {
-            self.put_linked_with_eldest_result(key, value, |entry| (view.remove_eldest)(entry))
-        } else {
-            self.put(key, value, true)
+        let eviction = self.1.as_ref().and_then(|view| {
+            view.remove_eldest.as_ref().map(|hook| (view, hook))
+        });
+        if let Some((view, hook)) = eviction {
+            return self.put_linked_with_eldest_result(key, value, |entry| hook(view.owner.as_ref(), entry));
         }
+        self.put(key, value, true)
     }
 
     pub fn put_linked_with_eldest_result(

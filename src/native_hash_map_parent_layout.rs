@@ -126,22 +126,12 @@ impl Layout {
         scope: &PreparedConstructorBodyScope<'_>,
         facts: &FactSet,
     ) -> Option<crate::diagnostics::Span> {
-        let Expr::New { ty: JavaType::Named { args: elements, .. }, args, origin, .. } = expr else { return None; };
-        if !args.is_empty() || elements.as_slice() != std::slice::from_ref(&self.element)
-            || !crate::call_plan::new_expression_is_plain(expr)
-            || !crate::native_operation_backend::default_member("java.util.ArrayList", "new", 0, &[], facts)
-        {
+        let Expr::New { ty: JavaType::Named { args: elements, .. }, origin, .. } = expr else { return None; };
+        if elements.as_slice() != std::slice::from_ref(&self.element) {
             return None;
         }
-        let proved = scope.new_selection_for_type(owner, expr).ok().flatten().is_some_and(|selected| {
-            let original = selected.original_selection();
-            original.kind() == ConstructorEdgeKind::New
-                && original.target_origin() == ConstructorTargetOrigin::Class
-                && original.target_binary_owner() == "java.util.ArrayList"
-                && original.target_module() == "java.base"
-                && original.declared_erasure_descriptor() == "()V"
-        });
-        proved.then(|| origin.source_span()).flatten()
+        selected_empty_array_list_birth(owner, expr, scope, facts)
+            .then(|| origin.source_span()).flatten()
     }
 
     pub(crate) fn stock_virtual_operation(&self, expression: &Expr) -> Option<StockVirtualOperation> {
@@ -406,4 +396,293 @@ pub(crate) fn collect(
         Some(layout)
     }).collect();
     Catalog { layouts }
+}
+
+/// A direct Java local assignment from a proved checked-map owner. The source
+/// binding's type arguments stay nominal. Only the projected map owns these
+/// nullable storage children.
+pub(crate) struct LocalAlias {
+    pub(crate) original: crate::binding_id::BindingId,
+    pub(crate) binding: crate::binding_id::BindingId,
+    pub(crate) shape: RustSlotShape,
+}
+
+fn class_arguments<'a>(
+    graph: &'a crate::original_java_authority::OriginalJavaTypeSelection,
+    binary: &str,
+) -> Option<&'a [crate::original_java_authority::OriginalJavaTypeSelection]> {
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    let OriginalJavaTypeSelection::Declared {
+        binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+        enclosing: None, arguments,
+    } = graph else { return None; };
+    (binary_name == binary && module == "java.base").then_some(arguments)
+}
+
+fn projected_alias_shape(
+    layout: &Layout,
+    donor: &crate::original_java_authority::OriginalJavaTypeSelection,
+    target: &crate::original_java_authority::OriginalJavaTypeSelection,
+    current: &JavaType,
+) -> Option<RustSlotShape> {
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    let OriginalJavaTypeSelection::Declared {
+        binary_name, origin: OriginalSelectedTypeOrigin::Source,
+        enclosing: None, arguments,
+        ..
+    } = donor else { return None; };
+    if layout.is_linked() || binary_name != &layout.names.binary {
+        return None;
+    }
+    let JavaType::Named { name, args } = current else { return None; };
+    let map = ["java.util.Map", HASH_MAP].into_iter()
+        .find_map(|name| class_arguments(target, name))?;
+    let [key, list] = map else { return None; };
+    let [element] = class_arguments(list, LIST)? else { return None; };
+    let JavaType::Named { name: element_binder, args: binder_args } = &layout.element else {
+        return None;
+    };
+    let key_binder = layout.key_binder()?;
+    let key_ordinal = layout.parameters.iter().position(|name| name == key_binder)?;
+    let element_ordinal = layout.parameters.iter().position(|name| name == element_binder)?;
+    if !binder_args.is_empty() || layout.parameters.len() != arguments.len()
+        || arguments.get(key_ordinal) != Some(key) || arguments.get(element_ordinal) != Some(element)
+    {
+        return None;
+    }
+    let [key, JavaType::Named { name: list_name, args: elements }] = args.as_slice() else {
+        return None;
+    };
+    let [element] = elements.as_slice() else { return None; };
+    let list_type = JavaType::Named {
+        name: list_name.clone(),
+        args: vec![nullable_java_type(element.clone())],
+    };
+    let mut shape = RustSlotShape::for_storage(JavaType::Named {
+        name: name.clone(),
+        args: vec![nullable_java_type(key.clone()), nullable_java_type(list_type.clone())],
+    });
+    shape.retain_nominal_java_type(current);
+    shape.view = ViewShape::CheckedHashMap;
+    shape.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
+    shape.require_native_allocation_at(&[1], shape.native_allocation);
+    shape.nested_collection_views.push((list_type, ViewShape::ListInterface));
+    Some(shape)
+}
+
+pub(crate) fn local_aliases(
+    program: &Program,
+    owner: &TypeDecl,
+    method: &crate::java_ir::MethodDecl,
+    facts: &FactSet,
+    prepared: &PreparedOriginalTypeReplay,
+    usage: &crate::usage::MethodUsageFacts,
+) -> Vec<LocalAlias> {
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use std::collections::BTreeMap;
+    let Some(body) = &method.body else { return Vec::new(); };
+    let Some(types) = prepared.member_type_transport_scope(prepared.namespace()) else {
+        return Vec::new();
+    };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return Vec::new(); };
+    let stable = |binding: &crate::binding_id::BindingId| {
+        usage.binding_facts_for_declaration_id(binding)
+            .is_some_and(|facts| !facts.uses().contains(&crate::usage::BindingUse::Mutated))
+    };
+    let declarations = source_declaration_sites(program);
+    let mut donors: BTreeMap<&crate::binding_id::BindingId, (&Layout, &OriginalJavaTypeSelection)> =
+        BTreeMap::new();
+    let mut aliases = Vec::new();
+    for statement in &body.statements {
+        let crate::java_ir::Stmt::VarDecl {
+            ty, binding: Some(binding), initializer: Some(initializer), ..
+        } = statement else { continue; };
+        if !stable(binding) {
+            continue;
+        }
+        let Some(graph) = types.local_declaration_graph(&scope, owner, method, statement) else {
+            continue;
+        };
+        match initializer {
+            Expr::New { args, .. } if args.is_empty() && crate::call_plan::new_expression_is_plain(initializer) => {
+                let Some(selection) = scope.new_selection_for_type(owner, initializer).ok().flatten() else {
+                    continue;
+                };
+                let row = selection.original_selection();
+                let Some(target) = row.target_source_owner() else { continue; };
+                if row.kind() != ConstructorEdgeKind::New
+                    || row.target_origin() != ConstructorTargetOrigin::SourceImplicitDefault
+                    || row.declared_erasure_descriptor() != "()V"
+                    || !matches!(graph, OriginalJavaTypeSelection::Declared {
+                        binary_name, origin: OriginalSelectedTypeOrigin::Source, enclosing: None, ..
+                    } if binary_name == row.target_binary_owner())
+                {
+                    continue;
+                }
+                let Some(target_owner) = declarations.iter().map(|site| site.owner())
+                    .find(|ty| ty.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(target))
+                else { continue; };
+                // This slice publishes stock entries only. An owner that may
+                // override one of those entries needs a separate callable proof.
+                let overrides_stock_slot = target_owner.members.iter().any(|member| {
+                    let Member::Method(method) = member else { return false; };
+                    !method.modifiers.contains(&Modifier::Static)
+                        && matches!((method.name.as_str(), method.params.len()),
+                            ("get" | "remove" | "containsKey", 1)
+                            | ("put" | "getOrDefault", 2)
+                            | ("size" | "isEmpty" | "keySet" | "entrySet", 0))
+                });
+                if overrides_stock_slot {
+                    continue;
+                }
+                let Some(layout) = facts.native_hash_map_parent_layouts.lookup(target_owner, facts)
+                else { continue; };
+                donors.insert(binding, (layout, graph));
+            }
+            Expr::Var(..) => {
+                let mut sources = donors.iter().filter(|(candidate, _)| {
+                    usage.binding_facts_for_declaration_id(candidate).is_some_and(|facts| {
+                        facts.uses().iter().any(|entry| matches!(entry,
+                            crate::usage::BindingUse::AssignedToLocal { local_binding: Some(local), .. }
+                                if local == binding))
+                    })
+                });
+                let Some((&original, &(layout, donor))) = sources.next() else { continue; };
+                if sources.next().is_some() {
+                    continue;
+                }
+                let Some(shape) = projected_alias_shape(layout, donor, graph, ty) else {
+                    continue;
+                };
+                aliases.push(LocalAlias { original: original.clone(), binding: binding.clone(), shape });
+            }
+            _ => {}
+        }
+    }
+    aliases
+}
+
+/// Both the original superclass body and a typed caller can create the same
+/// retained List carrier from the selected empty platform ArrayList birth.
+pub(crate) fn selected_empty_array_list_birth(
+    owner: &TypeDecl,
+    expr: &Expr,
+    scope: &PreparedConstructorBodyScope<'_>,
+    facts: &FactSet,
+) -> bool {
+    matches!(expr, Expr::New { args, .. } if args.is_empty())
+        && crate::call_plan::new_expression_is_plain(expr)
+        && crate::native_operation_backend::default_owner("java.util.ArrayList", facts)
+        && crate::native_operation_backend::default_member("java.util.ArrayList", "new", 0, &[], facts)
+        && scope.new_selection_for_type(owner, expr).ok().flatten().is_some_and(|selected| {
+            let original = selected.original_selection();
+            original.kind() == ConstructorEdgeKind::New
+                && original.target_origin() == ConstructorTargetOrigin::Class
+                && original.target_binary_owner() == "java.util.ArrayList"
+                && original.target_module() == "java.base"
+                && original.declared_erasure_descriptor() == "()V"
+        })
+}
+
+/// Select direct stable List locals whose allocation or nullable map read
+/// must use the exact List element carrier of a proved SOURCE map view.
+pub(crate) fn local_alias_list_values(
+    program: &Program,
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    facts: &FactSet,
+    prepared: &PreparedOriginalTypeReplay,
+    usage: &crate::usage::MethodUsageFacts,
+    admitted_aliases: &[crate::binding_id::BindingId],
+) -> Option<Vec<(crate::binding_id::BindingId, bool)>> {
+    use crate::java_ir::Stmt;
+    use crate::usage::BindingUse;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    if admitted_aliases.is_empty() || !crate::native_operation_backend::default_owner(LIST, facts) {
+        return None;
+    }
+    let body = method.body.as_ref()?;
+    let member = method.original_type_context.as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    let context = OriginalExecutableContext::NamedCallable(member.clone());
+    let scope = prepared.constructor_body_scope(program).ok().flatten()?;
+    let types = prepared.member_type_transport_scope(prepared.namespace())?;
+    let mut name_counts = BTreeMap::new();
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        if let Stmt::VarDecl { name, .. } = stmt {
+            *name_counts.entry(name.clone()).or_insert(0) += 1;
+        }
+    });
+    let mut aliases = BTreeMap::new();
+    let mut lists = BTreeMap::new();
+    for stmt in &body.statements {
+        let Stmt::VarDecl { name, binding: Some(binding), initializer: Some(initializer), .. } = stmt else {
+            continue;
+        };
+        if name_counts.get(name) != Some(&1) || method.params.iter().any(|param| &param.name == name) {
+            continue;
+        }
+        let Some(graph) = types.local_declaration_graph(&scope, owner, method, stmt) else { continue; };
+        if admitted_aliases.contains(binding) {
+            let Some([_, list]) = ["java.util.Map", HASH_MAP].into_iter()
+                .find_map(|binary| class_arguments(graph, binary)) else { continue; };
+            if let Some([element]) = class_arguments(list, LIST) {
+                aliases.insert(name.as_str(), (binding, element));
+            }
+        } else if let Some([element]) = class_arguments(graph, LIST) {
+            if usage.binding_facts_for_declaration_id(binding)
+                .is_some_and(|facts| !facts.uses().contains(&BindingUse::Mutated))
+            {
+                lists.insert(name.as_str(), (binding, element, initializer));
+            }
+        }
+    }
+    let stock_alias_call = |expr: &Expr| {
+        let Expr::Call { receiver: Some(receiver), args, .. } = expr else { return None; };
+        let Expr::Var(receiver_name, _) = receiver.as_ref() else { return None; };
+        let (binding, element) = *aliases.get(receiver_name.as_str())?;
+        let selected = scope.method_selection(owner, expr).ok().flatten()?;
+        let row = selected.original_selection();
+        let binary = row.target_binary_owner();
+        if row.context() != &context || !matches!(binary, "java.util.Map" | HASH_MAP)
+            || row.target_module() != "java.base" || row.target_origin() != "CLASS"
+            || row.receiver_role() != ReceiverRole::Expression || row.declared_varargs()
+            || !matches!(row.invocation_mode(), InvocationMode::Virtual | InvocationMode::Interface)
+            || row.argument_descriptors().len() != args.len()
+            || !crate::native_operation_backend::default_owner(binary, facts)
+            || !crate::native_operation_backend::default_member(binary, row.java_name(), args.len(), &[], facts)
+        {
+            return None;
+        }
+        match (row.java_name(), row.declared_erasure_descriptor(), args.len()) {
+            ("get" | "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", 1) => Some((binding, element, false)),
+            ("put" | "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", 2) => Some((binding, element, true)),
+            _ => None,
+        }
+    };
+    let mut result = BTreeSet::new();
+    for &(binding, element, initializer) in lists.values() {
+        if stock_alias_call(initializer).is_some_and(|(_, stored, _)| element == stored) {
+            result.insert((binding.clone(), true));
+        }
+    }
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        let Some((alias, stored, true)) = stock_alias_call(expr) else { return; };
+        let Expr::Call { name, args, .. } = expr else { return; };
+        let [_, Expr::Var(value_name, _)] = args.as_slice() else { return; };
+        let Some(&(binding, element, initializer)) = lists.get(value_name.as_str()) else { return; };
+        if element != stored || !selected_empty_array_list_birth(owner, initializer, &scope, facts) {
+            return;
+        }
+        let joined = usage.binding_facts_for_declaration_id(alias).is_some_and(|facts| {
+            facts.uses().iter().any(|entry| matches!(entry, BindingUse::ReceiverForCall {
+                name: method, arg_count: 2, argument_bindings, ..
+            } if method == name && argument_bindings.iter().any(|(index, id)| *index == 1 && id == binding)))
+        });
+        if joined {
+            result.insert((binding.clone(), false));
+        }
+    });
+    Some(result.into_iter().collect())
 }

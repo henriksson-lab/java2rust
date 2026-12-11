@@ -23333,6 +23333,11 @@ fn lower_stmt(
             if let Some(plan) = &source_interface_local_plan {
                 local_plan.set_shape(plan.shape().clone());
             }
+            let checked_map_alias = binding.as_ref()
+                .and_then(|binding| checked_hash_map::source_alias_shape(binding, ctx));
+            if let Some(shape) = checked_map_alias {
+                local_plan.set_shape(shape.clone());
+            }
             let map_entry_next_initializer = initializer
                 .as_ref()
                 .and_then(|expr| lower_shared_native_map_entry_next_expr(expr, env, ctx));
@@ -23355,6 +23360,11 @@ fn lower_stmt(
             let mut lowered_initializer = initializer
                 .as_ref()
                 .map(|expr| {
+                    if let Some(shape) = checked_map_alias {
+                        return checked_hash_map::lower_source_alias_initializer(
+                            expr, shape, env, ctx, refinements,
+                        );
+                    }
                     if let Some(entry_expr) = map_entry_next_initializer.clone() {
                         return entry_expr;
                     }
@@ -100160,6 +100170,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(value) = lower_retained_collection_factory(expr, env, &slot, ctx, refinements) {
         return value;
     }
+    if let Some(list) = checked_hash_map::lower_list_birth(expr, env, &slot, ctx, refinements) {
+        return list;
+    }
     if let Some(value) = lower_retained_collection_construction(expr, env, &slot, ctx, refinements)
     {
         return value;
@@ -100978,9 +100991,6 @@ fn lower_expr_for_slot_with_refinements_impl(
         lower_source_java_enum_values_expr_for_slot(expr, env, &slot, ctx, refinements)
     {
         return enum_values_expr;
-    }
-    if let Some(list) = checked_hash_map::lower_list_birth(expr, env, &slot, ctx, refinements) {
-        return list;
     }
     if let Some(collection_expr) =
         lower_empty_native_collection_constructor_for_slot(expr, &slot, ctx)

@@ -12,10 +12,65 @@ pub(super) fn direct_parent_conversion(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Opti
     let parent = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(parent, ctx.facts, ctx.representations));
     let name = crate::java_naming::rust_name_for_java_named_type(&ty.name);
     let binders = ty.type_params.join(", ");
-    Some(format!(
+    let mut conversion = format!(
         "impl<{binders}> From<&{name}<{binders}>> for {parent} {{\n    \
          fn from(source: &{name}<{binders}>) -> Self {{ source.__java_super.clone() }}\n}}"
-    ))
+    );
+    let placement = source_shared_storage_placement(&ty.name, ctx);
+    if placement.shared() && placement.is_implemented() && !placement.sync() {
+        let parameters = crate::item_assembly::rust_impl_params_for_source_type(
+            ty, ctx.support_local_type_program, Some(ctx.representations),
+        ).join(", ");
+        let owner = placement.wrap(format!("{name}<{binders}>"));
+        let payload = if placement.interior_mutable() { "source.borrow()" } else { "source" };
+        conversion.push_str(&format!(r#"
+impl<{parameters}> From<{owner}> for {parent} {{
+    fn from(source: {owner}) -> Self {{
+        let table = {{ {payload}.__java_super.clone() }};
+        table.with_source(source)
+    }}
+}}
+"#));
+    }
+    Some(conversion)
+}
+
+pub(super) fn source_alias_shape<'a>(
+    binding: &crate::binding_id::BindingId, ctx: LowerCtx<'a>,
+) -> Option<&'a RustSlotShape> {
+    let method = ctx.current_method_decl?;
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    ctx.signatures.checked_source_map_alias_shape(owner, method, binding)
+}
+
+pub(super) fn lower_source_alias_initializer(
+    expr: &Expr,
+    target: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    let fail = || crate::unsupported::compile_error_expr(
+        "proved checked map alias requires the original shared SOURCE owner",
+    );
+    let Expr::Var(_, _) = expr else { return fail(); };
+    let actual = physical_call_value_shape(expr, env, ctx);
+    let Some(name) = concrete_java_type_name(crate::types::without_nullable(&actual.java_ty)) else { return fail(); };
+    let Some(owner) = find_context_type_decl_by_erased_name(ctx, name) else { return fail(); };
+    let placement = source_shared_storage_placement(&owner.name, ctx);
+    if !placement.shared() || !placement.is_implemented() || placement.sync()
+        || target.view != ViewShape::CheckedHashMap || actual.optional_element_type().is_some()
+        || ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts).is_none_or(|layout| layout.is_linked())
+    {
+        return fail();
+    }
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let owned = apply_clone_projection(value);
+    let carrier = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        target, ctx.facts, ctx.representations,
+    ));
+    let projection = function_call_projection(RustExpr::raw_leaf(format!("<{carrier}>::from")), vec![owned]);
+    RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), projection)
 }
 
 pub(super) fn lower_linked_super(
@@ -261,9 +316,19 @@ pub(super) fn lower_list_birth(
         return None;
     }
     let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
-    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)?;
     let Expr::New { ty, .. } = expr else { return None; };
-    if !layout.array_list_birth(expr) {
+    let inherited_birth = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)
+        .is_some_and(|layout| layout.array_list_birth(expr));
+    let selected_local_birth = || {
+        target.native_allocation.interior_mutable() && ctx.prepared_original_types.is_some_and(|prepared| {
+            [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+                prepared.constructor_body_scope(program).ok().flatten().is_some_and(|scope| {
+                    crate::native_hash_map_parent_layout::selected_empty_array_list_birth(owner, expr, &scope, ctx.facts)
+                })
+            })
+        })
+    };
+    if !inherited_birth && !selected_local_birth() {
         return None;
     }
     let child = native_collection_child_result_shape(target, 0, ctx)?;

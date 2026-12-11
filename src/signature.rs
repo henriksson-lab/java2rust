@@ -85,6 +85,7 @@ pub struct SignaturePlan {
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     generic_list_queries: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     generic_checked_map_keys: HashMap<MethodKey, std::collections::BTreeSet<String>>,
+    checked_source_map_aliases: Arc<HashMap<(MethodKey, BindingId), (BindingId, RustSlotShape)>>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
@@ -1911,6 +1912,7 @@ pub struct SignatureConstraintState {
     field_initializer_locals: HashMap<FieldKey, Vec<LocalConstraintSet>>,
     methods: HashMap<MethodKey, MethodConstraintSet>,
     checked_map_collector_keys: HashMap<MethodKey, String>,
+    checked_source_map_aliases: Arc<HashMap<(MethodKey, BindingId), (BindingId, RustSlotShape)>>,
     constructors: HashMap<ConstructorKey, ConstructorConstraintSet>,
     fields: HashMap<FieldKey, Vec<SignatureConstraint>>,
     generic_binders: HashMap<(JavaOwnerKey, usize), Vec<SignatureConstraint>>,
@@ -2995,6 +2997,7 @@ fn solve_signature_round_with_protocol_items(
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
         seed_checked_tree_map_fields(support_program, facts, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
+        seed_checked_source_map_aliases(support_program, usage, facts, prepared, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_optional_receiver_formals(support_program, facts, prepared, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
@@ -3768,6 +3771,68 @@ fn seed_checked_comparable_owner_presence(
             });
         }
     }
+}
+
+fn seed_checked_source_map_aliases(
+    program: &Program,
+    usage: &UsageFacts,
+    facts: &FactSet,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let Some(prepared) = prepared else { return; };
+    let mut aliases = HashMap::new();
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(method_usage) = usage.source_method_usage(owner, method) else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            let Some(method_slots) = constraints.methods.get_mut(&key) else { continue; };
+            let mut admitted_aliases = Vec::new();
+            for alias in crate::native_hash_map_parent_layout::local_aliases(
+                program, owner, method, facts, prepared, method_usage,
+            ) {
+                if method_slots.local_by_binding(&alias.original).is_none() {
+                    continue;
+                }
+                let Some(slot) = method_slots.local_mut_by_binding(&alias.binding) else {
+                    continue;
+                };
+                push_unique_signature_constraints(&mut slot.constraints, &[
+                    SignatureConstraint::StorageSlot,
+                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                    SignatureConstraint::RequiredView(ViewShape::CheckedHashMap),
+                    SignatureConstraint::NullableValueAtPath(vec![0]),
+                    SignatureConstraint::NullableValueAtPath(vec![1]),
+                    SignatureConstraint::NullableValueAtPath(vec![1, 0]),
+                ]);
+                admitted_aliases.push(alias.binding.clone());
+                aliases.insert((key.clone(), alias.binding), (alias.original, alias.shape));
+            }
+            let Some(list_values) = crate::native_hash_map_parent_layout::local_alias_list_values(
+                program, owner, method, facts, prepared, method_usage, &admitted_aliases,
+            ) else { continue; };
+            for (binding, from_map) in list_values {
+                let Some(slot) = method_slots.local_mut_by_binding(&binding) else { continue; };
+                let nullability = if from_map {
+                    NullabilityState::MaybeNull
+                } else {
+                    NullabilityState::DefinitelyNonNull
+                };
+                retain_only_storage_nullability(&mut slot.constraints, nullability);
+                push_unique_signature_constraints(&mut slot.constraints, &[
+                    SignatureConstraint::StorageSlot,
+                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                    SignatureConstraint::RequiredView(ViewShape::ListInterface),
+                    SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true, true, false)),
+                    SignatureConstraint::RequiredStorageNullability(nullability),
+                    SignatureConstraint::NullableValueAtPath(vec![0]),
+                ]);
+            }
+        }
+    }
+    constraints.checked_source_map_aliases = Arc::new(aliases);
 }
 
 fn seed_inherited_hash_map_list_locals(
@@ -10667,6 +10732,17 @@ fn source_value_allocation_transfer_from_optional(
     {
         return false;
     }
+    if source.is_some_and(|source| crosses_checked_source_map_view(constraints, source, target))
+        && matches!(requirement, SignatureConstraint::RequiredNativeAllocation(_)
+            | SignatureConstraint::RequiredNestedNativeAllocation { .. }
+            | SignatureConstraint::RequiredView(_)
+            | SignatureConstraint::NullableMapKey
+            | SignatureConstraint::NullableSequenceElement
+            | SignatureConstraint::NullableSequenceElementAtDepth(_)
+            | SignatureConstraint::NullableValueAtPath(_))
+    {
+        return false;
+    }
     // Preserve the preexisting target policy even when no origin can be
     // selected. Missing binding/field authority never widens a transfer.
     if !native_reference_allocation_transfer_allowed(constraints,target,requirement) {return false;}
@@ -10685,6 +10761,23 @@ fn crosses_source_iterator_view(
     let native = &constraints.native_iterator_view_roots;
     (concrete.contains(source) && native.contains(target))
         || (native.contains(source) && concrete.contains(target))
+}
+
+/// The view stores the checked parent's physical children. These are not
+/// generic argument requirements on the original source allocation.
+fn crosses_checked_source_map_view(
+    constraints: &SignatureConstraintState,
+    one: &SignatureDependencyNode,
+    other: &SignatureDependencyNode,
+) -> bool {
+    let (
+        SignatureDependencyNode::MethodLocal { method, binding: Some(one), .. },
+        SignatureDependencyNode::MethodLocal { method: other_method, binding: Some(other), .. },
+    ) = (one, other) else { return false; };
+    method == other_method && [(one, other), (other, one)].into_iter().any(|(view, original)| {
+        constraints.checked_source_map_aliases.get(&(method.clone(), view.clone()))
+            .is_some_and(|(source, _)| source == original)
+    })
 }
 
 /// A generic binder stores the instantiated Rust carrier as T, so placement
@@ -11837,7 +11930,11 @@ fn propagate_collection_element_transfer_nullability(
         let cursor_view = source.1.is_empty() && target.1.is_empty()
             && crosses_source_iterator_view(constraints, &source.0, &target.0);
         if matches!(root_only, CollectionStorageProjection::Alias) {
-            if cursor_view { continue; }
+            if cursor_view || (source.1.is_empty() && target.1.is_empty()
+                && crosses_checked_source_map_view(constraints, &source.0, &target.0))
+            {
+                continue;
+            }
             for (source, target) in [(&source, &target), (&target, &source)] {
                 for constraint in
                     collection_storage_node_constraints(constraints, &source.0).unwrap_or_default()
@@ -15890,6 +15987,7 @@ fn build_signature_plan_from_constraints(
 ) -> SignaturePlan {
     let mut plan = SignaturePlan {
         source_field_constants: constraints.source_field_constants.clone(),
+        checked_source_map_aliases: constraints.checked_source_map_aliases.clone(),
         array_root_queries:constraints.array_root_queries.clone(),
         source_interface_cursors: constraints.source_interface_cursors.clone(),
         solve_iterations,
@@ -18462,6 +18560,20 @@ impl SignaturePlan {
         self.fields.get(&FieldKey::source_field(ty, field))
     }
 
+    pub(crate) fn checked_source_map_alias_shape(
+        &self, owner: &TypeDecl, method: &MethodDecl, binding: &BindingId,
+    ) -> Option<&RustSlotShape> {
+        self.checked_source_map_aliases.get(&(MethodKey::source_method(owner, method), binding.clone()))
+            .map(|(_, shape)| shape)
+    }
+
+    pub(crate) fn checked_source_map_alias_original(
+        &self, owner: &TypeDecl, method: &MethodDecl, binding: &BindingId,
+    ) -> Option<&BindingId> {
+        self.checked_source_map_aliases.get(&(MethodKey::source_method(owner, method), binding.clone()))
+            .map(|(original, _)| original)
+    }
+
     pub fn required_declared_field_shape(&self, ty: &TypeDecl, field: &FieldDecl) -> RustSlotShape {
         let key = FieldKey::source_field(ty, field);
         let node = SignatureDependencyNode::Field { field: key.clone() };
@@ -19316,7 +19428,7 @@ fn collect_type_signatures(
                         .body
                         .as_ref()
                         .map(|body| {
-                            collect_local_plans_from_constraints(
+                            let mut locals = collect_local_plans_from_constraints(
                                 body,
                                 representations,
                                 method_constraints
@@ -19324,7 +19436,15 @@ fn collect_type_signatures(
                                     .unwrap_or(&[]),
                                 facts,
                                 &type_param_scope,
-                            )
+                            );
+                            for local in &mut locals {
+                                let key = (method_key.clone(), local.binding().clone());
+                                let Some((_, shape)) = constraints.checked_source_map_aliases.get(&key) else {
+                                    continue;
+                                };
+                                *local.shape_mut() = shape.clone();
+                            }
+                            locals
                         })
                         .unwrap_or_default(),
                     constrained_receiver_plan(
