@@ -411,3 +411,38 @@ empty stderr at `ab2505169756b3dca976446d26861fc61667a89b57f62ac50d0b37688dbee61
 That replay checks the original null-pointer messages and which argument
 fails first when both are null. It also checks that the supplied non-null
 array is unchanged after each failing call.
+
+## HTSJDK Iterables
+
+The registered one-file packet contains four explicit declarations.
+The normal Native producer from the exp4j verification compiled the exact
+source on its first run.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Iterables` | Compiled source owner retaining `htsjdk.samtools.util.Iterables` |
+| Private `Iterables()` | Compiled empty constructor body |
+| `slurp(Iterator<T>)` | Constructs an independent list, tests `hasNext` before each `next`, and appends the original references and null elements in order |
+| `slurp(Iterable<T>)` | Invokes the factory once and passes its original result to the iterator overload, propagating factory failure |
+
+The standalone closure returns owned lists. The compiled Java caller's
+identity comparisons and list alias select retained Native list handles.
+Both assignments of the same Java list share the original handle, and each
+separate invocation creates an independent list, including empty results.
+
+The six standalone rows matched Java 17 with empty stderr at
+`3a1b3d85071b7528a3d80ab5a69c17c0199338902802ab0db931938865fd87c6`.
+They check traversal order, nullable item and reference identity, exhausted
+and partially consumed cursors, and the original exception identity at
+factory, `hasNext` and `next` boundaries. The authored caller checks list
+aliasing and independence, then observes the exception classes for null
+Iterable, null Iterator and a factory that returns null. All four rows
+matched Java 17 with empty stderr at
+`1ff1fdfd0097d8ec0af34780ad72aa45dd86f1ea565e26b0ca1adfffb64f7c48`.
+A null Iterable's
+Native message is `Java null receiver`. Java 17's helpful-null message names
+`Iterable.iterator()` and the null parameter.
+
+The callback must have a compiled Native implementation. A Rust cursor or
+Iterable factory can implement the same checked operations. Java callback
+bytecode supplied after translation lacks an executable Native body.
