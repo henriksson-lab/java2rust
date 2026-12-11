@@ -71,6 +71,8 @@ pub enum ViewShape {
     JavaSemanticHash,
     /// Owning hash table with checked original Object key operations.
     CheckedHashMap,
+    /// Retained LinkedHashMap node selected as the original eviction callback's entry.
+    CheckedLinkedMapEntry,
     Str,
     Slice,
     DynTraitView,

@@ -2994,6 +2994,7 @@ fn solve_signature_round_with_protocol_items(
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
+        seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
@@ -3553,6 +3554,32 @@ fn seed_checked_hash_map_returns(
     }
 }
 
+fn seed_linked_hash_map_hook_entry(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else { continue; };
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if !layout.linked_hook(method) { continue; }
+            let [entry] = method.params.as_slice() else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            for requirement in [
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                SignatureConstraint::RequiredView(ViewShape::CheckedLinkedMapEntry),
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                SignatureConstraint::NullableValueAtPath(vec![0]),
+                SignatureConstraint::NullableValueAtPath(vec![1]),
+            ] {
+                add_method_param_constraint(constraints, &key, &entry.name, requirement);
+            }
+        }
+    }
+}
+
 fn seed_checked_comparable_owner_presence(
     program: &Program,
     facts: &FactSet,
@@ -3591,6 +3618,7 @@ fn seed_inherited_hash_map_list_locals(
         let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else {
             continue;
         };
+        if layout.is_linked() { continue; }
         for member in &owner.members {
             let Member::Method(method) = member else { continue; };
             let Some(body) = &method.body else { continue; };
@@ -15884,7 +15912,9 @@ fn checked_map_query_binders(
     let collect = |expr: &Expr, env: &ShapeEnv| -> Option<()> {
         let facts = context.facts()?;
         if let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts)
-            && layout.stock_virtual_operation(expr).is_some()
+            && matches!(layout.stock_virtual_operation(expr),
+                Some(crate::native_hash_map_parent_layout::StockVirtualOperation::Get
+                    | crate::native_hash_map_parent_layout::StockVirtualOperation::Put))
             && let Some(key) = layout.key_binder()
         {
             keys.borrow_mut().insert(key.to_owned());
@@ -22211,6 +22241,7 @@ pub fn signature_constraint_provenance(
             | ViewShape::NativeCharsetReference(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::CheckedHashMap
+            | ViewShape::CheckedLinkedMapEntry
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
         ) => SignatureConstraintProvenance::NativeViewRequirement,
@@ -45396,7 +45427,8 @@ fn constrained_return_shape_before_stored_view(
 
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
     if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::IteratorBulkConsumer(_)
-        |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap) {
+        |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap
+        |ViewShape::CheckedLinkedMapEntry) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

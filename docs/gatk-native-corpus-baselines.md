@@ -287,6 +287,35 @@ from the hook, an exception while rehashing the original eldest key, and
 the entry identities after a tree-bin split. The original LRUCache still
 needs to emit a checked superclass constructor and virtual eviction call.
 
+The pinned LRUCache now generates and compiles with the original checked
+LinkedHashMap initializer and a retained source eviction hook. Both Java
+17 runs match the Native observer across 16 rows with empty stderr at
+`16851f4eabac6e02b3a5a495b9ba098aecca7caff3a3f7f387d2b7d79dedd8cf`.
+The Native observer also checks that repeated owning projections retain
+the identity of the original source allocation. The adapter holds that
+allocation while the table lives in its existing shared superclass
+storage. The hook receives the live eldest entry after insertion.
+
+A separate translated subclass mutates its own fields during the hook.
+All three rows match Java 17 with empty stderr at
+`d77b710462e54944da82ec96da4479e470905b9ac91a7acda5f723ee0c8b28be`.
+The hook sees a non-null entry, replacement skips the hook, and an
+overflowed parent constructor fails before the subclass initializer.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `LRUCache`, `LRUCache(int)` | Executable source type and constructor with checked parent initialization |
+| `serialVersionUID` | Original private constant metadata, value 1 |
+| `maxCapacity` | Retained final instance field |
+| `removeEldestEntry(Map.Entry<K,V>)` | Executable source method receiving the retained linked entry |
+
+Java serialization of an arbitrary future class requires its untranslated
+class implementation and serialization protocol. A Native caller can
+serialize data explicitly using the application's own format and compiled
+types. Passing an owning cache into Native code uses the verified
+adapter. Ordinary co-translated Java upcasts and Map.Entry methods inside
+other source eviction overrides still need their own replay.
+
 ## HTSJDK Murmur3
 
 The authenticated production baseline generated and compiled. Both original

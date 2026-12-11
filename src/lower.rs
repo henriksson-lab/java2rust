@@ -4890,6 +4890,11 @@ fn lower_type_with_emission(
         Ok(items) => file.items.extend(items.into_iter().map(RustItem::Raw)),
         Err(reason) => file.items.push(RustItem::Raw(compile_error_item_text(&reason))),
     }
+    match checked_hash_map::linked_source_adapter(ty, protocol_callables.as_ref(), ctx) {
+        Ok(Some(item)) => file.items.push(RustItem::Raw(item)),
+        Ok(None) => {},
+        Err(reason) => file.items.push(RustItem::Raw(compile_error_item_text(&reason))),
+    }
     for item in source_external_supertype_conversion_impls_for_type(ty, ctx, throwable_text.as_ref(), runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -6847,6 +6852,15 @@ fn source_protocol_method_call_from_emission(
     arguments:Vec<RustExpr>, expected_argument_types:&[RustType],
     inventory:&crate::source_emission::SourceCallableEmissionInventory, ctx:LowerCtx<'_>,
 ) -> Option<CertifiedSourceProtocolCall> {
+    source_protocol_method_call_on_receiver(ty, declaring_ty, method, RustExpr::Var("self".into()),
+        arguments, expected_argument_types, inventory, ctx)
+}
+
+fn source_protocol_method_call_on_receiver(
+    ty:&TypeDecl, declaring_ty:&TypeDecl, method:&MethodDecl, receiver:RustExpr,
+    arguments:Vec<RustExpr>, expected_argument_types:&[RustType],
+    inventory:&crate::source_emission::SourceCallableEmissionInventory, ctx:LowerCtx<'_>,
+) -> Option<CertifiedSourceProtocolCall> {
     let placement=source_shared_storage_placement(&ty.name,ctx);
     if !placement.shared() || !placement.is_implemented()
         || !ctx.source_emission.contains_declaration(ty) {return None;}
@@ -6856,7 +6870,7 @@ fn source_protocol_method_call_from_emission(
     let emitted=inventory.exact_companion(&key,expected_argument_types)?;
     if emitted.emitted_owner!=crate::java_signature::JavaOwnerKey::source_type(ty)
         || arguments.len()!=emitted.argument_types.len() {return None;}
-    let mut args=vec![apply_clone_projection(RustExpr::Var("self".into()))];
+    let mut args=vec![apply_clone_projection(receiver)];
     args.extend(arguments);
     let call=function_call_projection(
         owner_associated_path_projection(&emitted.rust_owner,&emitted.rust_name),args,
@@ -16000,7 +16014,9 @@ fn lower_delegating_constructor(
     if let Some(function) = native_charset_coder_base::lower_super(ty, ctor, body, env, ctx) {
         return Some(function);
     }
-    if let Some(base) = native_charset_base::lower_super(ty, body, env, ctx) {
+    if let Some(base) = native_charset_base::lower_super(ty, body, env, ctx)
+        .or_else(|| checked_hash_map::lower_linked_super(ty, ctor, body, env, ctx))
+    {
         let body_trailing = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(
             &body.statements[1..],
         )?;
@@ -16021,7 +16037,7 @@ fn lower_delegating_constructor(
             let mut function = constructor_function_shell_with_facts_and_support_contexts(
                 ty, ctor, ctx.signatures,
                 vec![expr_stmt(crate::unsupported::compile_error_expr(
-                    "native Charset construction requires actual Java defaults before instance initialization; required reference fields need prepared null storage",
+                    "native superclass construction requires actual Java defaults before instance initialization; required reference fields need prepared null storage",
                 ))],
                 ctx.facts, &source_bound_support_programs(ctx), Some(ctx.clone_requirement_cache),
             );

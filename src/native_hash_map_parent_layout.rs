@@ -3,15 +3,19 @@ use crate::{
     execution_world::WorldPlan,
     facts::FactSet,
     instantiated_native_ancestry::{BinderId, BinderOwner, BoundOwner, BoundType},
-    java_ir::{Expr, JavaType, Member, Modifier, Program, SourceTypeNames, TypeDecl, TypeKind},
+    java_ir::{ConstructorDecl, Expr, JavaType, Member, MethodDecl, Modifier, PrimitiveType,
+        Program, SourceTypeNames, TypeDecl, TypeKind},
     original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, OriginalCallSiteId,
-        OriginalHierarchySelectedOwner, ReceiverRole, source_declaration_sites},
-    original_string_type_binding::{PreparedConstructorBodyScope, PreparedOriginalTypeReplay},
+        OriginalDeclarationId, OriginalExecutableContext, OriginalHierarchySelectedOwner, OriginalJavaTypeSelection,
+        OriginalSelectedTypeOrigin, ReceiverRole, source_declaration_sites},
+    original_string_type_binding::{MemberTypePosition, PreparedConstructorBodyScope,
+        PreparedMemberTypeTransportScope, PreparedOriginalTypeReplay},
     slot_shape::{RustSlotShape, ViewShape},
     types::nullable_java_type,
 };
 
 pub(crate) const HASH_MAP: &str = "java.util.HashMap";
+pub(crate) const LINKED_HASH_MAP: &str = "java.util.LinkedHashMap";
 const LIST: &str = "java.util.List";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,12 +31,14 @@ pub(crate) struct Layout {
     parameters: Vec<String>,
     key: JavaType,
     element: JavaType,
+    linked_constructor: Option<OriginalDeclarationId>,
+    linked_hook: Option<OriginalDeclarationId>,
     stock_virtual_calls: Vec<(OriginalCallSiteId, StockVirtualOperation)>,
     array_list_births: Vec<crate::diagnostics::Span>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StockVirtualOperation { Get, Put }
+pub(crate) enum StockVirtualOperation { Get, Put, Size }
 
 impl Layout {
     fn matches(&self, owner: &TypeDecl) -> bool {
@@ -43,10 +49,31 @@ impl Layout {
     }
 
     pub(crate) fn field_type(&self) -> JavaType {
+        let value = if self.is_linked() { self.element.clone() } else { self.list_type() };
         JavaType::Named {
-            name: HASH_MAP.into(),
-            args: vec![nullable_java_type(self.key.clone()), nullable_java_type(self.list_type())],
+            name: self.parent_name().into(),
+            args: vec![nullable_java_type(self.key.clone()), nullable_java_type(value)],
         }
+    }
+
+    pub(crate) fn parent_name(&self) -> &'static str {
+        if self.is_linked() { LINKED_HASH_MAP } else { HASH_MAP }
+    }
+
+    pub(crate) fn is_linked(&self) -> bool { self.linked_constructor.is_some() }
+
+    pub(crate) fn linked_constructor(&self, ctor: &ConstructorDecl) -> Option<&OriginalDeclarationId> {
+        let registered = self.linked_constructor.as_ref()?;
+        let id = ctor.original_type_context.as_ref()?.named_declaration_at(ctor.span, "constructor_declaration")?;
+        (id == registered).then_some(registered)
+    }
+
+    pub(crate) fn linked_hook(&self, method: &MethodDecl) -> bool {
+        self.linked_hook.as_ref().is_some_and(|registered| {
+            method.original_type_context.as_ref().and_then(|index| {
+                index.named_declaration_at(method.span, "method_declaration")
+            }) == Some(registered)
+        })
     }
 
     pub(crate) fn list_type(&self) -> JavaType {
@@ -124,7 +151,8 @@ impl Layout {
         let (_, selected) = matches.next()?;
         if matches.next().is_some() { return None; }
         match (selected, name.as_str(), args.len()) {
-            (StockVirtualOperation::Get, "get", 1) | (StockVirtualOperation::Put, "put", 2) => Some(*selected),
+            (StockVirtualOperation::Get, "get", 1) | (StockVirtualOperation::Put, "put", 2)
+            | (StockVirtualOperation::Size, "size", 0) => Some(*selected),
             _ => None,
         }
     }
@@ -132,9 +160,80 @@ impl Layout {
     pub(crate) fn map_storage(&self) -> RustSlotShape {
         let mut shape = RustSlotShape::for_storage(self.field_type());
         shape.view = ViewShape::CheckedHashMap;
-        shape.nested_collection_views.push((self.list_type(), ViewShape::ListInterface));
+        if !self.is_linked() {
+            shape.nested_collection_views.push((self.list_type(), ViewShape::ListInterface));
+        }
         shape
     }
+}
+
+pub(crate) fn extend_linked_hook_storage_requirements(
+    program: &Program,
+    facts: &FactSet,
+    requirements: &mut std::collections::BTreeMap<String, crate::storage_strategy::StoragePlacement>,
+) {
+    for site in source_declaration_sites(program) {
+        let owner = site.owner();
+        if facts.native_hash_map_parent_layouts.lookup(owner, facts).is_some_and(|layout| layout.linked_hook.is_some()) {
+            let placement = crate::storage_strategy::StoragePlacement::new(true, false, false);
+            requirements.entry(owner.name.clone()).and_modify(|previous| *previous = previous.join(placement))
+                .or_insert(placement);
+        }
+    }
+}
+
+fn linked_eviction_override(
+    owner: &TypeDecl,
+    key: &JavaType,
+    value: &JavaType,
+    namespace: &Program,
+    scope: &PreparedMemberTypeTransportScope<'_>,
+) -> Option<OriginalDeclarationId> {
+    let names = owner.source_names.as_ref()?;
+    let peers = source_declaration_sites(namespace);
+    let mut matching_owner = peers.iter().map(|site| site.owner())
+        .filter(|candidate| candidate.source_names.as_ref() == Some(names));
+    let declared_owner = matching_owner.next()?;
+    if matching_owner.next().is_some() { return None; }
+    let binder = |ty: &JavaType| match ty {
+        JavaType::Named { name, args } if args.is_empty() && owner.type_params.contains(name) =>
+            Some(format!("{}:{name}", names.binary)),
+        _ => None,
+    };
+    let expected_key = binder(key)?;
+    let expected_value = binder(value)?;
+    let mut matching = owner.members.iter().filter_map(|member| {
+        let Member::Method(method) = member else { return None; };
+        let [formal] = method.params.as_slice() else { return None; };
+        if method.name != "removeEldestEntry" || method.body.is_none() || formal.is_varargs()
+            || !method.type_params.is_empty() || method.modifiers.contains(&Modifier::Static)
+            || ![Modifier::Public, Modifier::Protected].iter().any(|visibility| method.modifiers.contains(visibility))
+            || method.return_type != JavaType::Primitive(PrimitiveType::Boolean)
+        {
+            return None;
+        }
+        let context = crate::original_string_type_binding::named_executable_context(member)?;
+        let mut declarations = declared_owner.members.iter().filter(|candidate| {
+            crate::original_string_type_binding::named_executable_context(candidate).as_ref() == Some(&context)
+        });
+        let declared = declarations.next()?;
+        if declarations.next().is_some() { return None; }
+        let Member::Method(declared_method) = declared else { return None; };
+        let [declared_formal] = declared_method.params.as_slice() else { return None; };
+        let entry = scope.member_declaration_graph(declared_owner, declared, MemberTypePosition::MethodParameter(0), &declared_formal.ty)?;
+        let OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+            enclosing: None, arguments } = entry else { return None; };
+        if binary_name != "java.util.Map$Entry" || module != "java.base"
+            || !matches!(arguments.as_slice(), [OriginalJavaTypeSelection::TypeVariable { identity: key },
+                OriginalJavaTypeSelection::TypeVariable { identity: value }] if *key == expected_key && *value == expected_value)
+        {
+            return None;
+        }
+        let OriginalExecutableContext::NamedCallable(method) = context else { return None; };
+        Some(method)
+    });
+    let method = matching.next()?;
+    matching.next().is_none().then_some(method)
 }
 
 fn observed_virtual_call(
@@ -142,14 +241,16 @@ fn observed_virtual_call(
     expression: &Expr,
     scope: &PreparedConstructorBodyScope<'_>,
     facts: &FactSet,
+    linked: bool,
 ) -> Option<(OriginalCallSiteId, StockVirtualOperation)> {
     let Expr::Call { receiver: None, name, args, origin, type_args, .. } = expression else { return None; };
     if !type_args.is_empty() || !crate::native_operation_backend::default_member(HASH_MAP, name, args.len(), &[], facts) {
         return None;
     }
-    let (operation, descriptor) = match (name.as_str(), args.len()) {
-        ("get", 1) => (StockVirtualOperation::Get, "(Ljava/lang/Object;)Ljava/lang/Object;"),
-        ("put", 2) => (StockVirtualOperation::Put, "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
+    let (operation, descriptor, result) = match (name.as_str(), args.len(), linked) {
+        ("get", 1, false) => (StockVirtualOperation::Get, "(Ljava/lang/Object;)Ljava/lang/Object;", "Ljava/util/List;"),
+        ("put", 2, false) => (StockVirtualOperation::Put, "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "Ljava/util/List;"),
+        ("size", 0, true) => (StockVirtualOperation::Size, "()I", "I"),
         _ => return None,
     };
     let selected = scope.method_selection(owner, expression).ok().flatten()?;
@@ -158,7 +259,7 @@ fn observed_virtual_call(
         && original.target_origin() == "CLASS" && original.invocation_mode() == InvocationMode::Virtual
         && original.receiver_role() == ReceiverRole::None && original.java_name() == name
         && original.declared_erasure_descriptor() == descriptor && !original.declared_varargs()
-        && original.invocation_result_descriptor() == "Ljava/util/List;")
+        && original.invocation_result_descriptor() == result)
         .then(|| (origin.original_site().expect("authenticated original call site").clone(), operation))
 }
 
@@ -170,16 +271,46 @@ impl Catalog {
     }
 
     pub(crate) fn lookup(&self, owner: &TypeDecl, facts: &FactSet) -> Option<&Layout> {
-        if !backend_current(facts) { return None; }
+        if !base_backend_current(facts) { return None; }
         let mut matches = self.layouts.iter().filter(|layout| layout.matches(owner));
         let layout = matches.next()?;
-        matches.next().is_none().then_some(layout)
+        (matches.next().is_none() && parents_backend_current(layout.is_linked(), facts)).then_some(layout)
     }
 }
 
-fn backend_current(facts: &FactSet) -> bool {
-    [HASH_MAP, "java.util.AbstractMap", "java.util.Map", LIST, "java.util.ArrayList"].into_iter()
+fn base_backend_current(facts: &FactSet) -> bool {
+    [HASH_MAP, "java.util.AbstractMap", "java.util.Map"].into_iter()
         .all(|owner| crate::native_operation_backend::default_owner(owner, facts))
+}
+
+fn parents_backend_current(linked: bool, facts: &FactSet) -> bool {
+    if linked {
+        crate::native_operation_backend::default_owner(LINKED_HASH_MAP, facts)
+            && crate::native_operation_backend::default_member(LINKED_HASH_MAP, "new", 3, &[], facts)
+    } else {
+        [LIST, "java.util.ArrayList"].into_iter()
+            .all(|owner| crate::native_operation_backend::default_owner(owner, facts))
+    }
+}
+
+fn linked_super_constructor(
+    owner: &TypeDecl,
+    scope: &PreparedConstructorBodyScope<'_>,
+) -> Option<OriginalDeclarationId> {
+    if !owner.modifiers.contains(&Modifier::Final) { return None; }
+    let mut constructors = owner.members.iter().filter_map(|member| {
+        let Member::Constructor(ctor) = member else { return None; };
+        Some((member, ctor))
+    });
+    let (member, ctor) = constructors.next()?;
+    if constructors.next().is_some() { return None; }
+    let OriginalExecutableContext::NamedCallable(caller) =
+        crate::original_string_type_binding::named_executable_context(member)? else { return None; };
+    let selected = scope.chain_selection(&caller, ctor, ConstructorEdgeKind::Super).ok().flatten()?;
+    let original = selected.original_selection();
+    (original.target_binary_owner() == LINKED_HASH_MAP && original.target_module() == "java.base"
+        && original.target_origin() == ConstructorTargetOrigin::Class
+        && original.declared_erasure_descriptor() == "(IFZ)V").then_some(caller)
 }
 
 pub(crate) fn collect(
@@ -188,42 +319,55 @@ pub(crate) fn collect(
     facts: &FactSet,
     world: &WorldPlan,
 ) -> Catalog {
-    if world.is_jvm() || !backend_current(facts) { return Catalog::default(); }
+    if world.is_jvm() || !base_backend_current(facts) { return Catalog::default(); }
     let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
     else { return Catalog::default(); };
     let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return Catalog::default(); };
+    let namespace = prepared.namespace();
+    let member_types = prepared.member_type_transport_scope(namespace);
     let declarations = source_declaration_sites(program);
     let layouts = declarations.iter().filter_map(|site| {
         let owner = site.owner();
-        if owner.kind != TypeKind::Class || owner.modifiers.contains(&Modifier::Abstract)
-            || owner.members.iter().any(|member| matches!(member, Member::Constructor(_)))
-        { return None; }
+        if owner.kind != TypeKind::Class || owner.modifiers.contains(&Modifier::Abstract) { return None; }
         let names = owner.source_names.as_ref()?;
         let extends = owner.extends.as_ref()?;
         let count = 1 + owner.implements.len();
-        if !matches!(prepared.original_selected_superclass_owner(names, count),
-            Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module })
-                if canonical == HASH_MAP && binary == HASH_MAP && module == "java.base")
-        { return None; }
+        let OriginalHierarchySelectedOwner::Class { canonical, binary, module } =
+            prepared.original_selected_superclass_owner(names, count)? else { return None; };
+        if canonical != binary || module != "java.base" { return None; }
+        let linked = match binary.as_str() {
+            HASH_MAP => false,
+            LINKED_HASH_MAP => true,
+            _ => return None,
+        };
+        if !parents_backend_current(linked, facts) { return None; }
         let (bound_owner, arguments) = prepared.original_bound_parent(names, 0, count)?;
-        if !matches!(bound_owner, BoundOwner::External(name) if name == HASH_MAP) {
+        if !matches!(bound_owner, BoundOwner::External(name) if name == binary) {
             return None;
         }
-        let [key, BoundType::Named { owner: BoundOwner::External(list_owner), args }] = arguments
-        else { return None; };
-        let [element] = args.as_slice() else { return None; };
-        if list_owner != LIST { return None; }
+        let [key, value] = arguments else { return None; };
+        let (element, linked_constructor) = if linked {
+            (value, Some(linked_super_constructor(owner, &scope)?))
+        } else {
+            if owner.members.iter().any(|member| matches!(member, Member::Constructor(_))) {
+                return None;
+            }
+            let BoundType::Named { owner: BoundOwner::External(list_owner), args } = value else { return None; };
+            let [element] = args.as_slice() else { return None; };
+            if list_owner != LIST { return None; }
+            let selected = scope.default_super_selection_for_type(owner).ok().flatten()?;
+            if selected.target_binary_owner() != HASH_MAP || selected.target_module() != "java.base"
+                || selected.target_origin() != ConstructorTargetOrigin::Class
+                || selected.declared_erasure_descriptor() != "()V"
+            { return None; }
+            (element, None)
+        };
         let binder = |ty: &BoundType| {
             let BoundType::Binder(BinderId { owner: BinderOwner::Type(declaration), index }) = ty
             else { return None; };
             (declaration == &names.canonical).then_some(())?;
             Some(JavaType::Named { name: owner.type_params.get(*index)?.clone(), args: Vec::new() })
         };
-        let selected = scope.default_super_selection_for_type(owner).ok().flatten()?;
-        if selected.target_binary_owner() != HASH_MAP || selected.target_module() != "java.base"
-            || selected.target_origin() != ConstructorTargetOrigin::Class
-            || selected.declared_erasure_descriptor() != "()V"
-        { return None; }
         // Until descendant layout replay and virtual operations are proven,
         // refuse this direct-source layout when the packet has a child.
         if declarations.iter().any(|candidate| {
@@ -233,19 +377,27 @@ pub(crate) fn collect(
                     Some(OriginalHierarchySelectedOwner::Source { declaration, .. })
                         if Some(declaration) == names.original_declaration.as_ref()))
         }) { return None; }
+        let key = binder(key)?;
+        let element = binder(element)?;
+        let linked_hook = if linked {
+            member_types.as_ref().and_then(|scope| linked_eviction_override(owner, &key, &element, namespace, scope))
+        } else {
+            None
+        };
         let mut layout = Layout {
             names: names.clone(), wire: owner.name.clone(), extends: extends.clone(),
-            parameters: owner.type_params.clone(), key: binder(key)?, element: binder(element)?,
+            parameters: owner.type_params.clone(), key, element,
+            linked_constructor, linked_hook,
             stock_virtual_calls: Vec::new(), array_list_births: Vec::new(),
         };
         for member in &owner.members {
             let Member::Method(method) = member else { continue; };
             if let Some(body) = &method.body {
                 crate::semantic_analysis::walk_block_exprs(body, &mut |expression| {
-                    if let Some(operation) = observed_virtual_call(owner, expression, &scope, facts) {
+                    if let Some(operation) = observed_virtual_call(owner, expression, &scope, facts, linked) {
                         layout.stock_virtual_calls.push(operation);
                     }
-                    if let Some(birth) = layout.observed_array_list_birth(owner, expression, &scope, facts) {
+                    if !linked && let Some(birth) = layout.observed_array_list_birth(owner, expression, &scope, facts) {
                         layout.array_list_births.push(birth);
                     }
                 });

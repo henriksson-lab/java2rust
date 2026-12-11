@@ -500,17 +500,25 @@ impl<K, V> JavaCheckedMapState<K, V> {
 
 /// The native local allocation for a checked typed HashMap. Cloning the
 /// handle preserves Java map identity and shares all later writes.
-pub struct JavaCheckedHashMap<K, V>(std::rc::Rc<std::cell::RefCell<JavaCheckedMapState<K, V>>>);
+pub struct JavaCheckedHashMap<K, V>(
+    std::rc::Rc<std::cell::RefCell<JavaCheckedMapState<K, V>>>,
+    Option<std::rc::Rc<JavaLinkedMapSourceView<K, V>>>,
+);
+
+struct JavaLinkedMapSourceView<K, V> {
+    identity: *const (),
+    remove_eldest: Box<dyn Fn(JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>>,
+}
 
 impl<K, V> Clone for JavaCheckedHashMap<K, V> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self(self.0.clone(), self.1.clone())
     }
 }
 
 impl<K, V> JavaReferenceIdentity for JavaCheckedHashMap<K, V> {
     fn java_reference_identity(&self) -> *const () {
-        std::rc::Rc::as_ptr(&self.0).cast()
+        self.1.as_ref().map_or_else(|| std::rc::Rc::as_ptr(&self.0).cast(), |view| view.identity)
     }
 }
 
@@ -540,6 +548,19 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         Ok(map)
     }
 
+    pub fn with_linked_source<O: 'static>(
+        mut self, owner: std::rc::Rc<O>,
+        remove_eldest: impl Fn(&std::rc::Rc<O>, JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException> + 'static,
+    ) -> Self {
+        assert!(self.0.borrow().linked.is_some(), "linked source view requires a linked map allocation");
+        let identity = std::rc::Rc::as_ptr(&owner).cast();
+        self.1 = Some(std::rc::Rc::new(JavaLinkedMapSourceView {
+            identity,
+            remove_eldest: Box::new(move |entry| remove_eldest(&owner, entry)),
+        }));
+        self
+    }
+
     fn with_table_policy(initial_capacity: usize, load_factor: f32) -> Self {
         Self(std::rc::Rc::new(std::cell::RefCell::new(
             JavaCheckedMapState {
@@ -554,7 +575,7 @@ impl<K, V> JavaCheckedHashMap<K, V> {
                 revision: 0,
                 structural_mod_count: 0,
             },
-        )))
+        )), None)
     }
 
     pub fn len(&self) -> usize {
@@ -671,6 +692,10 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         K: JavaCheckedHashMapKey,
     {
         let state = self.0.borrow();
+        if let Some(linked) = &state.linked {
+            return std::iter::successors(linked.head(), |id| linked.after(*id))
+                .map(|id| state.entry(id).key.clone()).collect();
+        }
         state
             .bins
             .iter()
@@ -1268,7 +1293,11 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     }
 
     pub fn put_result(&self, key: K, value: V) -> Result<Option<V>, JavaException> {
-        self.put(key, value, true)
+        if let Some(view) = &self.1 {
+            self.put_linked_with_eldest_result(key, value, |entry| (view.remove_eldest)(entry))
+        } else {
+            self.put(key, value, true)
+        }
     }
 
     pub fn put_linked_with_eldest_result(
@@ -1276,7 +1305,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
         remove_eldest: impl FnOnce(JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>,
     ) -> Result<Option<V>, JavaException> {
         assert!(self.0.borrow().linked.is_some(), "eldest callback requires a linked map allocation");
-        let replaced = self.put_result(key, value)?;
+        let replaced = self.put(key, value, true)?;
         if replaced.is_some() {
             return Ok(replaced);
         }

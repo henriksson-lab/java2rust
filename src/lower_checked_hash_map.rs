@@ -3,7 +3,8 @@ use super::*;
 use crate::original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, ReceiverRole};
 
 pub(super) fn direct_parent_conversion(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<String> {
-    ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    if layout.is_linked() { return None; }
     let parent = ctx.signatures.field_shape(&ty.name, "__java_super")?;
     if parent.view != ViewShape::CheckedHashMap || parent.native_allocation.sync() {
         return None;
@@ -15,6 +16,100 @@ pub(super) fn direct_parent_conversion(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Opti
         "impl<{binders}> From<&{name}<{binders}>> for {parent} {{\n    \
          fn from(source: &{name}<{binders}>) -> Self {{ source.__java_super.clone() }}\n}}"
     ))
+}
+
+pub(super) fn lower_linked_super(
+    ty: &TypeDecl,
+    ctor: &ConstructorDecl,
+    body: &Block,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<RustExpr> {
+    use crate::native_hash_map_parent_layout::LINKED_HASH_MAP;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    let caller = layout.linked_constructor(ctor)?;
+    let verified = (|| {
+        let prepared = ctx.prepared_original_types?;
+        let scope = prepared.constructor_body_scope(ctx.support_local_type_program).ok().flatten()?;
+        let selected = scope.chain_selection(caller, ctor, ConstructorEdgeKind::Super).ok().flatten()?;
+        let original = selected.original_selection();
+        let shape = ctx.signatures.field_shape(&ty.name, "__java_super")?;
+        (original.target_binary_owner() == LINKED_HASH_MAP && original.target_module() == "java.base"
+            && original.target_origin() == ConstructorTargetOrigin::Class
+            && original.declared_erasure_descriptor() == "(IFZ)V" && shape.view == ViewShape::CheckedHashMap
+            && source_constructor_returns_result(ty, ctor, ctx)).then_some(())
+    })();
+    let Some(Stmt::ConstructorInvocation { kind: ConstructorInvocationKind::Super, args, .. }) = body.statements.first() else {
+        return None;
+    };
+    if verified.is_none() || args.len() != 3 {
+        return Some(crate::unsupported::compile_error_expr(
+            "native LinkedHashMap construction requires its authenticated checked superclass initializer",
+        ));
+    }
+    let mut operands = Vec::new();
+    let mut statements = Vec::new();
+    for (index, (argument, primitive)) in args.iter().zip([PrimitiveType::Int, PrimitiveType::Float, PrimitiveType::Boolean]).enumerate() {
+        let slot = Slot::Argument(RustSlotShape::for_storage(JavaType::Primitive(primitive)));
+        let value = lower_expr_for_slot_with_refinements(argument, env, slot, ctx, &ExprRefinements::default());
+        let name = env.fresh_local_name(&format!("__java_linked_map_argument_{index}"));
+        statements.push(ordered_assignment_let_stmt(&name, value));
+        operands.push(RustExpr::Var(name));
+    }
+    let call = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "with_linked_order_result"]), operands);
+    let needs = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap);
+    Some(needs.preserve(RustExpr::Block {
+        stmts: statements,
+        tail: Some(Box::new(propagate_result_projection(call))),
+    }))
+}
+
+pub(super) fn linked_source_adapter(
+    owner: &TypeDecl,
+    inventory: Option<&crate::source_emission::SourceCallableEmissionInventory>,
+    ctx: LowerCtx<'_>,
+) -> Result<Option<String>, String> {
+    let Some(layout) = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts) else { return Ok(None); };
+    let Some(method) = owner.members.iter().find_map(|member| match member {
+        Member::Method(method) if layout.linked_hook(method) => Some(method),
+        _ => None,
+    }) else { return Ok(None); };
+    let missing = || format!("native LinkedHashMap requires a checked owning eviction callback for {}", owner.name);
+    let inventory = inventory.ok_or_else(missing)?;
+    let placement = source_shared_storage_placement(&owner.name, ctx);
+    if !placement.shared() || !placement.is_implemented() || placement.sync() {
+        return Err(missing());
+    }
+    let signature = ctx.signatures.method_signature(owner, method).ok_or_else(missing)?;
+    let [entry] = signature.params() else { return Err(missing()); };
+    let entry = entry.shape();
+    if entry.view != ViewShape::CheckedLinkedMapEntry || entry.optional_element_type().is_none() {
+        return Err(missing());
+    }
+    let entry_type = rust_type_for_slot_with_facts_and_representations(entry, ctx.facts, ctx.representations);
+    let checked = source_protocol_method_call_on_receiver(owner, owner, method,
+        RustExpr::Var("source".into()),
+        vec![option_some_projection(RustExpr::Var("entry".into()))], &[entry_type], inventory, ctx)
+        .ok_or_else(missing)?;
+    if checked.source_ok_type != RustType::Bool || !checked.where_bounds.is_empty() {
+        return Err(missing());
+    }
+    let map = ctx.signatures.field_shape(&owner.name, "__java_super").ok_or_else(missing)?;
+    if map.view != ViewShape::CheckedHashMap { return Err(missing()); }
+    let map = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(map, ctx.facts, ctx.representations));
+    let owner_type = rust_use_name_for_source_type(owner);
+    let handle = placement.wrap(owner_type.clone());
+    let payload = if placement.interior_mutable() { "original.borrow()" } else { "original" };
+    let parameters = crate::item_assembly::rust_impl_params_for_source_type(owner, ctx.support_local_type_program, Some(ctx.representations)).join(", ");
+    let callback = emit::emit_expr(&checked.checked_call);
+    Ok(Some(format!(r#"
+impl<{parameters}> From<{handle}> for {map} {{
+    fn from(original: {handle}) -> Self {{
+        let map = {{ {payload}.__java_super.clone() }};
+        map.with_linked_source(original, |source, entry| {callback})
+    }}
+}}
+"#)))
 }
 
 pub(super) fn lower_sorted_keys(
@@ -282,6 +377,7 @@ fn inherited_stock_receiver(
     let method = match layout.stock_virtual_operation(expr)? {
         StockVirtualOperation::Get => NativeCollectionMethod::MapGet,
         StockVirtualOperation::Put => NativeCollectionMethod::MapInsert,
+        StockVirtualOperation::Size => NativeCollectionMethod::Len,
     };
     let shape = ctx.signatures.field_shape(&owner.name, "__java_super")?.clone();
     if shape.view != ViewShape::CheckedHashMap || shape.native_allocation.sync() {
@@ -289,10 +385,15 @@ fn inherited_stock_receiver(
     }
     let receiver = match ctx.current_self_handle {
         Some(handle) if source_type_uses_implemented_shared_storage(current_type, ctx) => {
-            if source_shared_storage_placement(current_type, ctx).sync() {
+            let placement = source_shared_storage_placement(current_type, ctx);
+            if placement.sync() {
                 return None;
             }
-            receiver_method_call_projection_exact(RustExpr::Var(handle.into()), "borrow", vec![])
+            if placement.interior_mutable() {
+                receiver_method_call_projection_exact(RustExpr::Var(handle.into()), "borrow", vec![])
+            } else {
+                RustExpr::Var(handle.into())
+            }
         }
         Some(handle) => RustExpr::Var(handle.into()),
         None => this_expr(),

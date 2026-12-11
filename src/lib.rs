@@ -1881,6 +1881,9 @@ fn build_batch_translation_context_with_world(
             &support_program, source_symbols.prepared_original_type_replay(),
             &semantic.facts, &mut native_storage_requirements,
         );
+        native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
+            &support_program, &semantic.facts, &mut native_storage_requirements,
+        );
     }
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &support_program, &semantic.usage, &resolved_context.facts,
@@ -2535,6 +2538,9 @@ fn translate_parsed_source_with_context(
     native_output_stream_call::extend_storage_requirements(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut native_header_requirements,
+    );
+    native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
+        &semantic_program, &semantic.facts, &mut native_header_requirements,
     );
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &semantic_program, &semantic.usage, &semantic_resolved_facts,

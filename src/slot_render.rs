@@ -1530,7 +1530,11 @@ pub(crate) fn native_allocation_has_outer_carrier(
 fn checked_hash_map_slot_rust_type(
     shape: &RustSlotShape, facts: &FactSet, representations: &RepresentationPlan,
 ) -> Option<RustType> {
-    if shape.view != ViewShape::CheckedHashMap { return None; }
+    let carrier = match shape.view {
+        ViewShape::CheckedHashMap => "JavaCheckedHashMap",
+        ViewShape::CheckedLinkedMapEntry => "JavaCheckedLinkedEntry",
+        _ => return None,
+    };
     if shape.native_allocation.sync() {
         return Some(RustType::Raw("compile_error!(\"checked HashMap requires a synchronized key and table carrier\")".into()));
     }
@@ -1538,7 +1542,7 @@ fn checked_hash_map_slot_rust_type(
         crate::shape_projection::native_collection_stored_child_shape(shape, index, facts, representations)
             .map(|child| rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
     };
-    let payload = rust_generic_type("JavaCheckedHashMap", vec![child(0)?, child(1)?]);
+    let payload = rust_generic_type(carrier, vec![child(0)?, child(1)?]);
     let nullable = shape.optional_element_type().is_some();
     let borrowed = matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow);
     let reference = |inner| RustType::Ref {

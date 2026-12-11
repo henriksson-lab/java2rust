@@ -373,7 +373,7 @@ pub(crate) fn external_inherited_instance_fields_for_type(
         && seen_fields.insert("__java_super".to_string())
     {
         let mut field = ExternalInheritedInstanceField::new(
-            crate::native_hash_map_parent_layout::HASH_MAP.into(), "__java_super".into(),
+            layout.parent_name().into(), "__java_super".into(),
             "__java_super".into(), layout.field_type(), Some(NullabilityState::DefinitelyNonNull),
         );
         field.hash_map_base_layout = Some(layout.clone());

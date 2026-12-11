@@ -70,6 +70,7 @@ pub enum FallibilityReason {
     /// Possible validation failures of an authenticated Charset superclass
     /// constructor. This is completion analysis, not native execution proof.
     NativeCharsetConstructorValidationThrow,
+    NativeLinkedHashMapConstructorValidationThrow,
     /// An exactly selected native cause constructor invokes virtual source
     /// text, independently of the constructor's checked Java throws list.
     NativeThrowableVirtualTextThrow,
@@ -804,6 +805,20 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NativeCharsetConstructorValidationThrow);
     }
+    if !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        for declaration in crate::original_java_authority::source_declaration_sites(program) {
+            let owner = declaration.owner();
+            let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else { continue; };
+            for member in &owner.members {
+                let Member::Constructor(ctor) = member else { continue; };
+                if layout.linked_constructor(ctor).is_some() {
+                    let entry = callables.entry(CallableKey::source_constructor_for_type(owner, ctor)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::NativeLinkedHashMapConstructorValidationThrow);
+                }
+            }
+        }
+    }
     for key in call_graph.class_initialization_ensures() {
         let entry=callables.entry(key.clone()).or_default();
         entry.returns_result=true;
@@ -890,6 +905,7 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else {
                 continue;
             };
+            if layout.is_linked() { continue; }
             let expression = |expr: &Expr, _: &crate::expr_shape::ShapeEnv| {
                 let mut selected = false;
                 crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |child| {

@@ -405,6 +405,30 @@ impl PreparedMemberTypeTransportScope<'_> {
         position: MemberTypePosition,
         current: &JavaType,
     ) -> Option<OwnedClassTypeMask> {
+        let row = self.current_member_row(owner, member, position, current)?;
+        let mask = row.sealed.as_ref()?;
+        (&mask.schema == current).then(|| mask.clone())
+    }
+
+    /// Full declaration graph for specialized checked runtime contracts.
+    /// Callers must certify the selected namespace and every binder they use.
+    pub(crate) fn member_declaration_graph(
+        &self,
+        owner: &TypeDecl,
+        member: &Member,
+        position: MemberTypePosition,
+        current: &JavaType,
+    ) -> Option<&OriginalJavaTypeSelection> {
+        self.current_member_row(owner, member, position, current).map(|row| &row.graph)
+    }
+
+    fn current_member_row(
+        &self,
+        owner: &TypeDecl,
+        member: &Member,
+        position: MemberTypePosition,
+        current: &JavaType,
+    ) -> Option<&Row> {
         let input = self.input;
         let owner_id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
         let id = member_id(member)?;
@@ -447,8 +471,7 @@ impl PreparedMemberTypeTransportScope<'_> {
         if rows.next().is_some() {
             return None;
         }
-        let mask = row.sealed.as_ref()?;
-        (&mask.schema == current).then(|| mask.clone())
+        Some(row)
     }
 }
 
