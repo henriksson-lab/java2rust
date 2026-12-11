@@ -36,7 +36,9 @@ pub(crate) fn retained_native_iteration_element_type(
     shape: &RustSlotShape,
     facts: &FactSet,
 ) -> Option<JavaType> {
-    if !shape.native_allocation.shared() {
+    if !shape.native_allocation.shared()
+        && shape.view != crate::slot_shape::ViewShape::CheckedTreeCollection
+    {
         return None;
     }
     EffectiveFacts::new(facts).retained_native_collection_kind(&shape.java_ty)?;

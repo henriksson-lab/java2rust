@@ -5079,6 +5079,15 @@ pub fn shape_coercion_plan_with_facts(
             // A synchronized receiver does not add an outer Arc/Mutex or
             // change the local view's ABI.
             Default::default()
+        } else if shape.view == ViewShape::CheckedTreeCollection
+            && counterpart.view == ViewShape::CheckedTreeCollection
+            && !shape.native_allocation.sync()
+            && !counterpart.native_allocation.sync()
+        {
+            // Both slots already use the same local operation header. Its
+            // allocation is internal, so generic Set/Collection escape
+            // constraints do not add another Rc or cell around that header.
+            Default::default()
         } else if shape.view == ViewShape::ReferenceArray {
             // The operation header owns the backing reference internally;
             // sync chooses its physical view ABI, never an outer payload shell.

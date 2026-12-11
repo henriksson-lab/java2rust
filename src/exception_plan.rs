@@ -995,7 +995,7 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         program, facts, signatures, representations,
         |expr| matches!(expr, Expr::Call { name, args, .. }
             if matches!((name.as_str(), args.len()),
-                ("iterator" | "hasNext" | "has_next" | "next" | "close", 0)
+                ("iterator" | "hasNext" | "has_next" | "next" | "remove" | "close", 0)
                     | ("onClose" | "on_close", 1))),
         None, block_has_unhandled_checked_native_iterator,
     ) {
@@ -2873,6 +2873,13 @@ fn block_has_unhandled_checked_native_iterator(
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
             let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = node
                 else { return; };
+            if name == "remove" && args.is_empty()
+                && crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx).view
+                    == crate::slot_shape::ViewShape::CheckedTreeIterator
+            {
+                found = true;
+                return;
+            }
             let target = crate::call_plan::plan_call_target_with_facts_and_arity(
                 Some(receiver), name, args.len(), resolved.as_ref(), facts, env.type_env());
             found |= matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaInstance {

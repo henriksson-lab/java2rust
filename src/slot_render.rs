@@ -1533,6 +1533,7 @@ fn checked_hash_map_slot_rust_type(
     let carrier = match shape.view {
         ViewShape::CheckedHashMap => "JavaCheckedHashMap",
         ViewShape::CheckedTreeMap => "JavaCheckedTreeMap",
+        ViewShape::CheckedTreeCollection => "JavaCheckedTreeCollection",
         ViewShape::CheckedLinkedMapEntry => "JavaCheckedLinkedEntry",
         _ => return None,
     };
@@ -1547,7 +1548,12 @@ fn checked_hash_map_slot_rust_type(
         }
         Some(rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
     };
-    let payload = rust_generic_type(carrier, vec![child(0)?, child(1)?]);
+    let children = if shape.view == ViewShape::CheckedTreeCollection {
+        vec![child(0)?]
+    } else {
+        vec![child(0)?, child(1)?]
+    };
+    let payload = rust_generic_type(carrier, children);
     let nullable = shape.optional_element_type().is_some();
     let borrowed = matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow);
     let reference = |inner| RustType::Ref {

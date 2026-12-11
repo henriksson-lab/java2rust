@@ -73,6 +73,10 @@ pub enum ViewShape {
     CheckedHashMap,
     /// Ordered map retaining the comparator and checked Comparable keys.
     CheckedTreeMap,
+    /// Owning checked Set/Collection operations produced by an admitted tree view.
+    CheckedTreeCollection,
+    /// Checked cursor produced by a retained tree collection.
+    CheckedTreeIterator,
     /// Signature-only projection of an authenticated TreeMap comparator domain.
     CheckedTreeComparator(Box<JavaType>),
     /// Retained LinkedHashMap node selected as the original eviction callback's entry.

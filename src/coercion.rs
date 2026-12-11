@@ -10144,12 +10144,15 @@ pub(crate) fn clone_native_allocation_reference_for_evaluation(
     value: RustExpr,
     shape: &RustSlotShape,
 ) -> RustExpr {
-    if shape.view == ViewShape::CheckedHashMap {
+    let checked_reference = match shape.view {
+        ViewShape::CheckedHashMap => Some("JavaCheckedHashMap"),
+        ViewShape::CheckedTreeCollection => Some("JavaCheckedTreeCollection"),
+        _ => None,
+    };
+    if let Some(carrier) = checked_reference {
         return RustExpr::shaped(
             RustExprShape::OwnedRecovery,
-            clone_reference_carrier_for_evaluation(
-                value, shape, RustExpr::path(["JavaCheckedHashMap", "clone"]),
-            ),
+            clone_reference_carrier_for_evaluation(value, shape, RustExpr::path([carrier, "clone"])),
         );
     }
     // Rc::clone/Arc::clone can still be ambiguous when Java interfaces bring

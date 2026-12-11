@@ -1891,6 +1891,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_tree_map.rs").into()));
+        file.items.push(RustItem::Raw(include_str!("java_checked_tree_collection.rs").into()));
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort)
         || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree)
@@ -28453,6 +28454,13 @@ fn refine_local_plan_from_initializer(
         .unwrap_or_else(|| {
             infer_expr_shape_with_context(initializer, env, ctx.expr_shape_context())
         });
+    if initializer_shape.view == ViewShape::CheckedTreeCollection
+        && !local_plan.binding_mutable()
+        && java_types_have_same_erased_identity(declared_ty, initializer_shape.nominal_java_type())
+    {
+        local_plan.set_shape(initializer_shape);
+        return local_plan;
+    }
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if let (Some(old), Some(new)) = (
         effective.native_enumeration_element_type(&local_plan.shape().java_ty)
@@ -28486,6 +28494,9 @@ fn refine_local_plan_from_initializer(
                 shape.require_native_allocation_at(path, *placement);
             }
             shape.inherit_nested_collection_views(&initializer_shape);
+            if initializer_shape.view == ViewShape::CheckedTreeIterator && !local_plan.binding_mutable() {
+                shape.view = ViewShape::CheckedTreeIterator;
+            }
             // The selected producer publishes its actual owning Object child.
             // Qualified JavaType alone cannot recreate that storage receipt in
             // a delegated body whose original local plan predates publication.
@@ -40163,7 +40174,7 @@ fn lower_source_iterable_iterator_expr(
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
     let inferred = infer_expr_shape_with_context(iterable, env, ctx.expr_shape_context());
-    let shape = if inferred.native_allocation.shared() {
+    let shape = if inferred.native_allocation.shared() || inferred.view == ViewShape::CheckedTreeCollection {
         // Native view inference knows the backing allocation (e.g. values()
         // on a retained map). A nominal external summary must not erase it
         // and send an Rc-backed view down the plain .iter() path.
@@ -40176,6 +40187,12 @@ fn lower_source_iterable_iterator_expr(
         ctx.facts,
         Some(ctx.representations),
     ) {
+        if shape.view == ViewShape::CheckedTreeCollection {
+            let cursor = checked_hash_map::lower_tree_collection_receiver(
+                iterable, &shape, "iterator", env, ctx, refinements,
+            );
+            return Some((cursor, element_shape));
+        }
         let target = CallTargetPlan::NativeCollectionMethod {
             receiver: iterable,
             receiver_ty: Some(shape.java_ty),
@@ -87953,7 +87970,7 @@ fn system_identity_operand_has_canonical_header(shape:&RustSlotShape,ctx:LowerCt
             }
         }
     }
-    if source_class_views::identity_capability(shape,ctx) || owning_reference_array_identity_header(shape,ctx) || native_string_identity_header(shape,ctx) || reference_identity_enum_carrier(shape,ctx){return true;}
+    if shape.view == ViewShape::CheckedTreeCollection || source_class_views::identity_capability(shape,ctx) || owning_reference_array_identity_header(shape,ctx) || native_string_identity_header(shape,ctx) || reference_identity_enum_carrier(shape,ctx){return true;}
     let physical=rust_type_for_slot_with_facts_and_representations(shape,ctx.facts,ctx.representations);
     let physical=match &physical {RustType::Option(inner)=>inner.as_ref(),other=>other};
     rust_type_is_top_level_shared_handle(physical) || matches!(physical,RustType::Ref{inner,..}if rust_type_is_top_level_shared_handle(inner))
@@ -88005,8 +88022,9 @@ fn lower_generic_reference_identity(
     let generic = java_type_is_in_scope_type_parameter(&payload(left_shape), ctx)
         || java_type_is_in_scope_type_parameter(&payload(right_shape), ctx);
     let native_shared_operand = [left_shape, right_shape].iter().any(|shape| {
-        crate::effective_facts::EffectiveFacts::new(ctx.facts)
-            .native_shared_reference_carrier(&shape.java_ty)
+        matches!(shape.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeCollection)
+            || crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                .native_shared_reference_carrier(&shape.java_ty)
     });
     let enum_carrier = |shape: &RustSlotShape| {
         let ty = payload(shape);
@@ -88023,7 +88041,8 @@ fn lower_generic_reference_identity(
             })
     };
     let identity_carrier = |shape: &RustSlotShape| {
-        if source_class_views::identity_capability(shape,ctx)
+        if matches!(shape.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeCollection)
+            || source_class_views::identity_capability(shape,ctx)
             || owning_reference_array_identity_header(shape, ctx)
             || enum_carrier(shape)
             || native_string_identity_header(shape,ctx)

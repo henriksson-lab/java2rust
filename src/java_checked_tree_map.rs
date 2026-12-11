@@ -16,6 +16,7 @@ struct JavaCheckedTreeMapState<K, V> {
     reentered_structure: bool,
     size: i32,
     structural_mod_count: i32,
+    collection_identities: [std::cell::OnceCell<std::rc::Rc<()>>; 2],
 }
 
 enum JavaCheckedTreeMapQuery<K> {
@@ -63,6 +64,7 @@ impl<K, V> JavaCheckedTreeMap<K, V> {
             reentered_structure: false,
             size: 0,
             structural_mod_count: 0,
+            collection_identities: Default::default(),
         })
     }
 
@@ -222,6 +224,7 @@ impl<K: Clone, V: Clone> JavaCheckedTreeMap<K, V> {
             active_operations: 0,
             reentered_structure: false,
             structural_mod_count: 0,
+            collection_identities: Default::default(),
         })
     }
 }

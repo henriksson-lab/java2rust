@@ -3859,6 +3859,19 @@ fn seed_checked_tree_map_fields(program: &Program, facts: &FactSet, constraints:
                         add_constructor_param_constraint(constraints, &key, &param.name, nullable.clone());
                         add_constructor_param_constraint(constraints, &key, &param.name, comparator.clone());
                     }
+                    Member::Method(method) if layout.view_getter(method).is_some() => {
+                        let operation = layout.view_getter(method).expect("checked view getter");
+                        let (child, _) = operation.view_child().expect("checked view operation");
+                        let key = MethodKey::source_method(owner, method);
+                        add_method_return_constraint(constraints, &key,
+                            SignatureConstraint::RequiredView(ViewShape::CheckedTreeCollection));
+                        add_method_return_constraint(constraints, &key,
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned));
+                        if child == 0 || matches!(layout.value_type(), JavaType::String) {
+                            add_method_return_constraint(constraints, &key,
+                                SignatureConstraint::NullableValueAtPath(vec![0]));
+                        }
+                    }
                     Member::Method(method) if layout.comparator_getter(method) => {
                         let key = MethodKey::source_method(owner, method);
                         add_method_return_constraint(constraints, &key, nullable.clone());
@@ -22488,6 +22501,8 @@ pub fn signature_constraint_provenance(
             | ViewShape::JavaSemanticHash
             | ViewShape::CheckedHashMap
             | ViewShape::CheckedTreeMap
+            | ViewShape::CheckedTreeCollection
+            | ViewShape::CheckedTreeIterator
             | ViewShape::CheckedTreeComparator(_)
             | ViewShape::CheckedLinkedMapEntry
             | ViewShape::ListInterface
@@ -45676,7 +45691,7 @@ fn constrained_return_shape_before_stored_view(
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
     if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::IteratorBulkConsumer(_)
         |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap
-        |ViewShape::CheckedTreeMap|ViewShape::CheckedTreeComparator(_)|ViewShape::CheckedLinkedMapEntry) {
+        |ViewShape::CheckedTreeMap|ViewShape::CheckedTreeCollection|ViewShape::CheckedTreeIterator|ViewShape::CheckedTreeComparator(_)|ViewShape::CheckedLinkedMapEntry) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

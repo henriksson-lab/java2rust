@@ -442,6 +442,22 @@ pub(crate) fn retained_native_map_view_result_shape(
     Some(view)
 }
 
+pub(crate) fn checked_tree_collection_shape(
+    parent: &RustSlotShape,
+    operation: crate::native_checked_tree_map_field::Operation,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Option<RustSlotShape> {
+    if parent.view != ViewShape::CheckedTreeMap {
+        return None;
+    }
+    let (index, owner) = operation.view_child()?;
+    let child = native_collection_stored_child_shape(parent, index, facts, representations)?;
+    let mut shape = native_cursor_shape_with_element(owner, child);
+    shape.view = ViewShape::CheckedTreeCollection;
+    Some(shape)
+}
+
 pub(crate) fn native_cursor_shape_with_element(
     owner: &str,
     mut child: RustSlotShape,
@@ -501,7 +517,11 @@ pub(crate) fn retained_native_collection_cursor_shape(
     if method==NativeCollectionMethod::ListIterator
         && (kind!=crate::stdlib::JavaCollectionKind::List || parent.native_allocation.sync()) {return None;}
     let child=native_collection_stored_child_shape(parent,0,facts,representations)?;
-    Some(native_cursor_shape_with_element(owner,child))
+    let mut cursor = native_cursor_shape_with_element(owner, child);
+    if parent.view == ViewShape::CheckedTreeCollection {
+        cursor.view = ViewShape::CheckedTreeIterator;
+    }
+    Some(cursor)
 }
 
 /// Retained element operations transfer an owned Java reference out of their

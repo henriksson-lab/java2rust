@@ -2328,6 +2328,17 @@ fn infer_expr_shape_with_context_and_external_index(
             return result;
         }
     }
+    if let Expr::Call { receiver: Some(receiver), .. } = expr
+        && let (Some(facts), Some(representations), Some(owner)) =
+            (ctx.facts, ctx.representations, ctx.current_type.or_else(|| env.current_type()))
+        && let Some(operation) = facts.native_checked_tree_map_fields.selected_view(owner, expr, facts)
+        && let Some(shape) = crate::shape_projection::checked_tree_collection_shape(
+            &infer_expr_shape_with_context_and_external_index(receiver, env, ctx, external_index),
+            operation, facts, representations,
+        )
+    {
+        return shape;
+    }
     if let Some(actual) = native_throwable_text_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
     if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
@@ -4457,9 +4468,22 @@ pub(crate) fn learn_stmt_shapes_with_context(
                 .unwrap_or_else(|| name.clone());
             let local_plan =
                 local_plan_for_declaration_shape(signatures, locals, binding.as_ref(), name, ty);
-            let shape = local_plan
+            let mut shape = local_plan
                 .map(|plan| plan.shape().clone())
                 .unwrap_or_else(|| fallback(ty));
+            if let Some(ctx) = ctx
+                && local_plan.is_some_and(|plan| !plan.binding_mutable())
+                && let Some(initializer) = initializer
+            {
+                let actual = infer_expr_shape_with_context(initializer, env, ctx);
+                if matches!(actual.view, ViewShape::CheckedTreeCollection | ViewShape::CheckedTreeIterator)
+                    && crate::slot_shape::java_types_have_same_erased_identity(
+                        shape.nominal_java_type(), actual.nominal_java_type(),
+                    )
+                {
+                    shape = actual;
+                }
+            }
             let env_binding = binding
                 .clone()
                 .or_else(|| local_plan.map(|plan| plan.binding().clone()));

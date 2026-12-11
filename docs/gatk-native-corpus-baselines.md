@@ -1783,3 +1783,13 @@ when there is a value, and passes through the original callback exception.
 A nullable Optional reference and an empty Optional retain distinct states.
 Java 17 and Native Rust agree on five rows with empty Native stderr at
 `a6b1b5cdf09b462c15116961b032958b9b6a3950bd983a7ce2d1149c3bc33dc7`.
+
+### Backed TreeMap collections and iterators
+
+The `CheckedTableViews` fixture exercises live key and value collections,
+identity across repeated view calls, an enhanced for loop, iterator removal,
+and fail-fast detection after a structural change. Java 17 and Native Rust
+agree on five rows with empty Native stderr at
+`bee572f073911ec70c346799a9cdf877eda53ad7732485a15cd7af24e84252a3`.
+The checked view keeps access to the original table while each iterator
+retains its own cursor and structural revision.

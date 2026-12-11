@@ -38,6 +38,7 @@ pub(crate) struct Layout {
     calls: Vec<CallSite>,
     comparator_formals: Vec<(OriginalDeclarationId, usize)>,
     comparator_getters: Vec<OriginalDeclarationId>,
+    view_getters: Vec<(OriginalDeclarationId, Operation)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +73,19 @@ pub(crate) enum Operation {
     Size,
     IsEmpty,
     Comparator,
+    KeySet,
+    Values,
 }
 
 impl Operation {
+    pub(crate) fn view_child(self) -> Option<(usize, &'static str)> {
+        match self {
+            Self::KeySet => Some((0, "java.util.Set")),
+            Self::Values => Some((1, "java.util.Collection")),
+            _ => None,
+        }
+    }
+
     fn select(name: &str, descriptor: &str, arity: usize) -> Option<Self> {
         match (name, descriptor, arity) {
             ("get", "(Ljava/lang/Object;)Ljava/lang/Object;", 1) => Some(Self::Get),
@@ -83,6 +94,8 @@ impl Operation {
             }
             ("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", 1) => Some(Self::Remove),
             ("containsKey", "(Ljava/lang/Object;)Z", 1) => Some(Self::ContainsKey),
+            ("keySet", "()Ljava/util/Set;", 0) => Some(Self::KeySet),
+            ("values", "()Ljava/util/Collection;", 0) => Some(Self::Values),
             ("size", "()I", 0) => Some(Self::Size),
             ("isEmpty", "()Z", 0) => Some(Self::IsEmpty),
             ("comparator", "()Ljava/util/Comparator;", 0) => Some(Self::Comparator),
@@ -96,6 +109,8 @@ impl Operation {
             Self::Put => ("put", 2),
             Self::Remove => ("remove", 1),
             Self::ContainsKey => ("containsKey", 1),
+            Self::KeySet => ("keySet", 0),
+            Self::Values => ("values", 0),
             Self::Size => ("size", 0),
             Self::IsEmpty => ("isEmpty", 0),
             Self::Comparator => ("comparator", 0),
@@ -153,6 +168,19 @@ impl Layout {
         self.comparator_formals
             .iter()
             .find_map(|(id, position)| (id == declaration).then_some(*position))
+    }
+
+    pub(crate) fn view_getter(&self, method: &MethodDecl) -> Option<Operation> {
+        let id = method.original_type_context.as_ref()?
+            .named_declaration_at(method.span, "method_declaration")?;
+        let [Stmt::Return(Some(expression))] = method.body.as_ref()?.statements.as_slice() else {
+            return None;
+        };
+        let operation = self.view_getters.iter().find_map(|(known, operation)| {
+            (id == known).then_some(*operation)
+        })?;
+        self.calls.iter().any(|call| call.operation == operation
+            && exact_expr_image(&call.expression, expression)).then_some(operation)
     }
 
     pub(crate) fn comparator_getter(&self, method: &MethodDecl) -> bool {
@@ -296,6 +324,27 @@ impl Catalog {
             .filter(|site| exact_expr_image(&site.expression, expression));
         let site = matches.next()?;
         (matches.next().is_none() && birth_backend_current(site.birth, facts)).then_some(site.birth)
+    }
+
+    pub(crate) fn selected_view(
+        &self,
+        current_owner: &str,
+        expression: &Expr,
+        facts: &FactSet,
+    ) -> Option<Operation> {
+        if !backend_current(facts) {
+            return None;
+        }
+        let mut candidates = self.layouts.iter()
+            .filter(|layout| layout.wire == current_owner)
+            .flat_map(|layout| &layout.calls)
+            .filter(|site| site.operation.view_child().is_some()
+                && exact_expr_image(&site.expression, expression));
+        let call = candidates.next()?;
+        let (name, arity) = call.operation.member();
+        (candidates.next().is_none() && crate::native_operation_backend::default_member(
+            &call.declaring_class, name, arity, &[], facts,
+        )).then_some(call.operation)
     }
 
     pub(crate) fn stock_call(
@@ -579,7 +628,7 @@ fn collect_field(
         facts,
     };
     let (births, comparator_formals) = proof.all_births()?;
-    let (calls, comparator_getters) = proof.calls();
+    let (calls, comparator_getters, view_getters) = proof.calls();
     Some(Layout {
         owner: names.clone(),
         wire: owner.name.clone(),
@@ -592,6 +641,7 @@ fn collect_field(
         calls,
         comparator_formals,
         comparator_getters,
+        view_getters,
     })
 }
 
@@ -712,9 +762,10 @@ impl ConstructorProof<'_, '_, '_> {
         Some((births, comparator_formals))
     }
 
-    fn calls(&self) -> (Vec<CallSite>, Vec<OriginalDeclarationId>) {
+    fn calls(&self) -> (Vec<CallSite>, Vec<OriginalDeclarationId>, Vec<(OriginalDeclarationId, Operation)>) {
         let mut calls = Vec::new();
         let mut getters = Vec::new();
+        let mut view_getters = Vec::new();
         for member in &self.owner.members {
             let body = match member {
                 Member::Method(method) => method.body.as_ref(),
@@ -732,19 +783,23 @@ impl ConstructorProof<'_, '_, '_> {
             });
             if let (Member::Method(method), [Stmt::Return(Some(expression))]) =
                 (member, body.statements.as_slice())
-                && calls.iter().any(|call| {
-                    call.operation == Operation::Comparator
-                        && exact_expr_image(&call.expression, expression)
-                })
-                && self.matches_comparator_return(&context, method)
+                && let Some(call) = calls.iter().find(|call| exact_expr_image(&call.expression, expression))
             {
-                let OriginalExecutableContext::NamedCallable(id) = context else {
-                    continue;
-                };
-                getters.push(id);
+                if call.operation == Operation::Comparator
+                    && self.matches_comparator_return(&context, method)
+                {
+                    if let OriginalExecutableContext::NamedCallable(id) = context {
+                        getters.push(id);
+                    }
+                } else if let Some((index, collection)) = call.operation.view_child()
+                    && self.matches_view_return(&context, method, index, collection)
+                    && let OriginalExecutableContext::NamedCallable(id) = context
+                {
+                    view_getters.push((id, call.operation));
+                }
             }
         }
-        (calls, getters)
+        (calls, getters, view_getters)
     }
 
     fn stock_call(
@@ -799,6 +854,39 @@ impl ConstructorProof<'_, '_, '_> {
             operation,
             declaring_class: class.into(),
         })
+    }
+
+    fn matches_view_return(
+        &self,
+        context: &OriginalExecutableContext,
+        method: &MethodDecl,
+        index: usize,
+        collection: &str,
+    ) -> bool {
+        if method.modifiers.contains(&Modifier::Static) || !method.type_params.is_empty() {
+            return false;
+        }
+        let mut matching = self.original.members.iter()
+            .filter(|member| named_executable_context(member).as_ref() == Some(context));
+        let Some(member @ Member::Method(original)) = matching.next() else {
+            return false;
+        };
+        let Some(field_children) = stock_arguments(self.graph, MAP) else {
+            return false;
+        };
+        let Some(child) = field_children.get(index) else {
+            return false;
+        };
+        matching.next().is_none()
+            && matches!((&method.return_type, &original.return_type),
+                (JavaType::Named { name, args }, JavaType::Named { name: original, args: original_args })
+                if [name, original].into_iter().all(|name| name == collection
+                    || collection.rsplit('.').next() == Some(name.as_str()))
+                    && args.len() == 1 && original_args.len() == 1)
+            && self.types.member_declaration_graph(
+                self.original, member, MemberTypePosition::MethodReturn, &original.return_type,
+            ).and_then(|graph| stock_arguments(graph, collection))
+                == Some(std::slice::from_ref(child))
     }
 
     fn matches_comparator_return(
