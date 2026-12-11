@@ -546,6 +546,7 @@ struct LowerCtx<'a> {
     anonymous_receiver: Option<(&'a JavaType, &'a [&'a MethodDecl])>,
     current_method: Option<&'a str>,
     current_method_decl: Option<&'a MethodDecl>,
+    current_anonymous_constructor_method: Option<(&'a Expr, &'a MethodDecl)>,
     /// Original declaration whose body is specialized in this inherited frame.
     current_inherited_method_decl: Option<&'a MethodDecl>,
     /// Selected lexical implementation identity for callback/body contracts;
@@ -1373,6 +1374,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         anonymous_receiver: None,
         current_method: None,
         current_method_decl: None,
+        current_anonymous_constructor_method: None,
         current_method_contract: None,
         current_inherited_method_decl: None,
         current_constructor: None,
@@ -2199,6 +2201,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         file.items.push(RustItem::Raw(concat!(
             include_str!("java_character_case_data.rs"),
             include_str!("java_character_case.rs"),
+        ).into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCharacterClassification) {
+        file.items.push(RustItem::Raw(concat!(
+            include_str!("java_character_class_data.rs"),
+            include_str!("java_character_class.rs"),
         ).into()));
     }
     if uses_checked_java_hash {
@@ -4665,6 +4673,8 @@ fn lower_type_with_emission(
         || ctx
             .representations
             .abstract_owner_uses_runtime_carrier(&ty.name);
+    let has_anonymous_base_payload = ctx.representations
+        .anonymous_class_base_requires_virtual_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
     let mut protocol_callables = (source_shared_storage_placement(&ty.name,ctx).shared()
@@ -4696,6 +4706,7 @@ fn lower_type_with_emission(
                 if construction_only
                     && !method.modifiers.contains(&Modifier::Static)
                     && !crate::abstract_declaration::construction_support_method(method)
+                    && !(has_anonymous_base_payload && method.body.is_some())
                 {
                     continue;
                 }
@@ -4724,7 +4735,7 @@ fn lower_type_with_emission(
         ty,
         ctx.support_local_type_program,
     ) {
-        if construction_only {
+        if construction_only && !(has_anonymous_base_payload && inherited.method().body.is_some()) {
             continue;
         }
         let emitted_from = functions.len();
@@ -16594,8 +16605,10 @@ fn source_super_constructor_fields_and_trailing_in_phase<'a>(
     ) && super_ty.extends.as_deref().is_some_and(|parent| {
         find_bodyful_context_type_by_key(ctx, parent).is_some()
     });
+    let parent_requires_ordered_replay =
+        source_super_constructor_requires_ordered_replay(super_ty, super_ctor, super_body);
     let replay_super = !ctx.representations.world_plan().is_jvm()
-        && (child_phase.is_some() || explicit_source_ancestor)
+        && (child_phase.is_some() || explicit_source_ancestor || parent_requires_ordered_replay)
         && std::ptr::eq(super_execution_ctor, super_ctor)
         && super_bindings.len() == super_execution_ctor.params.len()
         && super_execution_ctor.params.iter().all(|param| !param.is_varargs())
@@ -16744,7 +16757,7 @@ fn source_super_constructor_fields_and_trailing_in_phase<'a>(
         ))], Vec::new(), materialized_env.clone(), false));
     }
     let ordered_super_replay = child_phase.is_some() || super_phase.is_some()
-        || source_super_constructor_requires_ordered_replay(super_ty, super_ctor, super_body)
+        || parent_requires_ordered_replay
         || ctx.current_constructor_decl.is_some_and(|ctor| source_super_constructor_requires_ordered_replay(ty, ctor, body))
         || nested_explicit_super.as_ref().is_some_and(|(_, _, trailing, _, _)| !trailing.is_empty())
         || [super_ty, ty].iter().any(|decl| decl.members.iter().any(|member| {
@@ -45425,6 +45438,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
                 return lowered;
             }
             if let Some(anonymous) = lower_anonymous_interface_new_expr(
+                Some(expr),
                 ty,
                 args,
                 body.as_ref(),
@@ -68086,6 +68100,7 @@ fn native_numeric_parse_argument_plan(
         crate::call_plan::NativeJavaStaticMethod::IntegralSignum { primitive }
         | crate::call_plan::NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive }
         | crate::call_plan::NativeJavaStaticMethod::CharacterTransform { primitive, .. }
+        | crate::call_plan::NativeJavaStaticMethod::CharacterPredicate { primitive, .. }
             if arg_count == 1 =>
         {
             Some(ArgumentLoweringPlan::Shaped(vec![value_shape(
@@ -73475,7 +73490,7 @@ fn preferred_planned_or_external_call_result_shape(
 ) -> Option<RustSlotShape> {
     // A selected Character overload retains its primitive result even when a
     // same-leaf source owner declares a method with the same name and arity.
-    if let Some(shape) = crate::expr_shape::native_character_case_result_shape(expr, env, ctx.expr_shape_context()) {
+    if let Some(shape) = crate::expr_shape::native_character_intrinsic_result_shape(expr, env, ctx.expr_shape_context()) {
         return Some(shape);
     }
     if let Some(actual) = checked_hash_map::tree_cursor_next_shape(expr, env, ctx) { return Some(actual); }
@@ -90900,6 +90915,7 @@ fn lower_anonymous_erased_facade_new_for_concrete_slot(
 }
 
 fn lower_anonymous_interface_new_expr(
+    source_creation: Option<&Expr>,
     ty: &JavaType,
     args: &[Expr],
     body: Option<&Vec<Member>>,
@@ -90911,7 +90927,7 @@ fn lower_anonymous_interface_new_expr(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     if let Some(body) = body
-        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, resolved, qualifier, qualifier_is_prepared, env, ctx, refinements)
+        && let Some(lowered) = lower_anonymous_source_class_object_expr(source_creation, ty, args, body, resolved, qualifier, qualifier_is_prepared, env, ctx, refinements)
     {
         return Some(lowered);
     }
@@ -91039,6 +91055,7 @@ fn lower_anonymous_source_base_constructor_payload(
     }
 }
 fn lower_anonymous_source_class_object_expr(
+    source_creation: Option<&Expr>,
     ty: &JavaType,
     constructor_args: &[Expr],
     body: &[Member],
@@ -91223,6 +91240,7 @@ fn lower_anonymous_source_class_object_expr(
                     .cloned()
                     .collect::<Vec<_>>();
                 lower_anonymous_source_class_override_method(
+                    source_creation,
                     method,
                     base,
                     &base_rust_name,
@@ -91250,6 +91268,7 @@ fn lower_anonymous_source_class_object_expr(
                 .cloned()
                 .collect::<Vec<_>>();
             lower_anonymous_source_class_helper_method(
+                source_creation,
                 method,
                 &object_fields,
                 &mutated_fields,
@@ -91483,6 +91502,7 @@ fn anonymous_source_class_method_binding_names(method: &MethodDecl) -> HashMap<S
 }
 
 fn lower_anonymous_source_class_override_method(
+    source_creation: Option<&Expr>,
     method: &MethodDecl,
     base: &TypeDecl,
     base_rust_name: &str,
@@ -91580,7 +91600,18 @@ fn lower_anonymous_source_class_override_method(
         method_env.insert_field_shape(name.clone(), shape.clone());
     }
     if let Some(param_plans) = ctx.signatures.method_param_plans(base, contract_method) {
-        crate::expr_shape::insert_param_shapes_with_access_names(&mut method_env, &method.params, param_plans, &parameter_names);
+        let param_plans = param_plans.iter().enumerate().map(|(index, param)| {
+            match crate::representation_lowering::source_hierarchy_anonymous_varargs_param_shape(
+                base, contract_method, index, ctx.signatures, ctx.representations,
+            ) {
+                Some(shape) => crate::signature::ParamPlan::new(
+                    param.name().into(), param.java_ty().clone(), param.is_varargs(),
+                    shape, param.binding_mutable(),
+                ),
+                None => param.clone(),
+            }
+        }).collect::<Vec<_>>();
+        crate::expr_shape::insert_param_shapes_with_access_names(&mut method_env, &method.params, &param_plans, &parameter_names);
     }
     let method_ctx = LowerCtx {
         control_completion: None,
@@ -91589,6 +91620,7 @@ fn lower_anonymous_source_class_override_method(
         current_type: Some(&base.name),
         current_method: Some(&method.name),
         current_method_decl: Some(method),
+        current_anonymous_constructor_method: source_creation.map(|creation| (creation, method)),
         current_method_contract: None,
         current_inherited_method_decl: None,
         current_local_shapes: &[],
@@ -91654,6 +91686,7 @@ fn lower_anonymous_source_class_override_method(
 }
 
 fn lower_anonymous_source_class_helper_method(
+    source_creation: Option<&Expr>,
     method: &MethodDecl,
     object_fields: &[&crate::java_ir::FieldDecl],
     mutated_fields: &HashSet<String>,
@@ -91720,6 +91753,7 @@ fn lower_anonymous_source_class_helper_method(
         result_propagation_mode: ResultPropagationMode::UncaughtPanic,
         current_method: Some(&method.name),
         current_method_decl: Some(method),
+        current_anonymous_constructor_method: source_creation.map(|creation| (creation, method)),
         current_method_contract: None,
         current_inherited_method_decl: None,
         current_local_shapes: &[],
@@ -92714,6 +92748,10 @@ fn anonymous_source_class_return_expr(
         return match op {
             UnaryOp::Not => Some(format!("!({value})")),
             UnaryOp::BitNot => Some(format!("!({value})")),
+            UnaryOp::Neg if matches!(
+                infer_expr_shape_with_context(expr, env, ctx.expr_shape_context()).java_ty,
+                JavaType::Primitive(PrimitiveType::Float | PrimitiveType::Double)
+            ) => Some(format!("-({value})")),
             UnaryOp::Neg => Some(format!("({value}).wrapping_neg()")),
             UnaryOp::Pos => Some(value),
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => None,
@@ -92744,7 +92782,7 @@ fn anonymous_source_class_return_expr(
      runtime_fragments) {
         return Some(identity);
     }
-    let left = anonymous_source_class_return_binary_operand(
+    let rendered_left = anonymous_source_class_return_binary_operand(
         left,
         super_call,
         object_fields,
@@ -92753,7 +92791,7 @@ fn anonymous_source_class_return_expr(
         env,
         ctx,
      runtime_fragments)?;
-    let right = anonymous_source_class_return_binary_operand(
+    let rendered_right = anonymous_source_class_return_binary_operand(
         right,
         super_call,
         object_fields,
@@ -92762,6 +92800,11 @@ fn anonymous_source_class_return_expr(
         env,
         ctx,
      runtime_fragments)?;
+    if let Some(value) = anonymous_source_class_float_binary(
+        *op, left, right, (&rendered_left, &rendered_right), env, ctx, runtime_fragments,
+    ) {
+        return Some(value);
+    }
     let operation = match op {
         BinaryOp::Add => "wrapping_add",
         BinaryOp::Sub => "wrapping_sub",
@@ -92770,9 +92813,35 @@ fn anonymous_source_class_return_expr(
         BinaryOp::Rem => "wrapping_rem",
         _ => return None,
     };
-    Some(format!("({left}).{operation}({right})"))
+    Some(format!("({rendered_left}).{operation}({rendered_right})"))
 
     })
+}
+
+fn anonymous_source_class_float_binary(
+    op: BinaryOp,
+    left: &Expr,
+    right: &Expr,
+    rendered: (&str, &str),
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>,
+) -> Option<String> {
+    let shape_ctx = ctx.expr_shape_context();
+    let left_ty = infer_expr_shape_with_context(left, env, shape_ctx).java_ty;
+    let right_ty = infer_expr_shape_with_context(right, env, shape_ctx).java_ty;
+    let promotion = plan_numeric_binary_promotion(op, &left_ty, &right_ty)?;
+    if !matches!(promotion.promoted(), PrimitiveType::Float | PrimitiveType::Double) {
+        return None;
+    }
+    let (left, right) = rendered;
+    let expr = lower_numeric_binary_expr(
+        op,
+        RustExpr::raw_leaf(format!("({left})")),
+        RustExpr::raw_leaf(format!("({right})")),
+        promotion,
+    );
+    Some(runtime_fragments.render_expr(&expr))
 }
 
 fn anonymous_source_class_return_binary_operand(
@@ -92960,7 +93029,7 @@ fn anonymous_source_class_adapter_operand(
          runtime_fragments) {
             return Some(identity);
         }
-        let left = anonymous_source_class_adapter_operand(
+        let rendered_left = anonymous_source_class_adapter_operand(
             left,
             object_fields,
             mutated_fields,
@@ -92968,7 +93037,7 @@ fn anonymous_source_class_adapter_operand(
             env,
             ctx,
          runtime_fragments)?;
-        let right = anonymous_source_class_adapter_operand(
+        let rendered_right = anonymous_source_class_adapter_operand(
             right,
             object_fields,
             mutated_fields,
@@ -92976,6 +93045,12 @@ fn anonymous_source_class_adapter_operand(
             env,
             ctx,
          runtime_fragments)?;
+        if let Some(value) = anonymous_source_class_float_binary(
+            *op, left, right, (&rendered_left, &rendered_right), env, ctx, runtime_fragments,
+        ) {
+            return Some(value);
+        }
+        let (left, right) = (rendered_left, rendered_right);
         let rendered = match op {
             BinaryOp::Add => format!("({left}).wrapping_add({right})"),
             BinaryOp::Sub => format!("({left}).wrapping_sub({right})"),
@@ -93011,6 +93086,10 @@ fn anonymous_source_class_adapter_operand(
         return match op {
             UnaryOp::Not => Some(format!("!({value})")),
             UnaryOp::BitNot => Some(format!("!({value})")),
+            UnaryOp::Neg if matches!(
+                infer_expr_shape_with_context(expr, env, ctx.expr_shape_context()).java_ty,
+                JavaType::Primitive(PrimitiveType::Float | PrimitiveType::Double)
+            ) => Some(format!("-({value})")),
             UnaryOp::Neg => Some(format!("({value}).wrapping_neg()")),
             UnaryOp::Pos => Some(value),
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => None,
@@ -93688,7 +93767,7 @@ fn anonymous_source_class_local_statement_body(
                         anonymous_source_class_direct_super_call_returns_result(
                             expr, &local_env, ctx,
                         );
-                    let value = anonymous_source_class_return_expr(
+                    let mut value = anonymous_source_class_return_expr(
                         expr,
                         super_call,
                         object_fields,
@@ -93697,6 +93776,24 @@ fn anonymous_source_class_local_statement_body(
                         &local_env,
                         ctx,
                      runtime_fragments)?;
+                    if !direct_super_result
+                        && let Some(target) = ctx.current_return_shape
+                        && matches!(target.java_ty,
+                            JavaType::Primitive(PrimitiveType::Float | PrimitiveType::Double))
+                    {
+                        let source = infer_expr_shape_with_context(
+                            expr, &local_env, ctx.expr_shape_context(),
+                        );
+                        if let Some(promotion) = plan_numeric_binary_promotion(
+                            BinaryOp::Eq, &source.java_ty, &target.java_ty,
+                        ) && !promotion.left().is_empty()
+                        {
+                            let widened = crate::coercion::apply_coercions(
+                                RustExpr::raw_leaf(format!("({value})")), promotion.left(),
+                            );
+                            value = runtime_fragments.render_expr(&widened);
+                        }
+                    }
                     if wrap_returns_in_ok && !direct_super_result {
                         rendered.push_str(&format!("return Ok({value}); "));
                     } else {
@@ -100361,7 +100458,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         resolved,
         ..
     } = expr
-        && (matches!(name.as_str(), "valueOf" | "value_of") || crate::call_plan::is_character_case_name(name))
+        && (matches!(name.as_str(), "valueOf" | "value_of") || crate::call_plan::is_character_intrinsic_name(name))
         && let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
             receiver.as_deref(),
             name,
@@ -100376,7 +100473,8 @@ fn lower_expr_for_slot_with_refinements_impl(
                 method: crate::call_plan::NativeJavaStaticMethod::BoxedPrimitiveValueOf { .. }
                     | crate::call_plan::NativeJavaStaticMethod::CharacterValueOf
                     | crate::call_plan::NativeJavaStaticMethod::CharacterScalarValueOf
-                    | crate::call_plan::NativeJavaStaticMethod::CharacterTransform { .. },
+                    | crate::call_plan::NativeJavaStaticMethod::CharacterTransform { .. }
+                    | crate::call_plan::NativeJavaStaticMethod::CharacterPredicate { .. },
             }
         )
         && let Some(actual) = crate::call_plan::native_java_call_lowered_type(&target)
@@ -101362,9 +101460,15 @@ fn lower_expr_for_slot_with_refinements_impl(
         qualifier,
         ..
     } = expr
-        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, resolved.as_ref(), qualifier.as_deref(), false, env, ctx, refinements)
+        && let Some(lowered) = lower_anonymous_source_class_object_expr(Some(expr), ty, args, body, resolved.as_ref(), qualifier.as_deref(), false, env, ctx, refinements)
     {
         return if let Some(target) = slot_target_shape(&slot) {
+            if target.optional_element_type().is_some()
+                && matches!(target.dispatch, DispatchShape::ClosedEnum { .. })
+                && target.dispatch == ctx.representations.dispatch_for(ty)
+            {
+                return option_some_projection(lowered);
+            }
             crate::slot_render::shared_handle_construction_expr_with_representations(
                 target,
                 &crate::effective_facts::EffectiveFacts::new(ctx.facts),
@@ -146672,6 +146776,7 @@ class CallbackHolder {
             anonymous_receiver: None,
             current_method: None,
             current_method_decl: None,
+            current_anonymous_constructor_method: None,
             current_method_contract: None,
             current_inherited_method_decl: None,
             current_constructor: None,
@@ -159361,6 +159466,7 @@ class NumericBox {
             anonymous_receiver: None,
             current_method: None,
             current_method_decl: None,
+            current_anonymous_constructor_method: None,
             current_method_contract: None,
             current_inherited_method_decl: None,
             current_constructor: None,
@@ -161693,6 +161799,7 @@ class NullableBulkSet {
             arg_coercions: Vec::new(),
         };
         let lowered = lower_anonymous_interface_new_expr(
+            None,
             &resolved.constructed_type,
             &[],
             None,

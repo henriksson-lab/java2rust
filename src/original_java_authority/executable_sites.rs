@@ -367,6 +367,14 @@ impl OriginalSyntaxIndex {
     pub fn executable_contexts(&self) -> &[OriginalExecutableContext] {
         &self.executable_contexts
     }
+    pub(crate) fn executable_new_context_at(&self, span: Span) -> Option<&OriginalExecutableContext> {
+        if !self.valid_syntax {
+            return None;
+        }
+        let mut rows = self.executable_new_sites.iter().filter(|(_, site)| *site == span);
+        let (context, _) = rows.next()?;
+        rows.next().is_none().then_some(context)
+    }
     pub(crate) fn call_site_at(&self, span: Span) -> Option<&OriginalCallSiteId> {
         if !self.valid_syntax {
             return None;

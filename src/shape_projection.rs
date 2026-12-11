@@ -2061,7 +2061,7 @@ pub(crate) fn indexed_read_shape_for_access_with_representations(
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
     let mut shape = indexed_read_shape_for_access_with_facts(array, facts)?;
-    apply_source_interface_reference_dispatch(&mut shape, representations);
+    apply_indexed_storage_dispatch(array, &mut shape, representations);
     Some(shape)
 }
 
@@ -2184,8 +2184,25 @@ pub(crate) fn indexed_assignment_shape_with_representations(
     array:&RustSlotShape,facts:&FactSet,representations:&RepresentationPlan,
 )->Option<RustSlotShape>{
     let mut child=indexed_assignment_shape_with_facts(array,facts)?;
-    apply_source_interface_reference_dispatch(&mut child,representations);
+    apply_indexed_storage_dispatch(array, &mut child, representations);
     Some(child)
+}
+
+fn apply_indexed_storage_dispatch(
+    array: &RustSlotShape,
+    element: &mut RustSlotShape,
+    representations: &RepresentationPlan,
+) {
+    apply_source_interface_reference_dispatch(element, representations);
+    if matches!(crate::types::without_nullable(&array.java_ty), JavaType::Array(_))
+        && let dispatch @ DispatchShape::ClosedEnum { .. } =
+            representations.dispatch_for(crate::types::without_nullable(&element.java_ty))
+    {
+        // Array storage already contains the owning hierarchy carrier. A read
+        // copies that reference without projecting or rewrapping its payload.
+        element.dispatch = dispatch;
+        element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    }
 }
 
 pub fn indexed_assignment_shape_with_effective_facts(

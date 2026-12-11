@@ -316,3 +316,64 @@ Two fixtures in the broader Native callback suite also reproduce the
 missing no-argument `AssertionError` constructor on both builds. The
 normal verification reran the Character identifier contract using the
 same frozen producer artifacts.
+
+## exp4j built-in functions
+
+The two pinned sources contain 83 explicit declarations and 24
+javac-derived constructors. The original Native baseline emitted the 23
+anonymous implementations. Rust rejected the registry's stored-reference
+conversions, its inherited getter forwarding and several numeric
+expressions. It also rejected the missing constructor proof in the
+original `cot` body.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Function` | Composed source base with checked construction and an abstract `apply` dispatch contract |
+| `Function.name`, `numArguments` | Original name reference and argument count carried by each implementation |
+| `Function(String, int)`, `Function(String)` | Checked constructor and default-arity delegation, retaining Java's validation order and messages |
+| `Function.getName()`, `getNumArguments()` | Executable original getter bodies on the composed base |
+| `Function.apply(double...)` | Virtual Native entry dispatches to each compiled subclass with its checked array argument |
+| `Function.getAllowedFunctionCharacters()` | Fresh 53-unit array in the original order |
+| `Function.isValidFunctionName(String)` | Exact Java 17 letter and decimal-digit checks on UTF-16 code units |
+| `Functions`, javac-derived `Functions()` | Compiled source owner and default constructor |
+| `INDEX_SIN`, `INDEX_COS`, `INDEX_TAN`, `INDEX_COT`, `INDEX_LOG`, `INDEX_LOG1P`, `INDEX_ABS`, `INDEX_ACOS`, `INDEX_ASIN`, `INDEX_ATAN`, `INDEX_CBRT`, `INDEX_CEIL`, `INDEX_FLOOR`, `INDEX_SINH`, `INDEX_SQRT`, `INDEX_TANH`, `INDEX_COSH`, `INDEX_POW`, `INDEX_EXP`, `INDEX_EXPM1`, `INDEX_LOG10`, `INDEX_LOG2`, `INDEX_SGN` | All 23 original static index values |
+| `Functions.builtinFunctions`, static initializer | One class-initialization state owns a 23-entry nullable reference array populated once in source order |
+| `Functions.getBuiltinFunction(String)` | Original name comparisons, null miss and existing reference on lookup success |
+| `Functions$1` through `Functions$23`, their `apply` overrides and derived constructors | Separate source-backed anonymous allocations for `sin`, `cos`, `tan`, `cot`, `log`, `log1p`, `abs`, `acos`, `asin`, `atan`, `cbrt`, `ceil`, `floor`, `sinh`, `sqrt`, `tanh`, `cosh`, `pow`, `exp`, `expm1`, `log10`, `log2` and `signum`, with original argument reads, arithmetic, arity and checked effects |
+
+The registry stores the optional function carrier and copies the original
+reference on lookup. The Java-facing virtual call uses one nullable array
+handle contract. A named payload can borrow that same handle for its body.
+The `cot` constructor selection follows its exact anonymous method inside
+the original static initializer, and a checked parent constructor retains
+the original argument expressions as it binds their staged values.
+
+The standalone oracle covers 47 rows at
+`f35fbb44c171646dbae5fee34d1752a88b37ae3b37cdbbe091287d74f7168d1d`.
+The authored Java caller covers eight rows at
+`196495a58b4c61fd233d7d6e3080b1e2715610f8e19f34b7dc31f21920c52c54`,
+including concrete and anonymous subclass dispatch, null lookup, empty
+and null varargs arrays, and the original constructor validation errors.
+
+The frozen normal CLI and regular library SHA-256 digests are
+`b14389627e30b0f2e555465a9f21089ff704cf9a083cb46588f0cfb08b1af5e1`
+and `0857a0f414907c1d20e376a9e9571e4c9cb8c386601b6e681e2683eda5a669c4`.
+
+Four focused compiler regressions passed with `RUST_MIN_STACK=8388608`.
+They cover exact Character overload selection, the anonymous constructor's
+original executable and operand, primitive array reads in anonymous
+comparisons, and source varargs precedence over the same-named JDK SAM.
+The compiler test host used an isolated test checkout with compatibility
+updates for nine pre-existing test compilation errors. The pre-existing
+Character identifier test passed on the frozen normal build.
+
+The same build preserved all 27 JTS Dimension, Location and Position
+rows at `f0a0df9b16bcedd688aabacde96070f40fd681bc965bda3d12176b8c2572ee8a`
+and all eight GATK `CompressedDataList` rows at
+`3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8`.
+
+`FunctionValue::apply` dispatches to compiled implementations. A subclass
+supplied after translation as Java bytecode alone lacks a Native `apply`
+body and is unsupported. Include its source in the Native build or deploy
+a Rust implementation of `FunctionAnonymousDispatch` with the selected
+array and exception contract.

@@ -4583,6 +4583,19 @@ fn call_graph_method_target(
         );
     }
     if let Some(resolved) = resolved {
+        // A selected source declaration owns its call edge. Functional
+        // interface metadata accepts leaf spellings, and the capability table
+        // may only contain the short spelling of a qualified source owner.
+        if let Some((owner, method)) = crate::java_signature::resolved_source_method_decl(
+            context.program,
+            &context.current_type,
+            resolved,
+        ) {
+            return (
+                CallableKey::source_method_for_type(owner, method),
+                CallGraphEdgeKind::DirectMethodCall,
+            );
+        }
         if let Some(sam) = crate::stdlib::functional_interface_shape(
             &crate::stdlib::canonical_external_receiver_type_key(&resolved.declaring_type),
         ) && sam.method() == name
@@ -4603,7 +4616,7 @@ fn call_graph_method_target(
             );
         }
         return (
-            resolved_method_call_graph_key(resolved, context),
+            CallableKey::resolved_method(resolved),
             CallGraphEdgeKind::DirectMethodCall,
         );
     }
@@ -16665,6 +16678,69 @@ mod tests {
             "AnonymousHelperCallProbe",
             "make"
         )));
+    }
+
+    #[test]
+    fn source_function_varargs_edges_take_precedence_over_the_native_sam() {
+        let base = crate::parser::parse_java_source(
+            "package functions; public abstract class Function { public abstract double apply(double... values); }",
+        );
+        let caller = crate::parser::parse_java_source(r#"
+            package calls;
+            import functions.Function;
+            class Caller {
+                static double applyNull(Function function) { return function.apply((double[]) null); }
+                static double applyEmpty(Function function) { return function.apply(); }
+                static String stock(java.util.function.Function<String, String> function) {
+                    return function.apply("stock");
+                }
+            }
+            class Concrete extends Function {
+                public double apply(double... values) { return values[0]; }
+            }
+        "#);
+        assert!(!base.diagnostics.has_errors() && !caller.diagnostics.has_errors());
+        let mut program = caller.program;
+        crate::merge_program_context(&mut program, base.program);
+        let resolved = crate::resolve::resolve_program(&program, caller.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let program = &resolved.program;
+        let caller = program.types.iter().find(|ty| ty.name == "Caller").unwrap();
+        let source_method = |name| {
+            caller.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == name => Some(method),
+                _ => None,
+            }).unwrap()
+        };
+        let graph = build_call_graph_with_facts(program, &resolved.facts);
+        let plan = crate::exception_plan::plan_program_fallibility(program, &graph, &resolved.facts);
+        let declaration = program.types.iter().find(|ty| ty.name == "Function").unwrap();
+        let apply = declaration.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "apply" => Some(method),
+            _ => None,
+        }).unwrap();
+        let selected = CallableKey::source_method_for_type(declaration, apply);
+        for name in ["applyNull", "applyEmpty"] {
+            let method = source_method(name);
+            let [Stmt::Return(Some(Expr::Call { resolved: Some(call), .. }))] = method.body.as_ref().unwrap().statements.as_slice() else {
+                panic!("{name} requires a resolved call");
+            };
+            assert!(crate::java_signature::resolved_source_method_decl(program, &caller.name, call)
+                .is_some_and(|(owner, method)| CallableKey::source_method_for_type(owner, method) == selected));
+            let caller = CallableKey::source_method_for_type(caller, method);
+            assert!(graph.edges().iter().any(|edge| {
+                edge.caller() == &caller && edge.callee() == &selected
+                    && edge.kind() == CallGraphEdgeKind::DirectMethodCall
+            }), "{name}: {:?}", graph.edges());
+            assert!(plan.returns_result(&caller), "{name}");
+        }
+        let stock = CallableKey::source_method_for_type(caller, source_method("stock"));
+        assert!(graph.edges().iter().any(|edge| {
+            edge.caller() == &stock
+                && edge.callee().external_method_parts().is_some_and(|(owner, method, arity)| {
+                    owner == Some("java.util.function.Function") && method == "apply_result" && arity == 1
+                })
+        }), "{:?}", graph.edges());
     }
 
     #[test]

@@ -4953,7 +4953,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
             then_block,
             else_block,
         } => {
-            anonymous_source_class_super_return_is_supported(condition, field_names)
+            anonymous_source_class_local_condition_is_supported(condition, field_names, params)
                 && anonymous_source_class_local_statement_body_is_supported(
                     &then_block.statements,
                     field_names,
@@ -5237,6 +5237,34 @@ fn anonymous_source_class_primitive_array_access_is_supported(
             index.as_ref(),
             Expr::Literal(crate::java_ir::Literal::Int(_))
         )
+}
+
+fn anonymous_source_class_local_condition_is_supported(
+    condition: &Expr,
+    field_names: &[String],
+    params: &HashMap<String, JavaType>,
+) -> bool {
+    if anonymous_source_class_super_return_is_supported(condition, field_names) {
+        return true;
+    }
+    let Expr::Binary { op, left, right } = condition else {
+        return false;
+    };
+    if !matches!(
+        op,
+        crate::java_ir::BinaryOp::Eq
+            | crate::java_ir::BinaryOp::Ne
+            | crate::java_ir::BinaryOp::Lt
+            | crate::java_ir::BinaryOp::Le
+            | crate::java_ir::BinaryOp::Gt
+            | crate::java_ir::BinaryOp::Ge
+    ) {
+        return false;
+    }
+    [left, right].into_iter().all(|operand| {
+        anonymous_source_class_super_return_is_supported(operand, field_names)
+            || anonymous_source_class_primitive_array_access_is_supported(operand, params)
+    })
 }
 
 fn anonymous_source_class_guard_condition_is_supported(expr: &Expr) -> bool {
@@ -7407,6 +7435,38 @@ class PlainFieldMap {
             plan.type_representation("Base")
                 .map(|entry| entry.representation()),
             Some(ObjectRepresentation::SourceHierarchyCarrier { .. })
+        ));
+    }
+
+    #[test]
+    fn anonymous_comparison_admits_literal_index_of_primitive_array_parameter() {
+        let comparison = |index| Expr::Binary {
+            op: crate::java_ir::BinaryOp::Gt,
+            left: Box::new(Expr::ArrayAccess(
+                Box::new(Expr::Var("values".into(), Default::default())),
+                Box::new(index),
+            )),
+            right: Box::new(Expr::Literal(crate::java_ir::Literal::Int(0))),
+        };
+        let params = HashMap::from([(
+            "values".into(),
+            JavaType::Array(Box::new(JavaType::Primitive(
+                crate::java_ir::PrimitiveType::Double,
+            ))),
+        )]);
+        let literal = comparison(Expr::Literal(crate::java_ir::Literal::Int(0)));
+        assert!(anonymous_source_class_local_condition_is_supported(
+            &literal, &[], &params
+        ));
+        assert!(!anonymous_source_class_local_condition_is_supported(
+            &literal,
+            &[],
+            &HashMap::new(),
+        ));
+        assert!(!anonymous_source_class_local_condition_is_supported(
+            &comparison(Expr::Var("index".into(), Default::default())),
+            &[],
+            &params,
         ));
     }
 

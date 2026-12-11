@@ -2321,7 +2321,7 @@ fn infer_expr_shape_with_context_and_external_index(
     ctx: ExprShapeContext<'_>,
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
-    if let Some(shape) = native_character_case_result_shape(expr, env, ctx) {
+    if let Some(shape) = native_character_intrinsic_result_shape(expr, env, ctx) {
         return shape;
     }
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
@@ -2778,19 +2778,20 @@ fn infer_expr_shape_with_context_and_external_index(
     }
 }
 
-pub(crate) fn native_character_case_result_shape(
+pub(crate) fn native_character_intrinsic_result_shape(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
     use crate::call_plan::{CallExprPlan, CallTargetPlan, NativeJavaStaticMethod};
     let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
-    if !crate::call_plan::is_character_case_name(name) { return None; }
+    if !crate::call_plan::is_character_intrinsic_name(name) { return None; }
     let target = crate::call_plan::plan_call_expr(
         receiver.as_deref(), name, args, resolved.as_ref(), ctx.facts?, env.type_env(),
     );
     let CallExprPlan::Target(target @ CallTargetPlan::NativeJavaStatic {
-        method: NativeJavaStaticMethod::CharacterTransform { .. },
+        method: NativeJavaStaticMethod::CharacterTransform { .. }
+            | NativeJavaStaticMethod::CharacterPredicate { .. },
     }) = target else { return None; };
     crate::call_plan::native_java_call_lowered_type(&target).map(|result| result.into_slot_shape())
 }

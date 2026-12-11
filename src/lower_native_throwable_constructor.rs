@@ -98,12 +98,22 @@ fn with_new_operation_and_string_detail<R>(expr: &Expr, ctx: LowerCtx<'_>,
     for program in [ctx.program,ctx.support_local_type_program] {
         let Some(scope)=prepared.constructor_body_scope(program)? else{continue;};
         scoped=true;
-        let Some(owner)=lexical.and_then(|name|find_context_type_by_key(scope.current_program(),name)) else{continue;};
-        owned=true;
-        let Some(selected)=scope.new_selection_for_type(owner,expr)? else{continue;};
-        if !matches_emitting_frame(selected.original_selection().context(),expr,owner,ctx){
-            return Err("native Throwable constructor site belongs to a different emitting executable".into());
-        }
+        let selected = if let Some((creation, method)) = ctx.current_anonymous_constructor_method {
+            if !ctx.current_method_decl.is_some_and(|current| std::ptr::eq(current, method)) {
+                return Err("native Throwable constructor site belongs to a different emitting executable".into());
+            }
+            owned = true;
+            let Some(selected) = scope.new_selection_for_anonymous_method(creation, method, expr)? else { continue; };
+            selected
+        } else {
+            let Some(owner)=lexical.and_then(|name|find_context_type_by_key(scope.current_program(),name)) else{continue;};
+            owned=true;
+            let Some(selected)=scope.new_selection_for_type(owner,expr)? else{continue;};
+            if !matches_emitting_frame(selected.original_selection().context(),expr,owner,ctx){
+                return Err("native Throwable constructor site belongs to a different emitting executable".into());
+            }
+            selected
+        };
         let selected_operation = if let Some(owner) = string_detail {
             operation::select_string_assertion_detail(&selected, ctx.facts, ctx.representations.world_plan(), owner)
         } else { operation::select(&selected, ctx.facts, ctx.representations.world_plan()) };

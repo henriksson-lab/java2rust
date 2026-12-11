@@ -297,6 +297,83 @@ impl<'a> PreparedConstructorBodyScope<'a> {
             .new_context_for_owner_snapshot(declaration, site)? else { return Ok(None); };
         self.new_selection(context, current)
     }
+
+    /// Replay from a direct anonymous method in the complete registered
+    /// program. The emitted base payload is a representation detail and
+    /// cannot vouch for the lexical owner of this constructor expression.
+    pub(crate) fn new_selection_for_anonymous_method(
+        &self,
+        creation: &Expr,
+        method: &MethodDecl,
+        current: &Expr,
+    ) -> Result<Option<PreparedCurrentConstructorSelection<'a>>, String> {
+        let Expr::New { origin, body: Some(members), .. } = creation else { return Ok(None); };
+        let Some(owner) = origin.anonymous_class() else { return Ok(None); };
+        let Some(index) = &method.original_type_context else { return Ok(None); };
+        let Some(id) = index.named_declaration_at(method.span, "method_declaration") else { return Ok(None); };
+        if !owner.has_direct_method(id) {
+            return Ok(None);
+        }
+        let Some(body) = &method.body else { return Ok(None); };
+        let mut methods = members.iter().filter_map(|member| {
+            let Member::Method(saved) = member else { return None; };
+            let original = saved.original_type_context.as_ref()?.named_declaration_at(saved.span, "method_declaration")?;
+            (original == id).then_some(saved)
+        });
+        let Some(saved) = methods.next() else { return Ok(None); };
+        if methods.next().is_some() || saved != method
+            || saved.body.as_ref().is_none_or(|saved| !crate::original_java_authority::exact_block_image(saved, body))
+        {
+            return Ok(None);
+        }
+        let Expr::New { origin: selected_origin, .. } = current else { return Ok(None); };
+        let Some(site) = selected_origin.source_span() else { return Ok(None); };
+        let context = OriginalExecutableContext::NamedCallable(id.clone());
+        let Some(original) = self.replay.constructor_selections().expect("scope has catalogue")
+            .new_selection_for_anonymous_method_snapshot(owner, &context, site)?
+        else { return Ok(None); };
+        let mut occurrences = 0;
+        crate::semantic_analysis::walk_block_exprs(body, &mut |candidate| {
+            if exact_expr_image(candidate, current) { occurrences += 1; }
+        });
+        if occurrences != 1 {
+            return Ok(None);
+        }
+        let Some(mut enclosing_context) = origin.source_span().and_then(|span| index.executable_new_context_at(span)) else {
+            return Ok(None);
+        };
+        // A nested anonymous method has no named TYPE member in the replay
+        // program. Recover its nearest registered lexical root through the
+        // strictly enclosing anonymous creations from the original syntax.
+        while let OriginalExecutableContext::NamedCallable(method) = enclosing_context {
+            let mut owners = index.anonymous_classes().iter().filter(|owner| owner.has_direct_method(method));
+            let Some(parent) = owners.next() else { break; };
+            if owners.next().is_some() {
+                return Ok(None);
+            }
+            let span = parent.construction_byte_range();
+            let Some(parent_context) = index.executable_new_context_at(crate::diagnostics::Span::new(span.start, span.end)) else {
+                return Ok(None);
+            };
+            enclosing_context = parent_context;
+        }
+        let mut creations = 0;
+        let mut exact_creations = 0;
+        // Static initialization retains both the original Java body and its
+        // compiler-owned emission copy. Count only the original executable
+        // root, while requiring the emitted creation to match it exactly.
+        let roots = visit_context(self.current, enclosing_context, &mut |candidate| {
+            if matches!(candidate, Expr::New { origin, .. } if origin.anonymous_class() == Some(owner)) {
+                creations += 1;
+                exact_creations += usize::from(exact_expr_image(candidate, creation));
+            }
+        });
+        if roots != 1 || creations != 1 || exact_creations != 1 {
+            return Ok(None);
+        }
+        Ok(Some(PreparedCurrentConstructorSelection { original, current: self.current }))
+    }
+
     pub(crate) fn current_program(&self) -> &Program { self.current }
     pub(crate) fn contains_current_type(&self, current: &TypeDecl) -> bool {
         let Some(id) = current.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) else { return false; };

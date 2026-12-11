@@ -20,6 +20,7 @@ pub(crate) enum ReceiverRole {
 pub(super) struct OwnedExecutableEdge {
     source: PathBuf,
     context: Option<OriginalExecutableContext>,
+    anonymous_constructor_context: Option<(OriginalAnonymousClassId, OriginalExecutableContext)>,
     anonymous_field_initializer: Option<(Span, String)>,
     site: Span,
     method_site: Option<OriginalCallSiteId>,
@@ -54,7 +55,9 @@ pub(crate) struct VerifiedExecutableSelection<'a> {
 }
 impl VerifiedExecutableSelection<'_> {
     pub(crate) fn context(&self) -> &OriginalExecutableContext {
-        self.row.context.as_ref().unwrap()
+        self.row.context.as_ref().or_else(|| {
+            self.row.anonymous_constructor_context.as_ref().map(|(_, context)| context)
+        }).expect("verified executable context")
     }
     pub(crate) fn original_site(&self) -> Span {
         self.row.site
@@ -431,11 +434,11 @@ pub(super) fn parse_observation(
     if unit.program.package.as_deref().unwrap_or("") != f[28] {
         return Err("executable caller package mismatch".into());
     }
-    let context = unit
+    let original_context = unit
         .original_syntax
         .executable_context_at(&f[1], context_span, &f[5])
-        .cloned()
-        .filter(|context| {
+        .cloned();
+    let context = original_context.clone().filter(|context| {
             caller_owner.as_ref().is_some_and(|owner| match context {
                 OriginalExecutableContext::NamedCallable(id) => {
                     if f[1] == "CONSTRUCTOR" {
@@ -450,6 +453,27 @@ pub(super) fn parse_observation(
                 OriginalExecutableContext::InitializerBlock { owner: id, .. } => id == owner,
             })
         });
+    let anonymous_constructor_context = if context.is_none()
+        && caller_owner.is_none()
+        && f[10] == "NEW"
+        && let Some(context @ OriginalExecutableContext::NamedCallable(method)) = original_context.as_ref()
+        && f[1] == "METHOD"
+        && unit.original_syntax.executable_new_sites.iter().any(|(candidate, span)| {
+            candidate == context && *span == site
+        })
+    {
+        let mut owners = unit.original_syntax.anonymous_classes.iter().filter(|owner| {
+            owner.body_byte_range() == (owner_span.start()..owner_span.end())
+                && owner.has_direct_method(method)
+        });
+        let first = owners.next();
+        if owners.next().is_some() {
+            return Err("ambiguous original anonymous constructor caller".into());
+        }
+        first.map(|owner| (owner.clone(), context.clone()))
+    } else {
+        None
+    };
     if f[10] == "NEW"
         && context.is_some()
         && !unit
@@ -525,6 +549,7 @@ pub(super) fn parse_observation(
     };
     Ok(OwnedExecutableEdge {
         source,
+        anonymous_constructor_context,
         anonymous_field_initializer: (context.is_none() && caller_owner.is_none() && f[1] == "FIELD_INITIALIZER")
             .then(|| (context_span, f[5].clone())),
         context,
@@ -700,6 +725,49 @@ impl VerifiedOriginalEnvironment {
         }
         Ok(Some(VerifiedExecutableSelection { row }))
     }
+
+    /// Constructor selection in a direct anonymous method requires both the
+    /// exact executable row and the independently recorded anonymous owner.
+    /// Keep this separate from named-method selection and its other clients.
+    pub(super) fn anonymous_constructor_selection_snapshot<'a>(
+        &'a self,
+        path: &Path,
+        context: &OriginalExecutableContext,
+        site: Span,
+    ) -> Result<Option<(VerifiedExecutableSelection<'a>, &'a OriginalAnonymousClassId)>, String> {
+        let Some(source) = self.sources.get(path).filter(|source| source.as_str() == context.original_source()) else {
+            return Ok(None);
+        };
+        let mut rows = self.executable_edges.iter().filter_map(|row| {
+            let (owner, method) = row.anonymous_constructor_context.as_ref()?;
+            (row.source.as_path() == path && row.site == site && method == context).then_some((row, owner))
+        });
+        let Some((row, owner)) = rows.next() else { return Ok(None); };
+        if rows.next().is_some() {
+            return Err("ambiguous original anonymous constructor executable edge".into());
+        }
+        if row.target_origin != "CLASS" && row.owner.is_none()
+            || row.target_origin == "SOURCE_DECLARED" && row.declaration.is_none()
+        {
+            return Ok(None);
+        }
+        let mut classes = self.anonymous_classes.iter().filter(|class| {
+            class.source.as_path() == path
+                && class.binary_owner == row.caller_binary
+                && utf16_to_original_utf8(source, class.new_start_utf16) == Some(owner.construction_start)
+                && utf16_to_original_utf8(source, class.new_end_utf16) == Some(owner.construction_end)
+                && utf16_to_original_utf8(source, class.body_start_utf16) == Some(owner.body_start)
+                && utf16_to_original_utf8(source, class.body_end_utf16) == Some(owner.body_end)
+        });
+        if classes.next().is_none() {
+            return Ok(None);
+        }
+        if classes.next().is_some() {
+            return Err("ambiguous original anonymous constructor owner observation".into());
+        }
+        Ok(Some((VerifiedExecutableSelection { row }, owner)))
+    }
+
     pub(crate) fn method_selection(
         &self,
         path: &Path,

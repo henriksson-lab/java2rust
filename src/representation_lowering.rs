@@ -838,6 +838,15 @@ fn source_hierarchy_virtual_param_shape(
     signatures: &SignaturePlan,
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
+    if let Some(shape) = source_hierarchy_anonymous_varargs_param_shape(
+        owner,
+        method,
+        index,
+        signatures,
+        representations,
+    ) {
+        return Some(shape);
+    }
     // The carrier is the virtual-call boundary for every concrete payload.
     // Prefer the payload ABI when all implementations agree. This is more
     // authoritative than a separately solved declaration ABI (which can be
@@ -929,6 +938,36 @@ fn source_hierarchy_virtual_param_shape(
         return Some(param.shape().clone());
     }
     None
+}
+
+/// A shared primitive varargs array already owns a Java reference carrier.
+/// The virtual boundary uses the declaration's array slot and passes its
+/// handle by value. Concrete payloads may borrow that handle for the call.
+pub(crate) fn source_hierarchy_anonymous_varargs_param_shape(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    index: usize,
+    signatures: &SignaturePlan,
+    representations: &RepresentationPlan,
+) -> Option<RustSlotShape> {
+    let parameter = method.params.get(index)?;
+    if !parameter.is_varargs()
+        || !matches!(&parameter.ty, JavaType::Array(element) if matches!(element.as_ref(), JavaType::Primitive(_)))
+        || !representations.anonymous_class_base_requires_virtual_carrier(&owner.name)
+    {
+        return None;
+    }
+    let slot = signatures.method_param_plans(owner, method)?.get(index)?.shape();
+    if !slot.native_allocation.shared()
+        || !slot.native_allocation.is_implemented()
+        || slot.view != ViewShape::Native
+        || slot.dispatch != DispatchShape::Concrete
+    {
+        return None;
+    }
+    let mut slot = slot.clone();
+    slot.ownership = OwnershipShape::Owned;
+    Some(slot)
 }
 
 /// Locate the declaration whose Rust name is the carrier payload name.

@@ -333,6 +333,7 @@ pub(crate) struct PreparedOriginalConstructorSelection {
     modifiers: Vec<String>,
     owner_modifiers: Vec<String>,
     caller_owner: Option<OriginalDeclarationId>,
+    anonymous_method_owner: Option<OriginalAnonymousClassId>,
 }
 impl PreparedOriginalConstructorSelection {
     pub(crate) fn modifiers(&self) -> &[String] { &self.modifiers }
@@ -404,9 +405,28 @@ impl PreparedOriginalConstructorSelections {
         kind: ConstructorEdgeKind, site: Option<Span>,
     ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
         let mut rows = self.rows.iter().filter(|row| &row.context == context && row.kind == kind
+            && row.anonymous_method_owner.is_none()
             && (kind != ConstructorEdgeKind::New || row.site == site));
         let selected = rows.next();
         if rows.next().is_some() { return Err("ambiguous original constructor context across captured units".into()); }
+        Ok(selected)
+    }
+    pub(crate) fn new_selection_for_anonymous_method_snapshot(
+        &self,
+        owner: &OriginalAnonymousClassId,
+        context: &OriginalExecutableContext,
+        site: Span,
+    ) -> Result<Option<&PreparedOriginalConstructorSelection>, String> {
+        let mut rows = self.rows.iter().filter(|row| {
+            row.kind == ConstructorEdgeKind::New
+                && row.anonymous_method_owner.as_ref() == Some(owner)
+                && &row.context == context
+                && row.site == Some(site)
+        });
+        let selected = rows.next();
+        if rows.next().is_some() {
+            return Err("ambiguous original anonymous constructor site across captured units".into());
+        }
         Ok(selected)
     }
     pub(crate) fn new_selection(&self, path: &Path, role: OriginalTypeUnitRole,
@@ -443,7 +463,8 @@ impl PreparedOriginalConstructorSelections {
         self.environment.validate_unchanged()?;
         let path = path.canonicalize().map_err(|error| error.to_string())?;
         let mut rows = self.rows.iter().filter(|row| row.path == path && row.role == role
-            && &row.context == context && row.kind == kind && row.site == site);
+            && &row.context == context && row.kind == kind && row.site == site
+            && row.anonymous_method_owner.is_none());
         let selected = rows.next();
         if rows.next().is_some() { return Err("ambiguous prepared original constructor selection".into()); }
         Ok(selected)
@@ -462,7 +483,14 @@ impl OriginalTypeSelectionCensus<'_> {
             // EXE NEW observations also cover field and initializer contexts;
             // constructor-edge rows alone intentionally do not cover those.
             for (context, site) in &parsed.original_syntax.executable_new_sites {
-                let Some(selected) = environment.executable_selection_snapshot(&unit.path, context, *site, "NEW")? else { continue; };
+                let ordinary = environment.executable_selection_snapshot(&unit.path, context, *site, "NEW")?;
+                let (selected, anonymous_method_owner) = if let Some(selected) = ordinary {
+                    (selected, None)
+                } else if let Some((selected, owner)) = environment.anonymous_constructor_selection_snapshot(&unit.path, context, *site)? {
+                    (selected, Some(owner.clone()))
+                } else {
+                    continue;
+                };
                 let target_origin = match selected.target_origin() {
                     "CLASS" => ConstructorTargetOrigin::Class,
                     "SOURCE_DECLARED" => ConstructorTargetOrigin::SourceDeclared,
@@ -478,6 +506,7 @@ impl OriginalTypeSelectionCensus<'_> {
                     target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
                     modifiers: selected.modifiers().to_vec(), owner_modifiers: selected.owner_modifiers().to_vec(),
                     caller_owner: None,
+                    anonymous_method_owner,
                 });
             }
             for edge in environment.constructor_edges.iter().filter(|edge| edge.source == unit.path && edge.kind != ConstructorEdgeKind::New) {
@@ -499,6 +528,7 @@ impl OriginalTypeSelectionCensus<'_> {
                     target_owner: selected.target_source_owner().cloned(), descriptor: selected.declared_erasure_descriptor().to_owned(),
                     modifiers: selected.modifiers().to_vec(), owner_modifiers: selected.owner_modifiers().to_vec(),
                     caller_owner: Some(selected.caller_owner().clone()),
+                    anonymous_method_owner: None,
                 });
             }
         }
@@ -516,3 +546,87 @@ impl OriginalTypeSelectionCensus<'_> {
 #[cfg(test)]
 #[path = "../original_prepared_constructor_selection_tests.rs"]
 mod prepared_tests;
+
+#[cfg(test)]
+mod anonymous_method_tests {
+    use super::*;
+    use crate::java_ir::{Expr, Literal, Stmt};
+
+    #[test]
+    fn anonymous_constructor_requires_its_exact_creation_method_and_operand() {
+        const SOURCE: &str = r#"class Anon {
+            static Runnable one;
+            static Runnable two;
+            static {
+                one = new Runnable() {
+                    public void run() { throw new ArithmeticException("same"); }
+                };
+                two = new Runnable() {
+                    public void run() { throw new ArithmeticException("same"); }
+                };
+            }
+        }"#;
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let scratch = std::env::temp_dir().join(format!("anonymous-constructor-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&scratch).unwrap();
+        let path = scratch.join("Anon.java");
+        std::fs::write(&path, SOURCE).unwrap();
+        let parsed = crate::parser::parse_java_source(SOURCE);
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: std::env::var_os("JAVA_HOME").map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64")),
+            source_files: vec![path.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: scratch.join("analysis"),
+        }).unwrap());
+        let context = environment.type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+        use crate::original_string_type_binding::{OriginalTypeContextBinding, PreparedNamespaceMerge};
+        let mut program = parsed.program.clone();
+        let receipt = crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+            &mut [(&mut program, SOURCE)], Some(OriginalTypeContextBinding {
+                context: &context, units: &[(Some(path.as_path()), OriginalTypeUnitRole::Primary)],
+            }),
+        ).unwrap();
+        let replay = receipt.seal_prepared(&program, &[&program], PreparedNamespaceMerge::PrimaryInput).unwrap();
+        let symbols = crate::resolve::source_symbols_from_prepared_original_types(&program, Arc::clone(&replay)).unwrap();
+        let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &program, crate::diagnostics::DiagnosticBag::new(), &symbols, &crate::stdlib::rust_stdlib_signature_facts(),
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let program = &resolved.program;
+        let scope = replay.constructor_body_scope(&program).unwrap().unwrap();
+        let owner = &program.types[0];
+        let initializer = crate::class_initialization::initializer(owner).unwrap();
+        let [Stmt::Block(synthetic)] = initializer.body.as_ref().unwrap().statements.as_slice() else {
+            panic!("expected a single static block copy");
+        };
+        let [original] = owner.static_init_blocks.as_slice() else {
+            panic!("expected the preserved original static block");
+        };
+        assert!(!std::ptr::eq(synthetic, &original.block));
+        assert!(crate::original_java_authority::exact_block_image(synthetic, &original.block));
+        let frames = synthetic.statements.iter().filter_map(|statement| {
+            let Stmt::Assign { value: creation @ Expr::New { body: Some(members), .. }, .. } = statement else {
+                return None;
+            };
+            let [Member::Method(method)] = members.as_slice() else { return None; };
+            let [Stmt::Throw(raised)] = method.body.as_ref()?.statements.as_slice() else { return None; };
+            Some((creation, method, raised))
+        }).collect::<Vec<_>>();
+        let [(first, first_method, first_throw), (second, _, second_throw)] = frames.as_slice() else {
+            panic!("expected two direct anonymous method frames");
+        };
+        let selected = scope.new_selection_for_anonymous_method(first, first_method, first_throw)
+            .unwrap().unwrap();
+        assert_eq!(selected.original_selection().target_binary_owner(), "java.lang.ArithmeticException");
+        assert_eq!(selected.original_selection().declared_erasure_descriptor(), "(Ljava/lang/String;)V");
+        assert!(scope.new_selection_for_type(owner, first_throw).unwrap().is_none());
+        assert!(scope.new_selection_for_anonymous_method(second, first_method, first_throw).unwrap().is_none());
+        assert!(scope.new_selection_for_anonymous_method(first, first_method, second_throw).unwrap().is_none());
+        let mut changed = (**first_throw).clone();
+        let Expr::New { args, .. } = &mut changed else { unreachable!() };
+        args[0] = Expr::Literal(Literal::Null);
+        assert!(scope.new_selection_for_anonymous_method(first, first_method, &changed).unwrap().is_none());
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+}

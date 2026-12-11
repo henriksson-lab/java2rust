@@ -1285,12 +1285,21 @@ fn apply_native_java_static_method(
         }
         NativeJavaStaticMethod::CharacterPredicate {
             java_name,
-            rust_method,
+            primitive,
         } => {
-            let Some(arg) = args.into_iter().next() else {
+            if args.len() != 1 {
                 return compile_error_call(&format!("Character.{java_name} requires one argument"));
+            }
+            let operation = match (java_name, primitive) {
+                ("isLetter", PrimitiveType::Char) => "java_character_is_letter_unit",
+                ("isLetter", PrimitiveType::Int) => "java_character_is_letter_point",
+                ("isDigit", PrimitiveType::Char) => "java_character_is_digit_unit",
+                ("isDigit", PrimitiveType::Int) => "java_character_is_digit_point",
+                _ => return compile_error_call("unsupported Character classification intrinsic"),
             };
-            receiver_method_call_projection(arg, rust_method, Vec::new())
+            crate::runtime_support::RuntimeNeeds::one(
+                crate::runtime_support::RuntimeNeed::NativeCharacterClassification,
+            ).preserve(function_call_projection(RustExpr::path([operation]), args))
         }
         NativeJavaStaticMethod::CharacterTransform { primitive, upper } => {
             if args.len() != 1 {
