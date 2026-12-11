@@ -18,6 +18,7 @@ const COMPARABLE_ERASURE: &str = "Ljava/lang/Comparable;";
 pub(crate) struct Catalog {
     fields: Vec<Call>,
     raw: Vec<RawCall>,
+    bridges: Vec<SourceComparisonBridge>,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +39,15 @@ impl PartialEq for RawCall {
 }
 
 impl Eq for RawCall {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SourceComparisonBridge {
+    declaration: OriginalDeclarationId,
+    owner: SourceTypeNames,
+    pub(crate) parent: SourceTypeNames,
+    pub(crate) fields: Vec<OriginalDeclarationId>,
+}
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Call {
@@ -90,6 +100,31 @@ impl Catalog {
         for call in other.raw {
             if !self.raw.contains(&call) { self.raw.push(call); }
         }
+        for bridge in other.bridges {
+            if !self.bridges.contains(&bridge) { self.bridges.push(bridge); }
+        }
+    }
+
+    pub(crate) fn source_bridge(
+        &self,
+        owner: &TypeDecl,
+        method: &crate::java_ir::MethodDecl,
+        facts: &FactSet,
+    ) -> Option<&SourceComparisonBridge> {
+        if !backend_current(facts) {
+            return None;
+        }
+        let names = owner.source_names.as_ref()?;
+        let declaration = method
+            .original_type_context
+            .as_ref()?
+            .named_declaration_at(method.span, "method_declaration")?;
+        let mut bridges = self
+            .bridges
+            .iter()
+            .filter(|bridge| &bridge.owner == names && &bridge.declaration == declaration);
+        let bridge = bridges.next()?;
+        bridges.next().is_none().then_some(bridge)
     }
 
     pub(crate) fn call(&self, expr: &Expr, facts: &FactSet) -> Option<&Call> {
@@ -278,6 +313,138 @@ fn observe(
         parent: parent_names.clone(), field: field.clone() })
 }
 
+fn observe_parameterized_bridge(
+    owner: &TypeDecl,
+    method: &crate::java_ir::MethodDecl,
+    calls: &[Call],
+    prepared: &PreparedOriginalTypeReplay,
+    hierarchy: &mut BoundHierarchy,
+) -> Option<SourceComparisonBridge> {
+    use crate::java_ir::PrimitiveType;
+    use crate::original_java_authority::OriginalHierarchyRelation;
+    let names = owner.source_names.as_ref()?;
+    let owner_id = names.original_declaration.as_ref()?;
+    let [formal] = method.params.as_slice() else {
+        return None;
+    };
+    let body = method.body.as_ref()?;
+    let declaration = method
+        .original_type_context
+        .as_ref()?
+        .named_declaration_at(method.span, "method_declaration")?;
+    if method.name != "compareTo"
+        || !declaration.is_direct_method_of(owner_id)
+        || !method.modifiers.contains(&Modifier::Public)
+        || method.modifiers.contains(&Modifier::Static)
+        || method.modifiers.contains(&Modifier::Synchronized)
+        || !method.type_params.is_empty()
+        || formal.is_varargs()
+        || method.return_type != JavaType::Primitive(PrimitiveType::Int)
+    {
+        return None;
+    }
+    let logical_self = BoundType::Named {
+        owner: BoundOwner::Source(names.canonical.clone()),
+        args: (0..owner.type_params.len())
+            .map(|index| {
+                BoundType::Binder(BinderId {
+                    owner: BinderOwner::Type(names.canonical.clone()),
+                    index,
+                })
+            })
+            .collect(),
+    };
+    let original = prepared.selected_original_method(declaration)?;
+    if original.owner.source_names.as_ref()? != names
+        || original.method.params.as_slice().len() != 1
+        || hierarchy
+            .bind_original_method_type(
+                original.unit,
+                &names.canonical,
+                original.method,
+                &original.method.params[0].ty,
+            )
+            .ok()?
+            != logical_self
+    {
+        return None;
+    }
+    let owners = prepared.hierarchy_owner_scope()?;
+    let mut implemented_self = original.owner.implements.iter().enumerate()
+        .filter_map(|(index, interface)| {
+            let written = crate::parser::parse_hierarchy_type(interface);
+            let selected = owners.selected_owner(
+                original.unit, original.owner, OriginalHierarchyRelation::Implements, index, &written,
+            )?;
+            if !matches!(selected, OriginalHierarchySelectedOwner::Class { canonical, binary, module }
+                if canonical == COMPARABLE && binary == COMPARABLE && module == "java.base")
+            {
+                return None;
+            }
+            let BoundType::Named { args, .. } = hierarchy.bind_original_type(
+                original.unit, &names.canonical, &written,
+            ).ok()? else { return None; };
+            (args.as_slice() == std::slice::from_ref(&logical_self)).then_some(())
+        });
+    implemented_self.next()?;
+    if implemented_self.next().is_some() {
+        return None;
+    }
+
+    let lexical = OriginalExecutableContext::NamedCallable(declaration.clone());
+    let mut qualifiers = std::collections::BTreeSet::new();
+    let mut formal_reads = std::collections::BTreeSet::new();
+    let mut selected_parent = None;
+    let mut fields = Vec::new();
+    let mut inconsistent = false;
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expression| {
+        if matches!(expression, Expr::Var(name, _) if *name == formal.name) {
+            formal_reads.insert(std::ptr::from_ref(expression));
+        }
+        let Some((_, right, site)) = operands(expression) else {
+            return;
+        };
+        let Some(call) = calls.iter().find(|call| &call.site == site) else {
+            return;
+        };
+        let Expr::FieldAccess(qualifier, _, _) = right else {
+            return;
+        };
+        let Expr::Var(name, origin) = qualifier.as_ref() else {
+            return;
+        };
+        let Some(use_site) = origin.field_selection_site() else {
+            return;
+        };
+        if *name != formal.name
+            || use_site.executable_context() != &lexical
+            || use_site.original_name() != formal.source_name
+        {
+            return;
+        }
+        if selected_parent
+            .as_ref()
+            .is_some_and(|parent| parent != &call.parent)
+        {
+            inconsistent = true;
+        }
+        selected_parent = Some(call.parent.clone());
+        qualifiers.insert(std::ptr::from_ref(qualifier.as_ref()));
+        if !fields.contains(&call.field) {
+            fields.push(call.field.clone());
+        }
+    });
+    if inconsistent || qualifiers.is_empty() || qualifiers != formal_reads {
+        return None;
+    }
+    Some(SourceComparisonBridge {
+        declaration: declaration.clone(),
+        owner: names.clone(),
+        parent: selected_parent?,
+        fields,
+    })
+}
+
 pub(crate) fn collect(
     program: &Program,
     prepared: Option<&PreparedOriginalTypeReplay>,
@@ -335,7 +502,17 @@ pub(crate) fn collect(
         }
         // Keep the existing generic contract when a comparison in the same
         // owner still requires its legacy lowering route.
-        if !opaque_comparison { catalog.fields.extend(calls); }
+        if !opaque_comparison {
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                if let Some(bridge) = observe_parameterized_bridge(
+                    owner, method, &calls, prepared, &mut original_hierarchy,
+                ) {
+                    catalog.bridges.push(bridge);
+                }
+            }
+            catalog.fields.extend(calls);
+        }
     }
     catalog
 }

@@ -355,6 +355,78 @@ fn capture_carrier<'a>(
     }).then_some((carrier_name, variants))
 }
 
+fn attach_parameterized_comparison(
+    variant: &str,
+    parent: &TypeDecl,
+    view: &str,
+    owner_arguments: &str,
+    ctx: LowerCtx<'_>,
+) -> Option<String> {
+    let owner = find_preferred_emitted_context_type_by_key(ctx, variant)?;
+    let parent_names = parent.source_names.as_ref()?;
+    let owner_names = owner.source_names.as_ref()?;
+    if owner.type_params.len() != parent.type_params.len()
+        || !ctx.source_emission.contains_declaration(owner)
+        || source_shared_storage_placement(&owner.name, ctx).sync()
+    {
+        return None;
+    }
+    let bridge = owner.members.iter().find_map(|member| {
+        let Member::Method(method) = member else {
+            return None;
+        };
+        ctx.facts
+            .native_generic_field_comparable
+            .source_bridge(owner, method, ctx.facts)
+    })?;
+    if &bridge.parent != parent_names {
+        return None;
+    }
+    let mut arms = Vec::new();
+    for (index, declaration) in bridge.fields.iter().enumerate() {
+        let field = parent.members.iter().find_map(|member| {
+            let Member::Field(field) = member else {
+                return None;
+            };
+            (field.original_type_use.as_ref()?.declaration() == declaration).then_some(field)
+        })?;
+        let getter = captured_field_accessor(field, parent);
+        arms.push(format!("{index} => Ok(right.{getter}()),"));
+    }
+    let binary = &owner_names.binary;
+    let entry = super::source_comparable::PARAMETERIZED_COMPARISON;
+    Some(format!(
+        r#"
+{{
+    let captured = std::clone::Clone::clone(&value);
+    JavaErasedValue::from_unprojected_source_reference(value)
+       .with_java_canonical_comparable_projection(move || {{
+           let left = std::clone::Clone::clone(&captured);
+           Box::new(JavaCanonicalComparableOperation::from_fn(move |candidate: Option<&JavaErasedValue>| {{
+               let right = if let Some(candidate) = candidate {{
+                   let original_class = java_erased_any_class_known(candidate)
+                       .expect("erased Comparable argument needs its original runtime class");
+                   let accepted = JavaClass::<()>::literal({binary:?}).is_assignable_from(&original_class)
+                       .expect("erased Comparable argument needs its original class relation");
+                   if !accepted {{
+                       return Err(JavaException::new("ClassCastException", format!("{{}} cannot be cast to {{}}", original_class.get_name(), {binary:?})));
+                   }}
+                   Some(java_source_interface_projection::<{view}, _>(candidate)
+                       .expect("compiled Comparable argument is missing its original field view"))
+               }} else {{ None }};
+               let mut read = |index| {{
+                   let right = right.as_ref().ok_or_else(|| JavaException::new("NullPointerException", "Comparable argument is null"))?;
+                   match index {{ {} _ => unreachable!("checked comparison field index") }}
+               }};
+               {variant}::<{owner_arguments}>::{entry}(std::clone::Clone::clone(&left), &mut read)
+           }})) as Box<dyn JavaCanonicalComparable>
+       }})
+}}
+"#,
+        arms.join("\n")
+    ))
+}
+
 fn carrier_erased_factory_name(layout: &ClassViewLayout, owner: &TypeDecl) -> String {
     format!("{}_carrier", erased_factory_name(layout, owner))
 }
@@ -457,9 +529,11 @@ pub fn {erased_factory}<{bounds}>(original: {header}) -> JavaErasedValue {{
         let carrier_adapter = format!("{adapter}Carrier");
         let factory = carrier_erased_factory_name(plan.layout, owner);
         let marker = crate::representation_lowering::source_hierarchy_type_marker_name(variants);
-        let arms = variants.iter().map(|variant| format!(
-            "{carrier}::{variant}(value, ..) => JavaErasedValue::from_unprojected_source_reference(value),"
-        )).collect::<Vec<_>>().join("\n");
+        let arms = variants.iter().map(|variant| {
+            let reference = attach_parameterized_comparison(variant, owner, view, &params, ctx)
+                .unwrap_or_else(|| "JavaErasedValue::from_unprojected_source_reference(value)".into());
+            format!("{carrier}::{variant}(value, ..) => {reference},")
+        }).collect::<Vec<_>>().join("\n");
         let methods = carrier_methods.join("\n");
         format!(r#"
 struct {carrier_adapter}<{params}> {{ original: {carrier}<{params}> }}

@@ -558,6 +558,7 @@ struct LowerCtx<'a> {
     constructor_return_signal_only: bool,
     current_receiver: Option<ReceiverPlan>,
     current_self_handle: Option<&'a str>,
+    generic_comparison_reader: Option<&'a crate::native_generic_field_comparable::SourceComparisonBridge>,
     current_enum_instance: Option<&'a str>,
     current_local_shapes: &'a [LocalPlan],
     current_return_shape: Option<&'a SolvedSlotShape>,
@@ -1371,6 +1372,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         constructor_frame_owner: None,
         current_receiver: None,
         current_self_handle: None,
+        generic_comparison_reader: None,
         current_enum_instance: None,
         current_local_shapes: &[],
         current_return_shape: None,
@@ -20143,7 +20145,7 @@ fn push_method_with_outer_handle_companion(
         functions.push(function);
         return;
     }
-    let Some((companion, companion_requires_outer_handle)) =
+    let Some((mut companion, companion_requires_outer_handle)) =
         outer_this_handle_method_companion(program, ty, method, &function, ctx)
     else {
         functions.push(function);
@@ -20175,6 +20177,11 @@ fn push_method_with_outer_handle_companion(
         )
     {
         functions.push(function);
+    }
+    if let Some(core) = source_comparable::emit_parameterized_companion(
+        program, ty, method, &mut companion, ctx,
+    ) {
+        functions.push(core);
     }
     functions.push(companion);
 }

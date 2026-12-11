@@ -481,6 +481,15 @@ argument call. A null argument reaches the source callback, while the
 callback's bridge rejects an incompatible object. The last row returns
 `Integer.MIN_VALUE` through the raw interface.
 
+The pinned ComparableTuple and Tuple sources also pass all ten rows of
+`RawComparableTupleBoundary` against Java 17 with empty Native stderr at
+`bfd448bca065922f7bee3b207a11f37251ed5b2ecea37f0b3f44ad08938c8a5c`.
+The erased bridge checks the original ComparableTuple class, then reads
+only the fields the comparison reaches. Each read retains the original
+field reference across generic instantiations and preserves the signed
+comparison result. The fixture covers foreign classes, both null operands,
+and comparisons that either skip or reach an incompatible second field.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with

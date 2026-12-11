@@ -1,0 +1,10 @@
+foreignArgument=java.lang.ClassCastException|9
+baseTupleArgument=java.lang.ClassCastException|9
+foreignReceiver=java.lang.ClassCastException|0
+nullReceiver=java.lang.NullPointerException|9
+nullArgument=java.lang.NullPointerException|9
+differentBindersSkip=-2147483648|91
+differentBindersReverse=37|93
+differentBindersReach=java.lang.ClassCastException|91
+equalFirstSignedSecond=-19|912
+differentFirstBinder=java.lang.ClassCastException|9
