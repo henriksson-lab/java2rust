@@ -431,15 +431,23 @@ impl Catalog {
         scope: &PreparedConstructorBodyScope<'_>,
         facts: &FactSet,
     ) -> bool {
+        self.object_to_string_field(owner, expr, scope, facts).is_some()
+    }
+
+    fn object_to_string_field<'a>(
+        &'a self,
+        owner: &'a TypeDecl,
+        expr: &Expr,
+        scope: &PreparedConstructorBodyScope<'_>,
+        facts: &FactSet,
+    ) -> Option<(&'a FieldDecl, &'a Layout)> {
         let Expr::Call { receiver: Some(receiver), args, type_args, .. } = expr else {
-            return false;
+            return None;
         };
         if !args.is_empty() || !type_args.is_empty() {
-            return false;
+            return None;
         }
-        let Some(call) = scope.method_selection(owner, expr).ok().flatten() else {
-            return false;
-        };
+        let call = scope.method_selection(owner, expr).ok().flatten()?;
         let call = call.original_selection();
         if call.target_binary_owner() != "java.lang.Object"
             || call.target_module() != "java.base" || call.target_origin() != "CLASS"
@@ -450,32 +458,51 @@ impl Catalog {
             || call.invocation_result_descriptor() != "Ljava/lang/String;"
             || !crate::native_operation_backend::default_member("java.lang.Object", "toString", 0, &[], facts)
         {
-            return false;
+            return None;
         }
-        let Some(selected) = scope.field_selection_in_context(owner, call.context(), receiver).ok().flatten() else {
-            return false;
-        };
+        let selected = scope
+            .field_selection_in_context(owner, call.context(), receiver)
+            .ok().flatten()?;
         let selected = selected.original_selection();
         let receiver_role = match receiver.as_ref() {
             Expr::Var(..) => FieldReceiverRole::Implicit,
             Expr::FieldAccess(base, _, _) if matches!(base.as_ref(), Expr::This) => FieldReceiverRole::Value,
-            _ => return false,
+            _ => return None,
         };
-        let Some(names) = owner.source_names.as_ref() else { return false; };
+        let names = owner.source_names.as_ref()?;
         if selected.target_origin() != "SOURCE_DECLARED"
             || selected.caller_binary_owner() != names.binary
             || selected.target_source_owner() != names.original_declaration.as_ref()
             || selected.receiver_role() != receiver_role || selected.is_static()
             || !selected.can_view_as_declared_storage()
         {
-            return false;
+            return None;
         }
-        let Some(declaration) = selected.target_source_declaration() else { return false; };
-        owner.members.iter().any(|member| {
-            let Member::Field(field) = member else { return false; };
-            field.original_type_use.as_ref().is_some_and(|origin| origin.declaration() == declaration)
-                && self.field(owner, field, facts).is_some()
+        let declaration = selected.target_source_declaration()?;
+        owner.members.iter().find_map(|member| {
+            let Member::Field(field) = member else { return None; };
+            if field.original_type_use.as_ref()?.declaration() != declaration {
+                return None;
+            }
+            Some((field, self.field(owner, field, facts)?))
         })
+    }
+
+    pub(crate) fn has_erased_display_sources(&self) -> bool {
+        self.layouts.iter().any(|layout| layout.mutable_value_owner.is_some())
+    }
+
+    /// The display bound can only be discharged for the exact mutable
+    /// SOURCE value layout, not merely for a Java collection spelling.
+    pub(crate) fn erased_display_source<'a>(
+        &'a self,
+        owner: &'a TypeDecl,
+        expr: &Expr,
+        scope: &PreparedConstructorBodyScope<'_>,
+        facts: &FactSet,
+    ) -> Option<(&'a FieldDecl, &'a SourceTypeNames)> {
+        let (field, layout) = self.object_to_string_field(owner, expr, scope, facts)?;
+        Some((field, layout.mutable_value_owner.as_ref()?))
     }
 
     pub(crate) fn birth(
@@ -780,6 +807,24 @@ fn uses_legacy_generic_order(owner: &TypeDecl, binder: &str, layout: &Layout, sc
 fn key_is_binder(layout: &Layout, binder: &str) -> bool {
     matches!(layout.key_type(), JavaType::Named { name, args }
         if name == binder && args.is_empty() && layout.owner.original_declaration.is_some())
+}
+
+/// The generic SOURCE codec consumes the exact nullable stored child.
+pub(crate) fn tree_source_value_codec_slot(
+    map: &crate::slot_shape::RustSlotShape,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> Option<crate::slot_shape::RustSlotShape> {
+    use crate::slot_shape::{OwnershipShape, ViewShape};
+    if map.view != ViewShape::CheckedTreeMap {
+        return None;
+    }
+    let mut value = crate::shape_projection::native_collection_stored_child_shape(
+        map, 1, facts, representations,
+    )?;
+    value.ownership = OwnershipShape::Owned;
+    matches!(value.optional_element_type(), Some(JavaType::Named { args, .. }) if !args.is_empty())
+        .then_some(value)
 }
 
 fn private_final_field(field: &FieldDecl) -> bool {

@@ -1248,12 +1248,6 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let profile_lowering = std::env::var_os("NEW_JAVA2RUST_PROFILE_LOWERING").is_some();
     let mut profile_phase_start = std::time::Instant::now();
     let empty_liveness = crate::liveness::LivenessAnalysis::default();
-    let clone_requirement_cache = CloneRequirementCache::with_storage_context(
-        facts,
-        representations,
-        signatures,
-        support_local_type_program,
-    );
     let source_context_fallback_signature_cache = SourceContextFallbackSignatureCache::default();
     let external_index = facts.external_lookup_index();
     push_lowering_diagnostic_plans(
@@ -1322,6 +1316,16 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     source_emission.add_program(program);
     for local in &local_types {source_emission.add_emitted_local_tree(local,program.package.as_deref(),&callable_context.source_symbols);}
     let source_emission = std::sync::Arc::new(source_emission);
+    let checked_tree_display_scope = callable_context.prepared_original_types
+        .as_ref()
+        .filter(|_| facts.native_checked_tree_map_fields.has_erased_display_sources())
+        .and_then(|prepared| {
+            [support_local_type_program, program].into_iter()
+                .find_map(|program| prepared.constructor_body_scope(program).ok().flatten())
+        });
+    let clone_requirement_cache = CloneRequirementCache::with_storage_context(
+        facts, representations, signatures, support_local_type_program,
+    ).with_checked_tree_display_scope(checked_tree_display_scope.as_ref(), &source_emission);
     // The owning entry validates the complete current prepared namespace before
     // derived local-capture analysis types are added. Those synthetic trees
     // carry no named source-origin permission of their own.

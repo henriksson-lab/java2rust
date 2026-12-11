@@ -1381,11 +1381,18 @@ impl std::ops::DerefMut for CloneRequirementSearch<'_> {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct CheckedTreeDisplayScope<'a> {
+    source: &'a crate::original_string_type_binding::PreparedConstructorBodyScope<'a>,
+    emission: &'a crate::source_emission::SourceEmissionPlan,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct CloneStorageContext<'a> {
     facts: &'a FactSet,
     representations: &'a RepresentationPlan,
     signatures: &'a SignaturePlan,
     program: &'a Program,
+    checked_tree_display: Option<CheckedTreeDisplayScope<'a>>,
 }
 
 impl<'a> CloneRequirementCache<'a> {
@@ -1401,9 +1408,21 @@ impl<'a> CloneRequirementCache<'a> {
                 representations,
                 signatures,
                 program,
+                checked_tree_display: None,
             }),
             ..Default::default()
         }
+    }
+
+    pub(crate) fn with_checked_tree_display_scope(
+        mut self,
+        source: Option<&'a crate::original_string_type_binding::PreparedConstructorBodyScope<'a>>,
+        emission: &'a crate::source_emission::SourceEmissionPlan,
+    ) -> Self {
+        if let Some(context) = &mut self.storage_context {
+            context.checked_tree_display = source.map(|source| CheckedTreeDisplayScope { source, emission });
+        }
+        self
     }
 
     fn search_with_memo<'b>(
@@ -6593,7 +6612,10 @@ fn callable_type_param_reaches_source_capability<'a>(
                 capability,
                 SourceCallableCapability::CollectionDisplay
                     | SourceCallableCapability::ArrayDeepDisplay
-            ) && expression_requires_collection_display_capability(
+            ) && !(capability == SourceCallableCapability::CollectionDisplay
+                && caller_owner.zip(search.storage_context).is_some_and(|(owner, context)|
+                    checked_tree_erased_display(owner, expr, context)))
+                && expression_requires_collection_display_capability(
                 expr,
                 type_param,
                 &types,
@@ -6808,6 +6830,89 @@ fn callable_type_param_reaches_source_capability<'a>(
         }
     }
     false
+}
+
+/// Only the exact checked tree call whose value uses a co-emitted codec
+/// has no statically typed element display requirement.
+fn checked_tree_erased_display(owner: &TypeDecl, expr: &Expr, context: CloneStorageContext<'_>) -> bool {
+    let Some(scope) = context.checked_tree_display else { return false; };
+    if !matches!(expr, Expr::Call { name, args, .. }
+        if matches!(name.as_str(), "toString" | "to_string") && args.is_empty())
+    {
+        return false;
+    }
+    let catalog = &context.facts.native_checked_tree_map_fields;
+    let Some((field, source)) = catalog.erased_display_source(owner, expr, scope.source, context.facts) else {
+        return false;
+    };
+    let Some(field) = context.signatures.field_shape_for_declared_field(owner, field) else {
+        return false;
+    };
+    let Some(value) = crate::native_checked_tree_map_field::tree_source_value_codec_slot(
+        field, context.facts, context.representations,
+    ) else {
+        return false;
+    };
+    let Some(JavaType::Named { name, args }) = value.optional_element_type() else {
+        return false;
+    };
+    let mut candidates = crate::original_java_authority::source_declaration_sites(scope.source.current_program())
+        .into_iter().map(|site| site.owner()).filter(|candidate|
+            candidate.source_names.as_ref() == Some(source));
+    let Some(value_owner) = candidates.next() else { return false; };
+    let named_value = [&value_owner.name, &source.canonical, &source.binary].contains(&&name)
+        || context.representations.same_current_source_owner_in_program(
+            &name, &source.binary, context.facts, scope.source.current_program(),
+        );
+    if candidates.next().is_some() || !scope.emission.contains_exact_named_declaration(value_owner)
+        || args.len() != value_owner.type_params.len()
+        || !named_value
+        || !direct_generic_object_codec_surface(value_owner, context)
+    {
+        return false;
+    }
+    let placement = crate::storage_strategy::effective_storage_placement(
+        context.facts.storage_placement_for(&value_owner.name),
+        context.representations.storage_placement_for(&value_owner.name),
+    );
+    placement.shared() && placement.interior_mutable() && !placement.sync()
+}
+
+fn direct_generic_object_codec_surface(owner: &TypeDecl, context: CloneStorageContext<'_>) -> bool {
+    use crate::original_java_authority::{VerifiedObjectEqualsDispatch, VerifiedObjectHashDispatch};
+    let equals = context.facts.original_object_equals_context.as_ref()
+        .and_then(|authority| authority.dispatch_for_type(owner));
+    let hash = context.facts.original_object_hash_context.as_ref()
+        .and_then(|authority| authority.dispatch_for_type(owner));
+    let (Some(VerifiedObjectEqualsDispatch::Source { declaration: equals }),
+         Some(VerifiedObjectHashDispatch::Source { declaration: hash })) = (equals, hash)
+    else { return false; };
+    let Some(owner_declaration) = owner.source_names.as_ref()
+        .and_then(|names| names.original_declaration.as_ref()) else { return false; };
+    if !equals.is_direct_method_of(owner_declaration) || !hash.is_direct_method_of(owner_declaration) {
+        return false;
+    }
+    let mut strings = owner.members.iter().filter_map(|member| {
+        let Member::Method(method) = member else { return None; };
+        crate::stdlib::source_method_is_java_to_string(method).then_some(method)
+    });
+    let Some(string) = strings.next() else { return false; };
+    if strings.next().is_some() || !string.modifiers.contains(&Modifier::Public) {
+        return false;
+    }
+    let name_is_original = string.original_type_context.as_ref()
+        .and_then(|index| index.named_declaration_at(string.span, "method_declaration"))
+        .is_some_and(|id| id.original_name() == "toString" && id.is_direct_method_of(owner_declaration));
+    name_is_original && context.signatures.method_signature(owner, string)
+        .and_then(|signature| signature.return_shape())
+        .is_some_and(|shape| {
+            let native_string = match crate::types::without_nullable(shape.nominal_java_type()) {
+                JavaType::String => true,
+                JavaType::Named { name, args } => name == "java.lang.String" && args.is_empty(),
+                _ => false,
+            };
+            shape.ownership == crate::slot_shape::OwnershipShape::Owned && native_string
+        })
 }
 
 /// The element-display obligation belongs to a native display boundary, not
@@ -8732,6 +8837,7 @@ class SameBodies<T> {
             representations: &representations,
             signatures: &signatures,
             program: &resolved.program,
+            checked_tree_display: None,
         };
         for method in owner.members.iter().filter_map(|member| match member {
             Member::Method(method) => Some(method),
@@ -10149,6 +10255,7 @@ pub(crate) fn source_type_param_needs_trait_impl_capability(
             representations,
             signatures,
             program,
+            checked_tree_display: cache.storage_context.and_then(|context| context.checked_tree_display),
         }),
         memo: CloneRequirementMemoAccess::Borrowed(&mut memo),
     };

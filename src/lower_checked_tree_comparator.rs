@@ -269,11 +269,12 @@ fn lower_producer(
         return None;
     }
     let (child, argument) = argument_bridge(selected_child, ctx)?;
+    let object_argument = matches!(argument, ArgumentBridge::Object);
     let mut source = RustSlotShape::for_storage(comparator_of(child));
     if let Some(nominal) = nominal {
         source.retain_nominal_java_type(nominal);
     }
-    if matches!(argument, ArgumentBridge::Object) {
+    if object_argument {
         source.erased_reference_storage.require_canonical_at(&[0]);
     }
 
@@ -308,14 +309,48 @@ fn lower_producer(
         }
         _ => return None,
     };
-    let comparator =
-        lower_functional_slot_lambda(producer, env, &Slot::Assignment(source.clone()), ctx)?;
+    let qualified = if object_argument {
+        qualify_object_lambda_parameters(producer, ctx)
+    } else {
+        None
+    };
+    let comparator = lower_functional_slot_lambda(
+        qualified.as_ref().unwrap_or(producer),
+        env,
+        &Slot::Assignment(source.clone()),
+        ctx,
+    )?;
     Some((
         comparator,
         RustExpr::raw_leaf(checked_argument),
         source,
         needs,
     ))
+}
+
+fn qualify_object_lambda_parameters(producer: &Expr, ctx: LowerCtx<'_>) -> Option<Expr> {
+    let Expr::Lambda { origin, params, body } = producer else {
+        return None;
+    };
+    let native_object = |param: &LambdaParam| {
+        param.ty.as_ref().is_some_and(|ty| {
+            matches!(ty, JavaType::Named { name, args } if name == "Object" && args.is_empty())
+                && native_object_erasure_uses_default_backend(ty, ctx)
+                && !java_type_is_in_scope_type_parameter(ty, ctx)
+        })
+    };
+    if !params.iter().any(native_object) {
+        return None;
+    }
+    // The attributed Comparator<Object> target proves that the written
+    // parameter names denote its Object domain. Keep the original binders.
+    let mut params = params.clone();
+    for param in &mut params {
+        if native_object(param) {
+            param.ty = Some(crate::parser::parse_type("java.lang.Object"));
+        }
+    }
+    Some(Expr::Lambda { origin: origin.clone(), params, body: body.clone() })
 }
 
 fn finish(result: RustExpr, target: &RustSlotShape, needs: RuntimeNeeds) -> RustExpr {

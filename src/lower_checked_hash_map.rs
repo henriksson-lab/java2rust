@@ -497,11 +497,9 @@ fn tree_cursor_child(parent: &RustSlotShape, ctx: LowerCtx<'_>) -> Option<RustSl
 }
 
 pub(super) fn tree_object_value_codec(shape: &RustSlotShape, ctx: LowerCtx<'_>) -> Option<String> {
-    if shape.view != ViewShape::CheckedTreeMap {
-        return None;
-    }
-    let mut value = native_collection_child_result_shape(shape, 1, ctx)?;
-    value.ownership = OwnershipShape::Owned;
+    let value = crate::native_checked_tree_map_field::tree_source_value_codec_slot(
+        shape, ctx.facts, ctx.representations,
+    )?;
     let JavaType::Named { name, args } = value.optional_element_type()? else { return None; };
     let owner = find_context_type_decl_by_erased_name(ctx, &name)?;
     if args.is_empty() || owner.type_params.len() != args.len()
