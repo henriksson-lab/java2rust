@@ -1387,6 +1387,21 @@ key, map and bin operations. Static Math imports and `Optional.ifPresent`
 are separate lowering failures. The key view's explicit `toArray()` in
 `trimByTailLimit` needs a retained Java reference-array snapshot.
 
+The original Histogram field and its three stock TreeMap constructors
+now select Native ordered storage. The separate translated String-table
+control matches both Java 17 runs across six rows with empty stderr at
+`4dcd49957edb370e9f1d225ca69875c5a1dc338faf8ac2bf9a0b368767cbede2`.
+It checks comparator identity, same-key replacement, comparison order
+in a sorted copy, and natural-order null rejection.
+
+A Native observer against the same ordered-map runtime matched twenty
+Java 17 rows with empty stderr at
+`803f9290bf1c33d09376703192c1755dd9603a0665096f5b69f4d887989ac5bf`.
+The replay covers reentrant comparator writes, checked removal, cursor
+order, fail-fast checks, replacements, and endpoint snapshots in the
+generated Rust 2021 crate. The original Histogram still needs its live
+collection views and remaining Bin and numeric operations.
+
 ### Picard CircularByteBuffer
 
 The authenticated production packet generated and compiled. A standalone

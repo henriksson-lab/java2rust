@@ -3443,7 +3443,9 @@ fn block_has_unhandled_retained_native_effect(
                         return;
                     }
                 }
-                if shape.view == crate::slot_shape::ViewShape::CheckedHashMap {
+                if matches!(shape.view,
+                    crate::slot_shape::ViewShape::CheckedHashMap | crate::slot_shape::ViewShape::CheckedTreeMap)
+                {
                     if let Some(CallTargetPlan::NativeCollectionMethod { method, .. }) =
                         crate::call_plan::plan_native_collection_receiver_call_for_type(
                             receiver, name, Some(args), &shape.java_ty, env.type_env(),

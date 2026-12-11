@@ -1532,6 +1532,7 @@ fn checked_hash_map_slot_rust_type(
 ) -> Option<RustType> {
     let carrier = match shape.view {
         ViewShape::CheckedHashMap => "JavaCheckedHashMap",
+        ViewShape::CheckedTreeMap => "JavaCheckedTreeMap",
         ViewShape::CheckedLinkedMapEntry => "JavaCheckedLinkedEntry",
         _ => return None,
     };
@@ -1539,8 +1540,12 @@ fn checked_hash_map_slot_rust_type(
         return Some(RustType::Raw("compile_error!(\"checked HashMap requires a synchronized key and table carrier\")".into()));
     }
     let child = |index| {
-        crate::shape_projection::native_collection_stored_child_shape(shape, index, facts, representations)
-            .map(|child| rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
+        let mut child = crate::shape_projection::native_collection_stored_child_shape(shape, index, facts, representations)?;
+        if shape.view == ViewShape::CheckedTreeMap && index == 0 {
+            let key = child.optional_element_type()?;
+            child = crate::conversion_plan::optional_element_slot_shape(&child, key);
+        }
+        Some(rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
     };
     let payload = rust_generic_type(carrier, vec![child(0)?, child(1)?]);
     let nullable = shape.optional_element_type().is_some();

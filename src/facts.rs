@@ -74,6 +74,7 @@ pub struct FactSet {
     /// Opaque owned SOURCE base layouts; no constructor or upcast permission.
     pub native_charset_base_layouts: crate::native_charset_base_layout::LayoutCatalog,
     pub native_hash_map_parent_layouts: crate::native_hash_map_parent_layout::Catalog,
+    pub(crate) native_checked_tree_map_fields: crate::native_checked_tree_map_field::Catalog,
     pub(crate) native_generic_field_object: crate::native_generic_field_object::Catalog,
     pub(crate) native_generic_field_comparable: crate::native_generic_field_comparable::Catalog,
     pub generic_parameter_variance_facts: Vec<GenericParameterVarianceFact>,
@@ -145,6 +146,7 @@ impl Default for FactSet {
             source_spliterator_ancestry: Default::default(),
             native_charset_base_layouts: Default::default(),
             native_hash_map_parent_layouts: Default::default(),
+            native_checked_tree_map_fields: Default::default(),
             native_generic_field_object: Default::default(),
             native_generic_field_comparable: Default::default(),
             generic_parameter_variance_facts: Vec::new(),
@@ -2742,6 +2744,7 @@ impl FactSet {
         self.invalidate_source_interface_projection_catalog();
         self.native_charset_base_layouts.extend_from(other.native_charset_base_layouts);
         self.native_hash_map_parent_layouts.extend_from(other.native_hash_map_parent_layouts);
+        self.native_checked_tree_map_fields.extend_from(other.native_checked_tree_map_fields);
         self.native_generic_field_object.extend_from(other.native_generic_field_object);
         self.native_generic_field_comparable.extend_from(other.native_generic_field_comparable);
         self.source_spliterator_ancestry.extend_from(other.source_spliterator_ancestry);

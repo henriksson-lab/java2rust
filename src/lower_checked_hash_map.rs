@@ -283,6 +283,51 @@ pub(super) fn lower_list_birth(
         .preserve(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), adapted)))
 }
 
+pub(super) fn lower_tree_birth(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    use crate::native_checked_tree_map_field::Birth;
+    let target = slot_target_shape(slot)?;
+    if target.view != ViewShape::CheckedTreeMap || target.native_allocation.sync() { return None; }
+    let Expr::New { args, .. } = expr else { return None; };
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let birth = ctx.facts.native_checked_tree_map_fields.birth(owner, expr, ctx.facts)?;
+    let copy_key = || RustExpr::raw_leaf("|key| java_retain_source_capture_field(key)");
+    let value = match (birth, args.as_slice()) {
+        (Birth::Empty, []) => function_call_projection(RustExpr::path(["JavaCheckedTreeMap", "new"]), vec![copy_key()]),
+        (Birth::Comparator, [comparator]) => {
+            let shape = tree_comparator_shape(target, ctx)?;
+            let comparator = lower_expr_for_slot_with_refinements(comparator, env, Slot::Argument(shape), ctx, refinements);
+            function_call_projection(RustExpr::path(["JavaCheckedTreeMap", "with_comparator"]), vec![comparator, copy_key()])
+        }
+        (Birth::SortedCopy, [source]) => {
+            let actual = physical_call_value_shape(source, env, ctx);
+            if actual.view != ViewShape::CheckedTreeMap { return None; }
+            let source_value = lower_expr_with_refinements(source, env, ctx, refinements);
+            let source_value = apply_result_propagation_policy_from_ctx(source_value, source, env, ctx);
+            let source_value = if actual.optional_element_type().is_some() {
+                unwrap_required_java_value(source_value, ctx)
+            } else {
+                source_value
+            };
+            receiver_method_call_projection_exact(source_value, "sorted_copy", vec![])
+        }
+        _ => return None,
+    };
+    let needs = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap);
+    Some(needs.preserve(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value)))
+}
+
+fn tree_comparator_shape(map: &RustSlotShape, ctx: LowerCtx<'_>) -> Option<RustSlotShape> {
+    let key = native_collection_child_result_shape(map, 0, ctx)?;
+    let comparator = JavaType::Named { name: "java.util.Comparator".into(), args: vec![key.java_ty] };
+    Some(RustSlotShape::for_storage(crate::types::nullable_java_type(comparator)))
+}
+
 pub(super) fn lower(
     expr: &Expr,
     env: &ShapeEnv,
@@ -307,7 +352,7 @@ pub(super) fn lower(
         return None;
     };
     let parent = physical_call_value_shape(receiver, env, ctx);
-    if parent.view != ViewShape::CheckedHashMap {
+    if !matches!(parent.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeMap) {
         return None;
     }
     let refuse = |reason| {
@@ -333,10 +378,36 @@ pub(super) fn lower(
     }) {
         return refuse("selected Map facade cannot consume the checked HashMap carrier");
     }
-    let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method, .. }) =
-        plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
-    else {
-        return refuse("checked HashMap lacks a selected native Map operation");
+    let method = if parent.view == ViewShape::CheckedTreeMap {
+        use crate::native_checked_tree_map_field::Operation;
+        let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+        match ctx.facts.native_checked_tree_map_fields.stock_call(owner, expr, ctx.facts) {
+            Some(Operation::Put) => NativeCollectionMethod::MapInsert,
+            Some(Operation::Get) => NativeCollectionMethod::MapGet,
+            Some(Operation::Remove) => NativeCollectionMethod::MapRemove,
+            Some(Operation::ContainsKey) => NativeCollectionMethod::MapContainsKey,
+            Some(Operation::Size) => NativeCollectionMethod::Len,
+            Some(Operation::IsEmpty) => NativeCollectionMethod::IsEmpty,
+            Some(Operation::Comparator) => {
+                let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+                let value = apply_result_propagation_policy_from_ctx(value, receiver, env, ctx);
+                let value = if parent.optional_element_type().is_some() {
+                    unwrap_required_java_value(value, ctx)
+                } else {
+                    value
+                };
+                return Some((receiver_method_call_projection_exact(value, "comparator", vec![]),
+                    tree_comparator_shape(&parent, ctx)?));
+            }
+            None => return refuse("checked TreeMap lacks a selected native operation"),
+        }
+    } else {
+        let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method, .. }) =
+            plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
+        else {
+            return refuse("checked HashMap lacks a selected native Map operation");
+        };
+        method
     };
     let receiver_value = lower_expr_with_refinements(receiver, env, ctx, refinements);
     let receiver_value =
@@ -418,7 +489,8 @@ fn lower_operation(
         NativeCollectionMethod::MapGetOrDefault => ("get_or_default_result", true),
         NativeCollectionMethod::MapContainsKey => ("contains_key_result", true),
         NativeCollectionMethod::MapInsert => ("put_result", true),
-        NativeCollectionMethod::MapRemove if default_object_query_selected(expr, method, ctx) => {
+        NativeCollectionMethod::MapRemove
+            if parent.view == ViewShape::CheckedTreeMap || default_object_query_selected(expr, method, ctx) => {
             ("remove_result", true)
         }
         NativeCollectionMethod::Len => ("len", false),
@@ -444,7 +516,7 @@ fn lower_operation(
             if !(same_domain && (!actual_may_be_null || stored_may_be_null)
                 || null_literal && stored_may_be_null)
             {
-                if matches!(
+                if parent.view == ViewShape::CheckedHashMap && matches!(
                     method,
                     NativeCollectionMethod::MapGet | NativeCollectionMethod::MapContainsKey
                         | NativeCollectionMethod::MapRemove
@@ -542,10 +614,13 @@ fn lower_operation(
         stmts: statements,
         tail: Some(Box::new(call)),
     };
-    let need = crate::runtime_support::RuntimeNeeds::one(
-        crate::runtime_support::RuntimeNeed::NativeCheckedHashMap,
-    );
-    Some((need.preserve(value), result))
+    use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
+    let need = if parent.view == ViewShape::CheckedTreeMap {
+        RuntimeNeed::NativeCheckedTreeMap
+    } else {
+        RuntimeNeed::NativeCheckedHashMap
+    };
+    Some((RuntimeNeeds::one(need).preserve(value), result))
 }
 
 fn default_object_query_selected(

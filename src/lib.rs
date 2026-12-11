@@ -84,6 +84,7 @@ mod native_jdk_string;
 mod native_operation_backend;
 mod native_monitor_call;
 mod native_hash_map_parent_layout;
+mod native_checked_tree_map_field;
 mod native_generic_field_object;
 mod native_generic_field_comparable;
 mod native_output_stream_call;
@@ -1839,6 +1840,10 @@ fn build_batch_translation_context_with_world(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
     );
+    resolved_context.facts.native_checked_tree_map_fields = native_checked_tree_map_field::Catalog::collect(
+        &resolved_context.program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &world,
+    );
     resolved_context.facts.native_generic_field_object = native_generic_field_object::collect(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
@@ -1883,6 +1888,9 @@ fn build_batch_translation_context_with_world(
         );
         native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
             &support_program, &semantic.facts, &mut native_storage_requirements,
+        );
+        semantic.facts.native_checked_tree_map_fields.extend_value_storage_requirements(
+            &support_program, &mut native_storage_requirements,
         );
     }
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
@@ -2483,6 +2491,10 @@ fn translate_parsed_source_with_context(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );
+    semantic_resolved_facts.native_checked_tree_map_fields = native_checked_tree_map_field::Catalog::collect(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &execution_world::WorldPlan::default(),
+    );
     semantic_resolved_facts.native_generic_field_object = native_generic_field_object::collect(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &execution_world::WorldPlan::default(),
@@ -2541,6 +2553,9 @@ fn translate_parsed_source_with_context(
     );
     native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
         &semantic_program, &semantic.facts, &mut native_header_requirements,
+    );
+    semantic.facts.native_checked_tree_map_fields.extend_value_storage_requirements(
+        &semantic_program, &mut native_header_requirements,
     );
     semantic.facts.storage_strategies = storage_strategy::plan_storage_with_provider_requirements(
         &semantic_program, &semantic.usage, &semantic_resolved_facts,

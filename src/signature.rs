@@ -2993,6 +2993,7 @@ fn solve_signature_round_with_protocol_items(
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
+        seed_checked_tree_map_fields(support_program, facts, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
@@ -3739,6 +3740,77 @@ fn seed_inherited_hash_map_list_locals(
                     SignatureConstraint::NullableValueAtPath(vec![0]),
                 ]);
             });
+        }
+    }
+}
+
+fn seed_checked_tree_map_fields(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+    use crate::native_checked_tree_map_field::Operation;
+
+    let catalog = &facts.native_checked_tree_map_fields;
+    let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        for member in &owner.members {
+            let Member::Field(field) = member else { continue; };
+            let Some(layout) = catalog.field(owner, field, facts) else { continue; };
+            let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field)) else { continue; };
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::RequiredView(ViewShape::CheckedTreeMap),
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                SignatureConstraint::NullableMapKey,
+            ]);
+            if matches!(layout.value_type(), JavaType::String) {
+                push_unique_signature_constraints(slot, &[SignatureConstraint::NullableValueAtPath(vec![1])]);
+            }
+            let comparator = SignatureConstraint::RequiredView(ViewShape::CheckedTreeComparator(
+                Box::new(layout.key_type().clone()),
+            ));
+            for callable in &owner.members {
+                match callable {
+                    Member::Constructor(ctor) => {
+                        let Some(param) = layout.comparator_formal(ctor)
+                            .and_then(|position| ctor.params.get(position)) else { continue; };
+                        let key = ConstructorKey::source_constructor(owner, ctor);
+                        add_constructor_param_constraint(constraints, &key, &param.name, nullable.clone());
+                        add_constructor_param_constraint(constraints, &key, &param.name, comparator.clone());
+                    }
+                    Member::Method(method) if layout.comparator_getter(method) => {
+                        let key = MethodKey::source_method(owner, method);
+                        add_method_return_constraint(constraints, &key, nullable.clone());
+                        add_method_return_constraint(constraints, &key, comparator.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                if !matches!(catalog.stock_call(owner, expr, facts),
+                    Some(Operation::Put | Operation::Get | Operation::Remove | Operation::ContainsKey)) {
+                    return;
+                }
+                let Expr::Call { args, .. } = expr else { return; };
+                for arg in args {
+                    let Expr::Var(name, _) = arg else { continue; };
+                    if method.params.iter().any(|param| param.name == *name
+                        && catalog.retains_key_formal(owner, &param.ty))
+                    {
+                        add_method_param_constraint(constraints, &key, name, nullable.clone());
+                    }
+                }
+            });
+            if matches!(method.return_type, JavaType::String) {
+                crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                    let Stmt::Return(Some(expr)) = stmt else { return; };
+                    if matches!(catalog.stock_call(owner, expr, facts), Some(Operation::Put | Operation::Get | Operation::Remove)) {
+                        add_method_return_constraint(constraints, &key, nullable.clone());
+                    }
+                });
+            }
         }
     }
 }
@@ -21861,6 +21933,18 @@ fn solve_signature_shape_with_extra_constraints(
             preserve_native_reference_protocol_view(&mut shape);
         }
         crate::java_reference_array_plan::select_stored_view(&mut shape, facts, &type_params);
+        if let ViewShape::CheckedTreeComparator(key) = &shape.view {
+            let comparator = JavaType::Named {
+                name: "java.util.Comparator".into(),
+                args: vec![crate::types::nullable_java_type((**key).clone())],
+            };
+            shape.java_ty = if shape.optional_element_type().is_some() {
+                crate::types::nullable_java_type(comparator)
+            } else {
+                comparator
+            };
+            shape.view = ViewShape::Native;
+        }
         shape
     })
 }
@@ -22319,6 +22403,8 @@ pub fn signature_constraint_provenance(
             | ViewShape::NativeCharsetReference(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::CheckedHashMap
+            | ViewShape::CheckedTreeMap
+            | ViewShape::CheckedTreeComparator(_)
             | ViewShape::CheckedLinkedMapEntry
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
@@ -45506,7 +45592,7 @@ fn constrained_return_shape_before_stored_view(
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
     if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::IteratorBulkConsumer(_)
         |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap
-        |ViewShape::CheckedLinkedMapEntry) {
+        |ViewShape::CheckedTreeMap|ViewShape::CheckedTreeComparator(_)|ViewShape::CheckedLinkedMapEntry) {
         apply_required_view(shape,ViewShape::Native);
     }
 }

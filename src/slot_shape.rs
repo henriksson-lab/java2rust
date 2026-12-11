@@ -71,6 +71,10 @@ pub enum ViewShape {
     JavaSemanticHash,
     /// Owning hash table with checked original Object key operations.
     CheckedHashMap,
+    /// Ordered map retaining the comparator and checked Comparable keys.
+    CheckedTreeMap,
+    /// Signature-only projection of an authenticated TreeMap comparator domain.
+    CheckedTreeComparator(Box<JavaType>),
     /// Retained LinkedHashMap node selected as the original eviction callback's entry.
     CheckedLinkedMapEntry,
     Str,

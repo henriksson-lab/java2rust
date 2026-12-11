@@ -1597,6 +1597,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeRunnable) {
         required_native_carriers.push("Runnable");
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap) {
+        required_native_carriers.push("Comparator");
+    }
     let mut facade_support = external_api_facade_support_items_with_semantic_plans(
         program,
         facts,
@@ -1874,12 +1877,21 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringIntegerMapCollector) {
         file.items.push(RustItem::Raw(include_str!("java_string_integer_map_collector.rs").into()));
     }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap)
+        || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap)
+    {
+        file.items.push(RustItem::Raw(include_str!("java_checked_map_tree.rs").into()));
+    }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_hash_map.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap) {
+        file.items.push(RustItem::Raw(include_str!("java_checked_tree_map.rs").into()));
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedReferenceSort)
         || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedMapKeyTree)
         || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedComparable)
+        || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap)
     {
         file.items.push(RustItem::Raw(include_str!("java_natural_reference_order.rs").into()));
     }
@@ -2001,6 +2013,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeStringListEquals) {
         file.items.push(crate::stdlib::java_native_string_list_equals_support_item());
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap)
+        && !crate::stdlib::java_iterator_core_is_present(&facade_support_items)
+        && !crate::stdlib::java_iterator_core_is_present(&file.items)
+    {
+        file.items.push(crate::stdlib::java_iterator_runtime_support_item());
     }
     if uses_native_properties {
         // These are dependencies of the selected fixed native kernel, even
@@ -13566,7 +13584,7 @@ fn lower_constructor_field_value_plan(
             )
         }
         ConstructorFieldValuePlan::Default { field_name, shape } => {
-            if field_name == "__java_super" && ctx.facts.native_hash_map_parent_layouts.lookup(owner_ty, ctx.facts).is_some() {
+            if field_name == "__java_super" && ctx.facts.native_hash_map_parent_layouts.lookup(owner_ty, ctx.facts).is_some_and(|layout| !layout.is_linked()) {
                 let value = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "new"]), vec![]);
                 use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
                 let mut needs = RuntimeNeeds::one(RuntimeNeed::NativeCheckedHashMap);
@@ -13606,7 +13624,8 @@ fn wrap_live_native_map_field_value(
     ctx: LowerCtx,
 ) -> RustExpr {
     if signature_field_shape_for_type_aliases(ctx.signatures, &owner.name, field_name)
-        .is_some_and(|shape| shape.native_allocation.shared() || shape.view == ViewShape::CheckedHashMap)
+        .is_some_and(|shape| shape.native_allocation.shared()
+            || matches!(shape.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeMap))
     {
         // The solved allocation payload already selects its equality carrier.
         // A value-level From adapter must not wrap the physical handle.
@@ -24360,7 +24379,8 @@ fn wrap_java_semantic_hash_field_assignment_value_if_needed(
         env,
         ctx.expr_shape_context(),
     )
-    .is_some_and(|shape| shape.native_allocation.shared() || shape.view == ViewShape::CheckedHashMap)
+    .is_some_and(|shape| shape.native_allocation.shared()
+        || matches!(shape.view, ViewShape::CheckedHashMap | ViewShape::CheckedTreeMap))
     {
         return lowered;
     }
@@ -99368,6 +99388,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some(value) = checked_hash_map::lower_field_birth(expr, &slot, ctx) {
+        return value;
+    }
+    if let Some(value) = checked_hash_map::lower_tree_birth(expr, env, &slot, ctx, refinements) {
         return value;
     }
     if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
