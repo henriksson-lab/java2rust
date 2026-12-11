@@ -1806,3 +1806,69 @@ agree on five rows with empty Native stderr at
 `bee572f073911ec70c346799a9cdf877eda53ad7732485a15cd7af24e84252a3`.
 The checked view keeps access to the original table while each iterator
 retains its own cursor and structural revision.
+
+## Final Native replay
+
+All 21 packets compiled separately from their pinned Java sources on commit
+`fa3d4255e81a7b3db3b005f6ed8c0c2a9a248e2f`. The observer executions
+matched 131,973 rows from two independent Java 17 runs, with empty
+stderr in both Java runs and every Native run. The same Native CLI and
+regular library passed all nine earlier Commons closure builds and 11
+probes, totaling 25,588 rows with the same output digests as the previous sweep.
+The Commons probes used their established Java 19 oracle recipes.
+
+The declaration audit mapped 273 explicit and 13 derived declarations.
+It located 192 compiled bodies and 6 bodies materialized
+on a compiled subclass, 32 types, 51 storage items, and 5 metadata entries.
+Native production execution required no JVM, JNI, Java subprocesses or
+untranslated Java.
+The additional compiled Histogram equality caller matched five Java 17
+rows for distinct bins, cross-generic equality, self, null, and other
+classes.
+
+The VirtualFilePointers observer was rerun on its original generated
+crate after declaring its direct dependency on the packaged text-case
+runtime. The remaining Commons checks resumed on the same Native build
+after a scratch launcher interruption.
+
+- CLI SHA-256 `f1924d83c8bb3fdc4890bd048b9c94377b8816469af1b78d2f1d7a090f9edc65`
+- Regular library SHA-256 `686130a2fa59d36fdd520493b2ffe365a1ee9b282d40a0bc7e8462d9a8e9dc30`
+- Declaration audit TSV SHA-256 `2637623d89b5e6039ca56be74a59ec458055b268d0c9c190dba60877a4d04482`
+
+| Packet | Java files | Audited declarations | Matched rows | Native stdout SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| `gatk-unsigned-types` | 1 | 6 | 65,804 | `e027f5a024cb3a99a535d1b0f9952da4f291d17fc756918c04b47bcee2a6ccdf` |
+| `gatk-key-value` | 1 | 10 | 13 | `721ca42c6cfc5ca55b0138626dce023f457e746752a09ef8e4e106bd0f7d3c9e` |
+| `htsjdk-virtual-file-pointers` | 1 | 16 | 15 | `d7e4d6f0976a577ed53ce03b4ed8b41a370bbd8a790744c0b85df2a0575a11a6` |
+| `gatk-lru-cache` | 1 | 5 | 16 | `16851f4eabac6e02b3a5a495b9ba098aecca7caff3a3f7f387d2b7d79dedd8cf` |
+| `htsjdk-murmur3` | 1 | 10 | 92 | `fe15247e0d3f9052986531dd9a75fada23ae00e29860daf4c81d1b97725e856d` |
+| `picard-unsigned-types` | 1 | 7 | 65,810 | `bcf9cc4c72ca036737d1a379262fb36eeda3d779795c160e6581420bccd0c8df` |
+| `htsjdk-comparable-tuple` | 2 | 10 | 12 | `0aa759ffe89ea63d688c876034e9ca322fd86fe28f4deead69ca28864982f71e` |
+| `gatk-close-at-end-iterator` | 1 | 8 | 11 | `9dcc57f278cf4b8d293d0ec24751babc2bd0b1181ec7193ee243e464f5b1e044` |
+| `htsjdk-lazy-value` | 1 | 10 | 12 | `2f9327aba4de3ff8944c5f3d717a5f461667bc4844318ee53e3a0d6d657f78e2` |
+| `picard-graph-components` | 1 | 13 | 7 | `a91500d7886cd826e4c12766741985685ad0c9d61564c118e24bf5220c6e2d48` |
+| `gatk-compressed-data-list` | 1 | 19 | 8 | `3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8` |
+| `htsjdk-peekable-iterator` | 3 | 18 | 10 | `35c635fa5d96fa0440617fd8ce046d345591b8159387ccbdcd72080f3ddf0aeb` |
+| `htsjdk-coordinate-math` | 1 | 9 | 15 | `bd5bb51057403dccce840fe068e3f828f9ff85a198b1c9c6b739fe87d5264fe9` |
+| `picard-series-statistics` | 1 | 18 | 5 | `f35fa9a61703b8e9a29496bebecc0f1cf8b0bc87b2dc7bb157b7bdf59d590514` |
+| `gatk-collection-sizing` | 1 | 7 | 75 | `0bb480f42c78496fe0999f57d4aa1268035f09b97a420bb008ee5e6603d4dfd1` |
+| `htsjdk-positional-output` | 2 | 11 | 8 | `98e4d595fe84722f0ae3e43b06c9cba8e5604a2dcbaf933b9a132b8634ae5e97` |
+| `htsjdk-histogram` | 1 | 61 | 19 | `8fc136659c0d0bcde510da333a5227839541a400855de099d5a3d7acafbce0d1` |
+| `picard-circular-byte-buffer` | 2 | 18 | 8 | `166484f7702a2b36b504cc6bc2b97dfc866bf54bea659e7a1c630106e2ccf40a` |
+| `htsjdk-date-parser` | 2 | 17 | 20 | `c985b1622b64ed734d8780b3bca26e9697be5711a20f2d1f39b93c54e6139e40` |
+| `htsjdk-abstract-iterator` | 1 | 10 | 8 | `797a7a8ca15c10aa8566eb2b6cedbdf389da0553e481046cf157e3b3d57e49d7` |
+| `htsjdk-list-map` | 1 | 3 | 5 | `5bacdeb78fcd6210fcd9bb1fa39ff8f19328d05ffc33a7db6c34ac713a426a60` |
+
+| Commons probe | Matched rows |
+| --- | ---: |
+| `codec-crc` | 326 |
+| `io-charset` | 9 |
+| `lang-mutable-object` | 10 |
+| `lang-fluent-bit-set` | 19 |
+| `text-double-format` | 16 |
+| `text-diff` | 337 |
+| `text-levenshtein` | 2,293 |
+| `codec-hex` | 15,935 |
+| `codec-hex-throwing-charset` | 7 |
+| `codec-hex-successful-charset` | 3 |
+| `codec-binary` | 6,633 |
