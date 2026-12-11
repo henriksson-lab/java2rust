@@ -4029,7 +4029,7 @@ pub(crate) fn native_functional_call_result_shape(
         return None;
     };
     let mut result = crate::shape_projection::storage_arg_shape_with_effective_facts(
-        sam.return_type(&args)?,
+        sam.native_return_type(&args)?,
         &effective,
     );
     crate::shape_projection::inherit_native_functional_value_domain(

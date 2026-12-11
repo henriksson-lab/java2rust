@@ -268,3 +268,51 @@ exception, widening from byte and short, and supplementary `int` values
 through local bindings and nested calls. The existing Native identifier
 fixture also verifies its complete Java 19 `char` domain and boxed null
 behavior on this translator build.
+
+## HTSJDK IterableAdapter
+
+The registered one-file packet contains five explicit declarations. Its
+standalone Native translation already retained a nullable cursor reference.
+An authored Java caller exposed a separate failure through `Iterable<String>`.
+The generated view tried to add item nullability to the adapter's own generic
+argument even though the cursor storage already represented it. A direct
+interface invocation also used an inline required-result callback signature.
+
+The Native view now uses the iterator method's item contract and preserves
+the adapter's original generic argument. `Iterable.iterator()` returns the
+cursor, null, or the original Java exception. An enhanced `for` loop checks
+for a null cursor before asking for its first item. The loop can observe a
+null item when the cursor is present. Both concrete and interface calls
+operate on the original adapter allocation and share its one-use gate.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `IterableAdapter<T>` | Compiled source owner with its original binary name and a Native Iterable view sharing allocation identity |
+| `isIteratorCalled` | Private Boolean initialized to false and set once before the cursor result returns |
+| `theIterator` | Retained optional cursor reference with independently nullable items |
+| `IterableAdapter(Iterator<T>)` | Constructor retains the supplied cursor or null without advancing it |
+| `iterator()` | Executable one-use gate followed by return of the original cursor reference, or the original repeated-call exception and message |
+
+The standalone observer covers six rows at
+`1c0a5f56cab3db75b401a0b398ecc547a0789fc966fe29ece712b19407c07911`.
+The interface observer covers 14 rows at
+`c696be785709ce57b636c022600bdd2200ed0da812a434f79b2b6bd629b7758b`.
+It checks identity across views, both orders of mixed concrete and interface
+calls, a missing cursor, a present cursor carrying a null item, and the
+checked enhanced-for behavior. Both paths use independent Java 17 first and
+replay runs and run the compiled Native crate with empty stderr.
+
+The frozen normal CLI and regular library SHA-256 digests are
+`184ea2fcb47776cf02d5453e6ded1207c5fc2cf08bfbe4106981aec54fe87c9a`
+and `ec86406ecd2a3b07c05548f64498b002b4bf677a89a8ea65e69af1beb12b3495`.
+
+The same build preserved all eight prior GATK `CompressedDataList` rows at
+`3b330be74153d47dbfd0c47b7619243e802455b254b05ee6104d5dca74274ec8`
+and passed the array-backed Iterable fixture. The older checked and
+retained Iterable fixtures reproduce their existing source-owner
+resolution errors and the checked fixture's Rust assertion mismatch
+between `JavaBoxedInteger` and an integer literal on both builds.
+Two fixtures in the broader Native callback suite also reproduce the
+missing no-argument `AssertionError` constructor on both builds. The
+normal verification reran the Character identifier contract using the
+same frozen producer artifacts.

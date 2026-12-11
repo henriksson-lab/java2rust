@@ -3010,6 +3010,14 @@ fn block_has_unhandled_retained_iteration(
                 }
             }
             let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
+            if thrown == "NullPointerException"
+                && crate::effective_facts::EffectiveFacts::new(facts)
+                    .native_iterable_element_type(&shape.java_ty).is_some()
+            {
+                // Enhanced for invokes hasNext on the factory's cursor. A Java
+                // Iterable is allowed to return null from iterator() itself.
+                return true;
+            }
             let Some(element) =
                 crate::call_plan::retained_native_iteration_element_type(&shape, facts)
             else {

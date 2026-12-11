@@ -788,13 +788,15 @@ mod functional_interface_variance_tests {
         let element = crate::parser::parse_hierarchy_type("Port<String>");
         let upper = JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(element.clone()))));
         assert_eq!(shape.input_types(&[upper.clone()]), Some(Vec::new()));
-        assert_eq!(
-            shape.return_type(&[upper]),
-            Some(JavaType::Named {
-                name: "Iterator".to_string(),
-                args: vec![element],
-            })
-        );
+        let logical = JavaType::Named {
+            name: "Iterator".to_string(),
+            args: vec![element],
+        };
+        assert_eq!(shape.return_type(&[upper.clone()]), Some(logical.clone()));
+        assert_eq!(shape.native_return_type(&[upper]),
+            Some(crate::types::nullable_java_type(logical)));
+        assert_eq!(shape.native_result_method_name(), "iterator_nullable_result");
+        assert_eq!(shape.native_shared_result_factory(), "from_shared_nullable_fallible_fn");
         assert_eq!(shape.return_type(&[]), None);
         assert_eq!(source.type_argument_index(), Some(0));
         assert_eq!(
@@ -811,6 +813,14 @@ mod functional_interface_variance_tests {
         assert_eq!(
             known_external_method_return_type_for_receiver(Some(&iterable), "iterator", 0),
             Some(crate::parser::parse_hierarchy_type("Iterator<String>"))
+        );
+        assert_eq!(
+            external_api_return_nullability(Some("java.lang.Iterable"), "iterator", 0, ExternalApiRole::Getter),
+            NullabilityState::MaybeNull
+        );
+        assert_ne!(
+            external_api_return_nullability(Some("example.Iterable"), "iterator", 0, ExternalApiRole::Getter),
+            NullabilityState::MaybeNull
         );
     }
 
@@ -908,6 +918,29 @@ impl FunctionalInterfaceShape {
         format!("{}_result", self.method)
     }
 
+    fn has_nullable_iterator_result(&self) -> bool {
+        self.method == "iterator" && self.inputs.is_empty() && matches!(
+            self.returns,
+            Some(FunctionalTypeSource::AppliedUnary { type_name: "Iterator", argument: 0 })
+        )
+    }
+
+    pub(crate) fn native_result_method_name(&self) -> String {
+        if self.has_nullable_iterator_result() {
+            "iterator_nullable_result".into()
+        } else {
+            self.result_method_name()
+        }
+    }
+
+    pub(crate) fn native_shared_result_factory(&self) -> &'static str {
+        if self.has_nullable_iterator_result() {
+            "from_shared_nullable_fallible_fn"
+        } else {
+            "from_shared_fallible_fn"
+        }
+    }
+
     pub fn inputs(&self) -> &[FunctionalTypeSource] {
         &self.inputs
     }
@@ -941,6 +974,17 @@ impl FunctionalInterfaceShape {
             None => Some(JavaType::Void),
             Some(source) => source.project_type(args, false),
         }
+    }
+
+    /// An Iterable can return null from iterator(). This qualifies the
+    /// cursor reference and leaves its existing element domain intact.
+    pub(crate) fn native_return_type(&self, args: &[JavaType]) -> Option<JavaType> {
+        let result = self.return_type(args)?;
+        Some(if self.has_nullable_iterator_result() {
+            crate::types::nullable_java_type(result)
+        } else {
+            result
+        })
     }
 
     /// Java types accepted by a SAM invocation, before any Rust carrier choices.
@@ -38325,10 +38369,16 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         .map(external_facade_functional_type_source_rust_type)
         .unwrap_or_else(|| "()".to_string());
     let result_type = format!("std::result::Result<{return_type}, JavaException>");
+    let nullable_iterator = shape.has_nullable_iterator_result();
+    let callback_result_type = if nullable_iterator {
+        format!("std::result::Result<Option<{return_type}>, JavaException>")
+    } else {
+        result_type.clone()
+    };
     let callback_trait = if synchronized { "std::ops::Fn" } else { "std::ops::FnMut" };
     let callback_bounds = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
     let callback_signature = format!(
-        "dyn {callback_trait}({}) -> {result_type}{callback_bounds}",
+        "dyn {callback_trait}({}) -> {callback_result_type}{callback_bounds}",
         input_types.join(", ")
     );
     let argument_names = (0..input_types.len())
@@ -38341,7 +38391,7 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     let callback_storage = if synchronized {
         format!("std::sync::Arc<{callback_signature}>")
     } else {
-        format!("JavaLocalCallback<{tuple_type}, {result_type}>")
+        format!("JavaLocalCallback<{tuple_type}, {callback_result_type}>")
     };
     let callback_construction = if synchronized {
         "std::sync::Arc::new(callback)".to_string()
@@ -38359,6 +38409,16 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         format!("self.callback.invoke({tuple_arguments})")
     };
     let callback_mut = if synchronized { "" } else { "mut " };
+    let required_callback_adapter = if nullable_iterator {
+        format!("\n        let {callback_mut}callback = move || callback().map(Some);")
+    } else {
+        String::new()
+    };
+    let required_shared_callback_adapter = if nullable_iterator {
+        "\n        let callback = move || callback().map(Some);"
+    } else {
+        ""
+    };
     let default_params = input_types
         .iter()
         .enumerate()
@@ -38388,6 +38448,12 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     };
     let method_name = rust_raw_ident_if_needed(shape.method());
     let result_method = shape.result_method_name();
+    let native_result_method = shape.native_result_method_name();
+    let required_result_dispatch = if nullable_iterator {
+        format!("self.{native_result_method}()?.ok_or_else(|| JavaException::from_constructor(\"NullPointerException\", None, None))")
+    } else {
+        callback_dispatch.clone()
+    };
     let (composition_fields, composition_clone, composition_default, composition_methods) =
         native_fixed_composition_runtime_methods(
             ty.strip_prefix("__JavaSync").unwrap_or(ty),
@@ -38470,6 +38536,20 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
 "#.replace("__CAP_PTR__", pointer).replace("__CAP_SEND__", send);
         (field, ", original_reference: self.original_reference.clone()", ", original_reference: None", methods)
     } else { (String::new(), "", "", String::new()) };
+    let nullable_iterator_methods = if nullable_iterator {
+        let factory = shape.native_shared_result_factory();
+        format!(r#"
+    pub fn {factory}<F>(callback: F) -> Self
+    where F: std::ops::Fn() -> {callback_result_type}{callback_bounds} + 'static,
+    {{
+        Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{comparator_projection_default}{collection_default}{composition_default} }}
+    }}
+
+    pub fn {native_result_method}(&self) -> {callback_result_type} {{ {callback_dispatch} }}
+"#)
+    } else {
+        String::new()
+    };
     let support = format!(
         r#"pub struct {ty}{decl_generics} {{
     callback: {callback_storage},
@@ -38508,7 +38588,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
 
     pub fn from_fallible_fn<F>({callback_mut}callback: F) -> Self
     where F: {callback_trait}({input_types}) -> {result_type}{callback_bounds} + 'static,
-    {{
+    {{{required_callback_adapter}
         Self {{ callback: {callback_construction}, reference_identity: None{original_reference_default}{comparator_projection_default}{collection_default}{composition_default} }}
     }}
 
@@ -38520,7 +38600,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
 
     pub fn from_shared_fallible_fn<F>(callback: F) -> Self
     where F: std::ops::Fn({input_types}) -> {result_type}{callback_bounds} + 'static,
-    {{
+    {{{required_shared_callback_adapter}
         Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{comparator_projection_default}{collection_default}{composition_default} }}
     }}
 
@@ -38532,8 +38612,8 @@ impl{impl_generics} {ty_with_impl_generics} {{
 {original_reference_methods}
 {comparator_projection_methods}
 
-    pub fn {result_method}({method_params}) -> {result_type} {{ {callback_dispatch} }}
-
+    pub fn {result_method}({method_params}) -> {result_type} {{ {required_result_dispatch} }}
+{nullable_iterator_methods}
     pub fn {method_name}({method_params}) -> {return_type} {{ {plain_body} }}
 
 {composition_methods}
@@ -47770,6 +47850,9 @@ pub(crate) fn external_api_return_nullability(
     // primitive result must retain the selected canonical owner. Otherwise a
     // foreign example.Character can inherit java.lang.Character's contract.
     let result_receiver = receiver_type.map(canonical_external_receiver_type_key);
+    if result_receiver.as_deref() == Some("Iterable") && name == "iterator" && arg_count == 0 {
+        return NullabilityState::MaybeNull;
+    }
     let canonical_receiver = canonical_nullability_receiver(receiver_type);
     let receiver_type = canonical_receiver.as_deref();
     if matches!(role, ExternalApiRole::BooleanGetter) {
@@ -50734,6 +50817,27 @@ pub fn exercise() {
     assert!(factory.iterator_result().is_err());
     assert_eq!(state.get(), 3);
     assert_eq!(alias.iterator_result().unwrap().next_result().unwrap().0, 3);
+
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let captured = attempts.clone();
+    let nullable = IteratorFactory::<Option<i32>>::from_shared_nullable_fallible_fn(move || {
+        let count = captured.get();
+        captured.set(count + 1);
+        Ok((count == 1).then(|| JavaIterator::new(vec![None])))
+    });
+    assert_eq!(attempts.get(), 0);
+    assert!(nullable.iterator_nullable_result().unwrap().is_none());
+    let mut cursor = nullable.clone().iterator_nullable_result().unwrap().unwrap();
+    assert!(cursor.has_next_result().unwrap());
+    assert_eq!(cursor.next_result().unwrap(), None);
+    assert!(!cursor.has_next_result().unwrap());
+    assert!(nullable.iterator_result().unwrap_err().is_instance(&["NullPointerException"]));
+    assert_eq!(attempts.get(), 3);
+
+    let synchronized = __JavaSyncIteratorFactory::<Option<i32>>::from_shared_nullable_fallible_fn(|| Ok(None));
+    assert!(synchronized.iterator_nullable_result().unwrap().is_none());
+    let present = __JavaSyncIteratorFactory::from_shared_fallible_fn(|| Ok(JavaIterator::new(vec![None::<i32>])));
+    assert_eq!(present.iterator_nullable_result().unwrap().unwrap().next_result().unwrap(), None);
 }
 "#,
         );

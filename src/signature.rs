@@ -1932,7 +1932,7 @@ pub struct SignatureConstraintState {
     immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
     intrinsic_reference_storage_endpoints: Arc<HashSet<NativeCollectionStorageEndpoint>>,
     concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
-    native_iterator_view_roots: Arc<HashSet<SignatureDependencyNode>>,
+    native_cursor_view_roots: Arc<HashSet<SignatureDependencyNode>>,
     // Current source storage discharges only derived domain transfer. This is
     // not native payload permission and is replaced at every context install.
     source_reference_domains: Arc<HashMap<SignatureDependencyNode, crate::storage_strategy::StoragePlacement>>,
@@ -4917,13 +4917,14 @@ fn install_source_generic_allocation_edges_with_representations(
         !java_type_name(&slot.ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
             && EffectiveFacts::new(facts).has_parsed_source_definition(&slot.ty)
     }).map(|slot| slot.node.clone()).collect());
-    constraints.native_iterator_view_roots = Arc::new(slots.iter().filter(|slot| {
+    constraints.native_cursor_view_roots = Arc::new(slots.iter().filter(|slot| {
         let JavaType::Named { name, .. } = crate::types::without_nullable(&slot.ty) else { return false; };
-        matches!(name.as_str(), "Iterator" | "java.util.Iterator")
-            && !slot.scope.iter().any(|binder| binder == name)
+        !slot.scope.iter().any(|binder| binder == name)
             && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
-            && EffectiveFacts::new(facts).native_cursor_element_type(
-                crate::types::without_nullable(&slot.ty)).is_some()
+            && ((matches!(name.as_str(), "Iterator" | "java.util.Iterator")
+                && EffectiveFacts::new(facts).native_cursor_element_type(
+                    crate::types::without_nullable(&slot.ty)).is_some())
+                || crate::source_callbacks::default_native_iterable_element(&slot.ty, facts).is_some())
     }).map(|slot| slot.node.clone()).collect());
     constraints.native_properties_slots = Arc::new(slots.iter().filter(|slot|
         !java_type_name(&slot.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder==name||binder==name.split('.').next().unwrap_or(name)))
@@ -10724,8 +10725,12 @@ fn source_value_allocation_transfer_from_optional(
     if source.is_some_and(|source| constraints.sam_view_coordinates.redirects(source, target, requirement)) {
         return false;
     }
-    if matches!(requirement, SignatureConstraint::NullableValueAtPath(path) if !path.is_empty())
-        && source.is_some_and(|source| crosses_source_iterator_view(constraints, source, target))
+    let nullable_child = matches!(requirement,
+        SignatureConstraint::NullableSequenceElement
+        | SignatureConstraint::NullableSequenceElementAtDepth(_))
+        || matches!(requirement, SignatureConstraint::NullableValueAtPath(path) if !path.is_empty());
+    if nullable_child
+        && source.is_some_and(|source| crosses_source_cursor_view(constraints, source, target))
     {
         return false;
     }
@@ -10747,15 +10752,15 @@ fn source_value_allocation_transfer_from_optional(
     !source.is_some_and(|source|constraints.source_producer_allocation_coordinates.is_result_to_concrete(source,target,path))
 }
 
-/// An Iterator's nullable item belongs to the selected cursor invocation.
-/// A conversion from a source owner cannot requalify the owner's own binder.
-fn crosses_source_iterator_view(
+/// A native cursor view inherits item presence from its selected operation.
+/// A source owner's nominal binder keeps the layout of its own allocation.
+fn crosses_source_cursor_view(
     constraints: &SignatureConstraintState,
     source: &SignatureDependencyNode,
     target: &SignatureDependencyNode,
 ) -> bool {
     let concrete = &constraints.concrete_source_reference_slots;
-    let native = &constraints.native_iterator_view_roots;
+    let native = &constraints.native_cursor_view_roots;
     (concrete.contains(source) && native.contains(target))
         || (native.contains(source) && concrete.contains(target))
 }
@@ -11925,7 +11930,7 @@ fn propagate_collection_element_transfer_nullability(
         CollectionStorageEdgeKind::NullableTransfer,
     ) {
         let cursor_view = source.1.is_empty() && target.1.is_empty()
-            && crosses_source_iterator_view(constraints, &source.0, &target.0);
+            && crosses_source_cursor_view(constraints, &source.0, &target.0);
         if matches!(root_only, CollectionStorageProjection::Alias) {
             if cursor_view || (source.1.is_empty() && target.1.is_empty()
                 && crosses_checked_source_map_view(constraints, &source.0, &target.0))

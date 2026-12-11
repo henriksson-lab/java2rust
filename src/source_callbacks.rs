@@ -384,6 +384,11 @@ impl SourceCallbackPlan {
                     || (*index == 0 && native_value_methods.contains(
                         &crate::java_signature::JavaCallableKey::source_method_for_type(owner, method),
                     ))
+                    || (default_native_iterable_element(&method.params[*index].ty, facts).is_some()
+                        && !owner.type_params.iter().chain(&method.type_params).any(|param| {
+                            param == "Iterable"
+                                && matches!(&method.params[*index].ty, JavaType::Named { name, .. } if name == "Iterable")
+                        }))
                     || method_passes_ordering_comparator_value(owner, method, *index, facts)
             })
             .collect::<Vec<_>>();
@@ -611,6 +616,20 @@ fn collect_types<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
             }
         }
     }
+}
+
+pub(crate) fn default_native_iterable_element(ty: &JavaType, facts: &FactSet) -> Option<JavaType> {
+    const OWNER: &str = "java.lang.Iterable";
+    let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else {
+        return None;
+    };
+    if !matches!(name.as_str(), "Iterable" | OWNER)
+        || !crate::native_operation_backend::default_owner(OWNER, facts)
+        || !crate::native_operation_backend::default_member(OWNER, "iterator", 0, &[], facts)
+    {
+        return None;
+    }
+    crate::effective_facts::EffectiveFacts::new(facts).native_iterable_element_type(ty)
 }
 
 fn is_functional_slot(ty: &JavaType, facts: &FactSet) -> bool {
@@ -1782,6 +1801,32 @@ mod tests {
             );
             assert!(!plan.retains_callback(&key));
         }
+    }
+
+    #[test]
+    fn iterable_formal_uses_value_abi_without_retention() {
+        let parsed = crate::parser::parse_java_source(
+            r#"
+            import java.util.Iterator;
+            class Cursors {
+                static Iterator<String> invoke(Iterable<String> source) { return source.iterator(); }
+            }
+        "#,
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "invoke" => Some(method),
+            _ => None,
+        }).expect("iterator bridge");
+        let plan = SourceCallbackPlan::build(&resolved.program, &resolved.facts);
+        let key = plan
+            .callable_key_for_method(&owner.name, &source_method_rust_name(method), 0)
+            .expect("Iterable callback contract");
+        assert!(plan.uses_value_carrier(&key));
+        assert!(!plan.is_inline(owner, method, 0));
+        assert!(!plan.retains_callback(&key));
     }
 
     #[test]

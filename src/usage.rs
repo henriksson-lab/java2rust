@@ -5911,6 +5911,9 @@ fn analyze_stmt(
         } => {
             let storage_types =
                 native_storage_type_env(&[iterable], facts, current_type, type_env, semantic_facts);
+            record_native_iterable_formal_item_storage(
+                iterable, facts, current_type, &storage_types, semantic_facts,
+            );
             let source_ty = native_storage_expr_type(
                 iterable,
                 facts,
@@ -5982,20 +5985,6 @@ fn analyze_stmt(
             if reference_element && let Some(binding) = binding {
                 // Resolve the iterable in the enclosing scope: the loop
                 // declaration may shadow the very binding being iterated.
-                let storage_types = native_storage_type_env(
-                    &[iterable],
-                    facts,
-                    current_type,
-                    type_env,
-                    semantic_facts,
-                );
-                let source_ty = native_storage_expr_type(
-                    iterable,
-                    facts,
-                    current_type,
-                    &storage_types,
-                    semantic_facts,
-                );
                 if (native_storage_value_type(&source_ty, &storage_types, semantic_facts)
                     || crate::effective_facts::EffectiveFacts::new(semantic_facts.facts)
                         .native_iterable_element_type(&source_ty)
@@ -8598,6 +8587,60 @@ fn functional_actual_default_call(call:Option<&ResolvedCall>,name:&str,arity:usi
         && crate::native_operation_backend::default_owner(&call.declaring_type,context.facts)
         && crate::native_operation_backend::default_member(&call.declaring_type,name,arity,&call.arg_target_types,context.facts))
 }
+
+fn record_iterable_formal_item_presence(
+    expr: &Expr,
+    facts: &mut MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else {
+        return;
+    };
+    if name != "iterator" || !args.is_empty()
+        || !functional_actual_default_call(resolved.as_ref(), name, args.len(), context)
+        || resolved.as_ref().is_some_and(|call| {
+            !matches!(call.declaring_type.as_str(), "Iterable" | "java.lang.Iterable")
+        })
+    {
+        return;
+    }
+    let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
+    record_native_iterable_formal_item_storage(receiver, facts, owner, &storage_types, context);
+}
+
+fn record_native_iterable_formal_item_storage(
+    receiver: &Expr,
+    facts: &mut MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Var(binding, _) = receiver else { return; };
+    if !facts.visible_binding_id_for_name(binding)
+        .is_some_and(|binding| binding.kind() == crate::binding_id::BindingKind::Param)
+    {
+        return;
+    }
+    let Some(slot) = native_collection_storage_slot(receiver, facts, owner, types, context)
+    else { return; };
+    if usage_java_type_name(&slot.ty).is_some_and(|name| types.is_type_parameter_name(name))
+        || crate::source_callbacks::default_native_iterable_element(&slot.ty, context.facts).is_none()
+    {
+        return;
+    }
+    let Some(mut item) = slot.child(&[0]) else { return; };
+    if matches!(item.ty, JavaType::Primitive(_) | JavaType::Void) {
+        return;
+    }
+    // The incoming implementation controls the items of the returned cursor.
+    // Both explicit iterator() calls and enhanced for read this item coordinate.
+    // It is independent of whether the iterator reference itself is null.
+    item.ty = crate::types::optional_java_type(item.ty);
+    facts.nullable_collection_storage_flows.push((item.clone(), item));
+}
+
 // Backend vetoes are not positive owner selection. Accept only the exact
 // modeled SAM/default-declaring names supplied by the selected native types.
 fn functional_actual_owner_matches(call:Option<&ResolvedCall>,selected:&[&JavaType])->bool {
@@ -11099,6 +11142,19 @@ fn record_native_value_domain_storage(
                     .returns()
                     .and_then(|result| result.type_argument_projection())
                 {
+                    if sam.method() == "iterator"
+                        && (crate::source_callbacks::default_native_iterable_element(
+                            &destination.ty, context.facts,
+                        ).is_none()
+                            || !symbols.has_source_type(&call.declaring_type)
+                            || crate::effective_facts::EffectiveFacts::new(context.facts)
+                                .native_cursor_element_type(&call.return_type).is_none())
+                    {
+                        return;
+                    }
+                    // A source Iterable adapter publishes its selected cursor
+                    // result child as the facade item. Its nominal owner
+                    // parameter is a different coordinate from this child.
                     let result = NativeCollectionStorageSlot {
                         root: NativeCollectionStorageRoot::Origin(
                             CollectionArgumentOrigin::MethodReturn(call.clone()),
@@ -13048,6 +13104,7 @@ fn analyze_expr_with_context(
         // operand value domains. No fresh callback identity/root is invented.
         record_recursive_composition_storage(expr,None,facts,current_type,type_env,semantic_facts);
         record_nullable_source_callback_calls(expr, facts, current_type, semantic_facts, type_env);
+        record_iterable_formal_item_presence(expr, facts, current_type, type_env, semantic_facts);
         record_native_call_input_domains(expr, facts, current_type, type_env, semantic_facts);
         record_native_ordering_input_domains(expr, facts, current_type, type_env, semantic_facts);
     }

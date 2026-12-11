@@ -40552,8 +40552,14 @@ fn lower_source_iterable_iterator_expr(
     let element_type = crate::effective_facts::EffectiveFacts::new(ctx.facts)
         .native_cursor_element_type(&iterator_shape.java_ty)
         .unwrap_or(plan.element_type);
+    let iterator = lower_expr_with_refinements(&plan.call, env, ctx, refinements);
+    let iterator = if iterator_shape.optional_element_type().is_some() {
+        unwrap_required_java_value(iterator, ctx)
+    } else {
+        iterator
+    };
     Some((
-        lower_expr_with_refinements(&plan.call, env, ctx, refinements),
+        iterator,
         {
             let mut element = crate::shape_projection::value_shape_for_java_type(
                 ctx.representations,
@@ -71402,7 +71408,7 @@ fn lower_functional_interface_local_call(
                     receiver, bound, env, ctx, false, true,
                 ));
             let call =
-                receiver_method_call_projection_exact(checked, &sam.result_method_name(), args);
+                receiver_method_call_projection_exact(checked, &sam.native_result_method_name(), args);
             apply_result_value_policy_from_ctx(call, ctx)
         },
     ))
@@ -71995,7 +72001,7 @@ fn lower_functional_callback_with_contract_impl(
         .native_functional_carrier(&callback_shape.java_ty);
     let result_java_ty = sam
         .as_ref()
-        .and_then(|sam| sam.return_type(args))
+        .and_then(|sam| sam.native_return_type(args))
         .unwrap_or(JavaType::Void);
     let mut result_shape = source_contract
         .map(|(_, result, _)| result)
@@ -95315,7 +95321,7 @@ fn lower_object_backed_anonymous_interface_expr(
             }
             param.ty = input;
         }
-        contract.return_type = sam.return_type(args)?;
+        contract.return_type = sam.native_return_type(args)?;
         contract.body = None;
         contract.throws.clear();
         Some(TypeDecl {
@@ -96513,7 +96519,7 @@ fn lower_object_backed_anonymous_interface_expr(
         }))
         .collect::<Vec<_>>()
         .join(" ");
-    if native_sam.is_some() {
+    if let Some(sam) = native_sam.as_ref() {
         let methods = rendered_methods
             .iter()
             .map(|(_, method)| method.as_str())
@@ -96562,8 +96568,9 @@ fn lower_object_backed_anonymous_interface_expr(
         } else {
             "std::rc::Rc"
         };
+        let factory = sam.native_shared_result_factory();
         let mut adapter = format!(
-            "{{ let __java_anonymous_state = __java_anonymous_state.clone(); {trait_name}::from_shared_fallible_fn(move |{params}| __java_anonymous_state.{method}({args})) }}"
+            "{{ let __java_anonymous_state = __java_anonymous_state.clone(); {trait_name}::{factory}(move |{params}| __java_anonymous_state.{method}({args})) }}"
         );
         for helper in &helper_methods {
             if let Some(operation) = crate::stdlib::NativeFunctionalComposition::fixed_for_override(
@@ -98913,7 +98920,7 @@ fn native_functional_result_slot(parent: &RustSlotShape, ctx: LowerCtx) -> Optio
     };
     let mut shape = crate::shape_projection::storage_shape_for_java_type(
         ctx.representations,
-        sam.return_type(&args)?,
+        sam.native_return_type(&args)?,
     );
     crate::shape_projection::inherit_native_functional_value_domain(
         &mut shape,
@@ -108994,8 +109001,11 @@ fn lower_functional_slot_lambda(
         let callback = lower_functional_callback_with_selected_inputs(
             expr, target, true, env, ctx, selected.as_ref(),
         );
+        let factory = crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_functional_carrier(&target.java_ty)?
+            .native_shared_result_factory();
         let facade = function_call_projection(
-            RustExpr::path([rust_name.as_str(), "from_shared_fallible_fn"]),
+            RustExpr::path([rust_name.as_str(), factory]),
             vec![rust_closure_with_move(callback)],
         );
         return Some(
@@ -111057,7 +111067,7 @@ fn lower_native_functional_object_for_slot(
         selected.as_ref(),
     ));
     let mut facade = function_call_projection(
-        RustExpr::path([rust_name.as_str(), "from_shared_fallible_fn"]),
+        RustExpr::path([rust_name.as_str(), sam.native_shared_result_factory()]),
         vec![callback],
     );
     if !native_parent_view {
@@ -124661,6 +124671,11 @@ fn lower_collection_iterator_next_call_expr_for_slot(
         // Keep both protocol calls (and exceptions), rather than fusing the
         // chain into an unrelated Vec iteration/snapshot.
         let iterator = lower_expr_with_refinements(iterator_expr, env, ctx, refinements);
+        let iterator = if effective.native_iterable_element_type(&receiver_shape.java_ty).is_some() {
+            unwrap_required_java_value(iterator, ctx)
+        } else {
+            iterator
+        };
         receiver_method_call_projection_exact(
             iterator,
             crate::stdlib::IteratorProtocolOperation::Next.checked_method(),
