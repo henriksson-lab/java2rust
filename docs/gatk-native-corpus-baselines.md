@@ -1773,3 +1773,13 @@ Native Rust agree on all three rows at
 The rows cover receiver identity after a reentrant update, a throwing
 callback with no final write, and a null receiver that prevents the
 callback. Native stderr is empty.
+
+### Checked Optional callbacks
+
+The `OptionalIfPresentChecked` fixture uses an authenticated Java 17
+`Optional.ifPresent` selection. The translated operation evaluates the
+argument before checking the receiver, invokes the retained consumer only
+when there is a value, and passes through the original callback exception.
+A nullable Optional reference and an empty Optional retain distinct states.
+Java 17 and Native Rust agree on five rows with empty Native stderr at
+`a6b1b5cdf09b462c15116961b032958b9b6a3950bd983a7ce2d1149c3bc33dc7`.

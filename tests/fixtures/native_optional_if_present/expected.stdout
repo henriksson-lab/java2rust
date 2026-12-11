@@ -1,0 +1,5 @@
+empty=ok|98
+presentNullAction=java.lang.NullPointerException|9
+nullReceiver=java.lang.NullPointerException|9
+argumentThrow=true|9
+callbackThrow=true|7

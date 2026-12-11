@@ -2996,6 +2996,7 @@ fn solve_signature_round_with_protocol_items(
         seed_checked_tree_map_fields(support_program, facts, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
+        seed_checked_optional_receiver_formals(support_program, facts, prepared, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
         seed_raw_comparable_operands(support_program, facts, &mut constraints);
     }
@@ -3656,6 +3657,89 @@ fn seed_raw_comparable_operands(
                 }
             }
         });
+    }
+}
+
+fn seed_checked_optional_receiver_formals(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::lower::native_optional_consumer;
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use crate::original_string_type_binding::{MemberTypePosition, named_executable_context};
+
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let namespace = prepared.namespace();
+    let Some(types) = prepared.member_type_transport_scope(namespace) else { return; };
+    let originals = crate::original_java_authority::source_declaration_sites(namespace);
+
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        let Some(names) = owner.source_names.as_ref() else { continue; };
+        let mut saved_owners = originals.iter().map(|original| original.owner())
+            .filter(|original| original.source_names.as_ref() == Some(names));
+        let Some(saved_owner) = saved_owners.next() else { continue; };
+        if saved_owners.next().is_some() { continue; }
+        for member in &owner.members {
+            let (body, parameters) = match member {
+                Member::Method(method) => (&method.body, &method.params),
+                Member::Constructor(constructor) => (&constructor.body, &constructor.params),
+                _ => continue,
+            };
+            let Some(body) = body.as_ref() else { continue; };
+            let Some(callable) = named_executable_context(member) else { continue; };
+            let Some(saved_member) = saved_owner.members.iter().find(|saved| {
+                named_executable_context(saved).as_ref() == Some(&callable)
+            }) else { continue; };
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                let Some((Expr::Var(receiver, _), _)) = native_optional_consumer::operands(expr) else { return; };
+                let Some(selection) = scope.method_selection(owner, expr).ok().flatten() else { return; };
+                let selection = selection.original_selection();
+                if selection.context() != &callable || !native_optional_consumer::is_selected(selection, facts) {
+                    return;
+                }
+                let mut formals = parameters.iter().enumerate().filter(|(_, param)| {
+                    param.name == *receiver || param.source_name == *receiver
+                });
+                let Some((ordinal, param)) = formals.next() else { return; };
+                if formals.next().is_some() { return; }
+
+                let (saved_params, position) = match saved_member {
+                    Member::Method(method) => (&method.params, MemberTypePosition::MethodParameter(ordinal)),
+                    Member::Constructor(constructor) => (&constructor.params, MemberTypePosition::ConstructorParameter(ordinal)),
+                    _ => return,
+                };
+                let Some(saved_param) = saved_params.get(ordinal) else { return; };
+                if saved_param.source_name != param.source_name
+                    || !matches!(types.member_declaration_graph(saved_owner, saved_member, position, &saved_param.ty),
+                        Some(OriginalJavaTypeSelection::Declared {
+                            binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                            enclosing: None, ..
+                        }) if binary_name == "java.util.Optional" && module == "java.base")
+                {
+                    return;
+                }
+                // Nullable here means a nullable Java reference to Optional.
+                // The genuine Optional layer already models a possibly empty value.
+                let requirement = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+                match member {
+                    Member::Method(method) => {
+                        add_method_param_constraint(
+                            constraints, &MethodKey::source_method(owner, method), &param.name, requirement,
+                        );
+                    }
+                    Member::Constructor(constructor) => {
+                        add_constructor_param_constraint(
+                            constraints, &ConstructorKey::source_constructor(owner, constructor), &param.name, requirement,
+                        );
+                    }
+                    _ => {}
+                }
+            });
+        }
     }
 }
 

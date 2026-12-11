@@ -2786,6 +2786,7 @@ fn block_has_unhandled_virtual_object_dispatch(
             // Its callback exception channel is independent of Java's empty
             // checked-throws list on Object.toString itself.
             found |= crate::resolve::resolved_native_object_super_text_call(expr, facts);
+            found |= crate::lower::native_optional_consumer::has_checked_effect(expr, facts, prepared);
             found |= crate::lower::native_objects_hash::has_checked_effect(expr, facts, prepared);
             found |= facts.native_generic_field_comparable.call(expr, facts).is_some()
                 || facts.native_generic_field_comparable.raw_call(expr, facts).is_some();

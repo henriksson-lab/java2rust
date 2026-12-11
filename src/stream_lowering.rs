@@ -424,6 +424,48 @@ fn emit_stream_lambda_shared_native_call(
             return Some(stream_lambda_expr(value, precedence));
         }
     }
+    if facts.java_string_identity_representation
+        && matches!(target, crate::call_plan::CallTargetPlan::NativeJavaInstance {
+            method: crate::call_plan::NativeJavaInstanceMethod::Equals, ..
+        })
+        && matches!(receiver, Expr::Var(receiver_name, _) if receiver_name == param)
+        && let Some(shape) = param_shape
+        && shape.optional_element_type().is_none()
+        && crate::effective_facts::EffectiveFacts::new(facts)
+            .native_jdk_string_owner(shape.nominal_java_type()).is_some()
+        && crate::native_operation_backend::default_member(
+            "java.lang.String", "equals", 1,
+            &[JavaType::Named { name: "java.lang.Object".into(), args: vec![] }], facts,
+        )
+        && let [Expr::Literal(literal @ (Literal::String(_) | Literal::StringUtf16(_)))] = args
+    {
+        // Java String.equals(String literal) compares UTF-16 content. Use
+        // text views before the ordinary stream renderer materializes one
+        // side as Rust String and insists on same-type Rust equality.
+        let literal = match literal {
+            Literal::String(text) => rust_string_literal_projection(text),
+            Literal::StringUtf16(units) => function_call_projection(
+                RustExpr::path(["JavaUtf16", "from_units"]),
+                vec![RustExpr::VecLiteral(units.iter()
+                    .map(|unit| RustExpr::Literal(unit.to_string())).collect())],
+            ),
+            _ => unreachable!("selected Java String literal"),
+        };
+        let receiver = RustExpr::Var(param_rust.into());
+        let receiver = if value == StreamLambdaValue::OwnedItem {
+            shared_borrow_expr(receiver)
+        } else {
+            receiver
+        };
+        let compare = function_call_projection(
+            RustExpr::path(["java_string_compare_to"]), vec![receiver, literal],
+        );
+        return Some(stream_lambda_expr(RustExpr::Binary {
+            op: "==".into(),
+            left: Box::new(compare),
+            right: Box::new(RustExpr::Literal("0".into())),
+        }, precedence));
+    }
     let native_equals_receiver_is_stream_param = matches!(
         (&target, receiver),
         (
