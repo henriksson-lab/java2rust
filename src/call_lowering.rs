@@ -1324,10 +1324,16 @@ fn apply_native_java_static_method(
         NativeJavaStaticMethod::StringFormat => string_format_projection(args),
         NativeJavaStaticMethod::StringJoin => apply_string_join(args),
         NativeJavaStaticMethod::StringValueOf => {
-            let Some(value) = args.into_iter().next() else {
+            let Ok([value]) = <[RustExpr; 1]>::try_from(args) else {
                 return compile_error_call("String.valueOf requires one argument");
             };
             string_value_of_lowered_arg_to_string(value)
+        }
+        NativeJavaStaticMethod::StringValueOfCharRange => {
+            if args.len() != 3 {
+                return compile_error_call("String.valueOf(char[], int, int) requires three arguments");
+            }
+            apply_native_string_new_target(NativeStringNewTarget::FromCharRange, args, facts)
         }
         NativeJavaStaticMethod::OptionalEmpty => {
             if !args.is_empty() {

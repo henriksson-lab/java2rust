@@ -3275,7 +3275,7 @@ fn block_has_unhandled_native_array_copy_effect(
     locals: &[crate::signature::LocalPlan],
     signatures: &crate::signature::SignaturePlan,
 ) -> bool {
-    use crate::call_plan::{CallTargetPlan, NativeCollectionStaticMethod};
+    use crate::call_plan::{CallExprPlan, CallTargetPlan, NativeCollectionStaticMethod, NativeJavaStaticMethod};
     let Some(facts) = ctx.facts() else {
         return false;
     };
@@ -3332,6 +3332,21 @@ fn block_has_unhandled_native_array_copy_effect(
                 else {
                     return;
                 };
+                if matches!(thrown, "NullPointerException" | "StringIndexOutOfBoundsException")
+                    && args.len() == 3
+                    && matches!(name.as_str(), "valueOf" | "value_of")
+                    && matches!(
+                        crate::call_plan::plan_call_expr(
+                            receiver.as_deref(), name, args, resolved.as_ref(), facts, env.type_env(),
+                        ),
+                        CallExprPlan::Target(CallTargetPlan::NativeJavaStatic {
+                            method: NativeJavaStaticMethod::StringValueOfCharRange,
+                        }),
+                    )
+                {
+                    found = true;
+                    return;
+                }
                 let Some(CallTargetPlan::NativeCollectionStatic { method }) =
                     crate::call_plan::plan_native_collection_static_call(
                         receiver.as_deref(),
@@ -3664,9 +3679,15 @@ fn block_has_unhandled_native_numeric_factory(
                     }
                     Expr::Call { receiver, name, args, resolved, .. } => {
                         let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeJavaStatic {
-                            method: crate::call_plan::NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode },
+                            method,
                         }) = crate::call_plan::plan_call_expr(receiver.as_deref(), name, args, resolved.as_ref(), facts, env.type_env()) else { return; };
                         let Some(argument) = args.first() else { return; };
+                        let (primitive, decode) = match method {
+                            crate::call_plan::NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode } => (primitive, decode),
+                            crate::call_plan::NativeJavaStaticMethod::FloatParseFloat => (crate::java_ir::PrimitiveType::Float, false),
+                            crate::call_plan::NativeJavaStaticMethod::DoubleParseDouble => (crate::java_ir::PrimitiveType::Double, false),
+                            _ => return,
+                        };
                         (primitive, true, decode, argument)
                     }
                     _ => return,

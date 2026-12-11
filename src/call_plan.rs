@@ -1234,6 +1234,7 @@ pub enum NativeJavaStaticMethod {
     StringFormat,
     StringJoin,
     StringValueOf,
+    StringValueOfCharRange,
     OptionalEmpty,
     OptionalOf,
     OptionalOfNullable,
@@ -1801,6 +1802,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
                 NativeJavaStaticMethod::StringFormat
                 | NativeJavaStaticMethod::StringJoin
                 | NativeJavaStaticMethod::StringValueOf
+                | NativeJavaStaticMethod::StringValueOfCharRange
                 | NativeJavaStaticMethod::ObjectsToString
                 | NativeJavaStaticMethod::IntegralFormat { .. }
                 | NativeJavaStaticMethod::IntegralToString { .. }
@@ -7709,7 +7711,7 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
         let owner=native_static_namespace_owner(receiver_name,types,"System")?;
         if !native_system_identity_hash_code_allowed(owner,name,facts){return None;}
     }
-    if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf})
+    if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf|NativeJavaStaticMethod::StringValueOfCharRange})
         && crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&JavaType::String).is_none()
     {return None;}
     Some(target)
@@ -7758,7 +7760,7 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
             if !crate::native_process_clock::selected(&owner,name,args.len(),facts)=>None,
         CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}
             if !native_system_identity_hash_code_allowed(&owner,name,facts)=>None,
-        CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf}
+        CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf|NativeJavaStaticMethod::StringValueOfCharRange}
             if crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&JavaType::String).is_none()=>None,
         _=>Some(target),
     }
@@ -8076,6 +8078,9 @@ fn native_static_method_for_selected_owner<'a>(
         ("Thread", "sleep") => NativeJavaStaticMethod::ThreadSleep,
         ("String", "format") => NativeJavaStaticMethod::StringFormat,
         ("String", "join") => NativeJavaStaticMethod::StringJoin,
+        ("String", "valueOf" | "value_of") if args.is_some_and(|args| args.len() == 3) => {
+            NativeJavaStaticMethod::StringValueOfCharRange
+        }
         ("String", "valueOf" | "value_of") => NativeJavaStaticMethod::StringValueOf,
         ("Optional" | "JavaUtilOptional" | "OptionalInt" | "OptionalLong" | "OptionalDouble", "empty") => NativeJavaStaticMethod::OptionalEmpty,
         ("Optional" | "JavaUtilOptional" | "OptionalInt" | "OptionalLong" | "OptionalDouble", "of") => NativeJavaStaticMethod::OptionalOf,

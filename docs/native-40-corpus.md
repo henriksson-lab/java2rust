@@ -188,3 +188,42 @@ rows with empty stderr at
 The oracle compares the double results by raw bits and covers empty,
 first sample, subsequent samples, reset, reuse, and independent
 accumulators.
+
+## exp4j value tokens
+
+The three registered files contain 20 explicit declarations. The
+original baseline failed to compile because the translator selected the
+one-argument string conversion for `String.valueOf(char[], int, int)`.
+The frozen Native CLI and regular library have SHA-256 digests
+`2f71093c1d0e149c2fbf6aa15997f21f7f217e0b0fca53b925aadac6965dd066`
+and `45bf6220343f5239418d5319bf31abfe3010e9c0194fdc43ca9ff4b42362caf7`.
+The repaired generation reuses the native UTF-16 range and checked
+floating-point parsing implementations. Its constructor plan retains the
+nullable input to `VariableToken` through the original field assignment.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Token` | Source base owner and closed carrier for the two original children |
+| `TOKEN_NUMBER`, `TOKEN_OPERATOR`, `TOKEN_FUNCTION`, `TOKEN_PARENTHESES_OPEN`, `TOKEN_PARENTHESES_CLOSE`, `TOKEN_VARIABLE`, `TOKEN_SEPARATOR` | Seven short constants with their original values |
+| `Token.type` | Original signed tag stored on the base and replayed into the children |
+| `Token(int)`, `getType()` | Constructor initializes the original tag, and the base receiver reads it through the compiled carrier |
+| `NumberToken`, `value` | Original source owner and double payload |
+| `NumberToken(double)`, `NumberToken(char[], int, int)` | Double constructor retains raw value, and array constructor evaluates and checks the UTF-16 slice and parse before delegation |
+| `NumberToken.getValue()` | Reads the retained double payload |
+| `VariableToken`, `name` | Original source owner and nullable String reference |
+| `VariableToken(String)`, `getName()` | Retains and returns the original String identity or null |
+
+The standalone and caller crates have identical signatures and bodies
+for the original constructor and getter implementations. Both Java 17
+runs and the compiled Native caller matched all nine rows with empty
+stderr at `42fe9cf80e5aba6b22e67c43e5a0318c51f18ef824830fb997769fd472b828c1`.
+The oracle covers the two original receiver upcasts, signed zero,
+subnormal parsing, nullable name identity, left-to-right slice argument
+effects, and the three original exception classes. The argument-effects
+case invokes the same selected String conversion from a Java caller
+with a mutable array.
+
+The constructor staging, checked constructor frame, physical argument,
+and scoped reflection hosts passed on the same Native build. Both
+float-parsing regression tests passed. Replays matched the previous
+18 ArrayStack rows and 11 IntArrayList rows with empty stderr.

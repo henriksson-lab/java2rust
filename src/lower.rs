@@ -48809,6 +48809,16 @@ fn lower_java_string_array_constructor_expr(
         Some((args, env.type_env())),
         ctx.facts,
     )?;
+    lower_java_string_array_operation(plan, args, env, ctx, refinements)
+}
+
+fn lower_java_string_array_operation(
+    plan: crate::call_plan::NativeStringNewTarget,
+    args: &[Expr],
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
     let mut function = plan.array_runtime_function()?;
     let factory_argument = match plan {
         crate::call_plan::NativeStringNewTarget::FromBytesWithCharset
@@ -48836,7 +48846,15 @@ fn lower_java_string_array_constructor_expr(
         // provisional nullable storage carrier.
         actual.java_ty = element;
     }
-    let mut value = if factory_argument.is_some() {
+    let mut value = if plan == crate::call_plan::NativeStringNewTarget::FromCharRange
+        && matches!(source, Expr::Literal(Literal::Null))
+    {
+        RustExpr::generic_path(
+            ["None"],
+            vec![RustType::Vec(Box::new(RustType::Named("JavaCodeUnit".into())))],
+            None::<&str>,
+        )
+    } else if factory_argument.is_some() {
         let mut retained = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Array(
             Box::new(JavaType::Primitive(PrimitiveType::Byte)),
         )));
@@ -48893,7 +48911,18 @@ fn lower_java_string_array_constructor_expr(
         function_call_projection(RustExpr::path([function]), arguments),
         ctx,
     );
-    let value = if ctx.facts.java_string_identity_representation {
+    let value = finish_java_string_array_payload(payload, ctx);
+    Some(RustExpr::shaped(
+        RustExprShape::ResultPropagated,
+        RustExpr::Block {
+            stmts: statements,
+            tail: Some(Box::new(value)),
+        },
+    ))
+}
+
+fn finish_java_string_array_payload(payload: RustExpr, ctx: LowerCtx) -> RustExpr {
+    if ctx.facts.java_string_identity_representation {
         function_call_projection(
             RustExpr::path(["JavaString", "from_payload"]),
             vec![payload],
@@ -48908,14 +48937,7 @@ fn lower_java_string_array_constructor_expr(
                 "Java UTF-16 requires the lossless String ABI",
             )],
         )
-    };
-    Some(RustExpr::shaped(
-        RustExprShape::ResultPropagated,
-        RustExpr::Block {
-            stmts: statements,
-            tail: Some(Box::new(value)),
-        },
-    ))
+    }
 }
 
 fn inner_constructor_outer_this_handle_arg(
@@ -68486,7 +68508,7 @@ fn lower_planned_string_value_of_call(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    if !matches!(name, "valueOf" | "value_of") || args.len() != 1 {
+    if !matches!(name, "valueOf" | "value_of") || !matches!(args.len(), 1 | 3) {
         return None;
     }
     let CallExprPlan::Target(target) =
@@ -68495,8 +68517,18 @@ fn lower_planned_string_value_of_call(
         return None;
     };
     match target {
+        CallTargetPlan::NativeJavaStatic {
+            method: crate::call_plan::NativeJavaStaticMethod::StringValueOfCharRange,
+        } => lower_java_string_array_operation(
+            crate::call_plan::NativeStringNewTarget::FromCharRange,
+            args,
+            env,
+            ctx,
+            refinements,
+        ),
         CallTargetPlan::StaticOwner { owner, rust_name }
-            if matches!(rust_name.as_str(), "valueOf" | "value_of")
+            if args.len() == 1
+                && matches!(rust_name.as_str(), "valueOf" | "value_of")
                 && static_value_of_simple_owner_name(&owner) == "String"
                 && !static_context_owner_is_emitted(&owner, ctx) =>
         {
@@ -68509,7 +68541,7 @@ fn lower_planned_string_value_of_call(
         }
         CallTargetPlan::NativeJavaStatic {
             method: crate::call_plan::NativeJavaStaticMethod::StringValueOf,
-        } => Some(lower_string_value_of_arg_to_string(
+        } if args.len() == 1 => Some(lower_string_value_of_arg_to_string(
             &args[0],
             env,
             ctx,
@@ -74178,6 +74210,16 @@ fn apply_call_target_with_lower_context(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if matches!(target, CallTargetPlan::NativeJavaStatic {
+        method: crate::call_plan::NativeJavaStaticMethod::StringValueOfCharRange,
+    }) && args.len() == 3 {
+        let [array, offset, len] = <[RustExpr; 3]>::try_from(args).expect("checked char range arity");
+        let result = function_call_projection(
+            RustExpr::path(["java_string_from_char_array_range_result"]),
+            vec![force_shared_borrow_projection(array), offset, len],
+        );
+        return finish_java_string_array_payload(apply_result_value_policy_from_ctx(result, ctx), ctx);
+    }
     if let CallTargetPlan::NativeJavaInstance {
         receiver,
         method: crate::call_plan::NativeJavaInstanceMethod::StringSubstring,
