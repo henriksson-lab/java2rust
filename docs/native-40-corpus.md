@@ -81,3 +81,26 @@ The observer uses the generated shared receiver API and covers growth,
 reuse, LIFO order, signed zero, NaN, infinity, and the original exceptions.
 The observer decodes the retained UTF-16 capacity error message. The
 retry used the same generated crate and frozen producer.
+
+## JTS IntArrayList
+
+The same authenticated Native build emitted and compiled the one-file
+packet. The declaration census contains 12 explicit rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `IntArrayList` | Compiled source owner with a shared receiver path |
+| `data`, `size` | Retained primitive int array and independent logical size |
+| `IntArrayList()`, `IntArrayList(int)` | Executable default-capacity delegation and signed capacity validation |
+| `get(int)`, `size()` | Executable physical array bounds and logical size observations |
+| `ensureCapacity(int)` | Checked capacity growth and array copy |
+| `add(int)`, `addAll(int[])` | Checked writes and ordered size update, including empty and null input handling |
+| `toArray()` | Executable detached copy of the logical prefix |
+| `toString()` | Executable original delimiter, order, and signed integer formatting |
+
+Both independent Java 17 runs and the Native observer matched all 11
+rows with empty stderr at
+`4f309b2b291a77ec6ec6516a59f80b14cb1e4334ea4cd57749f4a1f2224b8090`.
+The oracle covers reserved slots, default and zero capacity, growth,
+bounds failures, and modifying the detached array without changing the
+list.
