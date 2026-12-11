@@ -58,3 +58,26 @@ rows with empty stderr at
 The oracle covers boolean conversion, declaration order, lookup identity,
 independent values arrays, and the original exceptions for unknown and
 null names.
+
+## exp4j ArrayStack
+
+The same authenticated Native build emitted and compiled the one-file
+stack packet. The declaration census contains ten explicit rows.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ArrayStack` | Compiled source owner with a shared receiver path |
+| `data`, `idx` | Retained primitive double array and signed stack index |
+| `ArrayStack()`, `ArrayStack(int)` | Executable default-capacity delegation, capacity validation, and backing array initialization |
+| `push(double)` | Checked growth and array copy, then incremented index store |
+| `peek()` | Checked empty-stack error and nonmutating indexed read |
+| `pop()` | Checked empty-stack error and read with the original post-decrement |
+| `isEmpty()`, `size()` | Executable observations of the logical stack index |
+
+Both independent Java 17 runs and the Native observer matched all 18
+rows with empty stderr at
+`494639f49c2cccd09a2ad683a106c65fb558ff65ad55b4fc9366d2ab615913ee`.
+The observer uses the generated shared receiver API and covers growth,
+reuse, LIFO order, signed zero, NaN, infinity, and the original exceptions.
+The observer decodes the retained UTF-16 capacity error message. The
+retry used the same generated crate and frozen producer.
