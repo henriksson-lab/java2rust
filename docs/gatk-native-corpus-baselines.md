@@ -471,6 +471,16 @@ comparison and the erased Tuple class view. A raw Comparable call on
 the parameterized Tuple allocation still needs its own executable
 bridge and replay.
 
+An independent one-file Native case now executes the original raw
+`Comparable.compareTo(Object)` invocation on a compiled source payload.
+Both Java 17 runs match the five Native rows with empty stderr at
+`3920e3251b08342379c163cea2e9a7c2a24413c15ab5fbad728e3bf8a5153bc8`.
+The original receiver cast happens before the argument call. A null
+receiver survives that cast and reaches the invocation after the
+argument call. A null argument reaches the source callback, while the
+callback's bridge rejects an incompatible object. The last row returns
+`Integer.MIN_VALUE` through the raw interface.
+
 ### GATK CloseAtEndIterator
 
 The authenticated baseline fails to compile. It uses optional fields with

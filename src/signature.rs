@@ -2996,6 +2996,7 @@ fn solve_signature_round_with_protocol_items(
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
+        seed_raw_comparable_operands(support_program, facts, &mut constraints);
     }
     // Imported context call boundaries intentionally drop other allocation
     // observations. Re-seed the same SOURCE type-level ABI before graph/SCC
@@ -3577,6 +3578,83 @@ fn seed_linked_hash_map_hook_entry(
                 add_method_param_constraint(constraints, &key, &entry.name, requirement);
             }
         }
+    }
+}
+
+fn seed_raw_comparable_operands(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::native_generic_field_comparable::raw_operands;
+
+    let java_object = |ty: &JavaType| {
+        matches!(crate::types::without_nullable(ty), JavaType::Named { name, args }
+            if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty())
+    };
+    let requirements = [
+        SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(Vec::new()),
+    ];
+    let declarations = crate::original_java_authority::source_declaration_sites(program);
+    let methods = declarations.iter().flat_map(|declaration| {
+        let owner = declaration.owner();
+        owner.members.iter().filter_map(move |member| {
+            let Member::Method(method) = member else { return None; };
+            Some((owner, method))
+        })
+    }).collect::<Vec<_>>();
+    let original_methods = methods.iter().filter_map(|(owner, method)| {
+        let id = method.original_type_context.as_ref()?
+            .named_declaration_at(method.span, "method_declaration")?;
+        Some((id, (*owner, *method)))
+    }).collect::<Vec<_>>();
+    let seed_parameter = |constraints: &mut SignatureConstraintState, key: &MethodKey,
+                          method: &MethodDecl, operand: &Expr| {
+        let Expr::Var(name, _) = operand else { return; };
+        if let Some(parameter) = method.params.iter().find(|parameter| parameter.name == *name
+            && java_object(&parameter.ty))
+        {
+            for requirement in &requirements {
+                add_method_param_constraint(constraints, key, &parameter.name, requirement.clone());
+            }
+        }
+    };
+    for (owner, method) in methods {
+        let Some(body) = &method.body else { continue; };
+        let key = MethodKey::source_method(owner, method);
+        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+            let Some(call) = facts.native_generic_field_comparable.raw_call(expr, facts) else { return; };
+            let Some((left, right)) = raw_operands(expr, facts) else { return; };
+            for (operand, producer) in [(left, &call.left_producer), (right, &call.right_producer)] {
+                seed_parameter(constraints, &key, method, operand);
+                let Some(producer) = producer.as_ref() else { continue; };
+                let mut candidates = original_methods.iter().filter(|(id, _)| *id == producer);
+                let Some((_, (producer_owner, producer_method))) = candidates.next() else { continue; };
+                if candidates.next().is_some() { continue; }
+                if !java_object(&producer_method.return_type) {
+                    continue;
+                }
+                let producer_key = MethodKey::source_method(producer_owner, producer_method);
+                for requirement in &requirements {
+                    add_method_return_constraint(constraints, &producer_key, requirement.clone());
+                }
+                // A direct return of the original formal transports that reference
+                // unchanged through this statically selected source operand.
+                let Some(Stmt::Return(Some(returned @ Expr::Var(returned_name, _)))) =
+                    producer_method.body.as_ref().and_then(|body| body.statements.last())
+                else { continue; };
+                let Some(ordinal) = producer_method.params.iter()
+                    .position(|parameter| parameter.name == *returned_name && java_object(&parameter.ty))
+                else { continue; };
+                seed_parameter(constraints, &producer_key, producer_method, returned);
+                if let Expr::Call { args, .. } = operand
+                    && let Some(argument) = args.get(ordinal)
+                {
+                    seed_parameter(constraints, &key, method, argument);
+                }
+            }
+        });
     }
 }
 

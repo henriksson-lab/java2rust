@@ -42790,7 +42790,9 @@ fn lower_expr_with_refinements_impl(
     if let Some(value) = lower_current_self_copy_field_read(expr, env, ctx) {
         return value;
     }
-    if let Some(value) = source_comparable::lower_inherited_field_call(expr, env, ctx, refinements) {
+    if let Some(value) = source_comparable::lower_raw_call(expr, env, ctx, refinements)
+        .or_else(|| source_comparable::lower_inherited_field_call(expr, env, ctx, refinements))
+    {
         return value;
     }
     if let Some(value) = lower_checked_java_hash_call(expr, env, ctx, refinements) {
@@ -99889,7 +99891,8 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return display;
     }
-    if let Some(value) = source_comparable::lower_inherited_field_call(expr, env, ctx, refinements)
+    if let Some(value) = source_comparable::lower_raw_call(expr, env, ctx, refinements)
+        .or_else(|| source_comparable::lower_inherited_field_call(expr, env, ctx, refinements))
         .or_else(|| lower_checked_java_hash_call(expr, env, ctx, refinements))
     {
         let actual = LoweredType::from_java(JavaType::Primitive(PrimitiveType::Int));

@@ -6,7 +6,7 @@ use crate::{
     instantiated_native_ancestry::{BinderId, BinderOwner, BoundHierarchy, BoundOwner, BoundType},
     java_ir::{Expr, JavaType, Member, Modifier, Program, SourceTypeNames, TypeDecl},
     original_java_authority::{FieldReceiverRole, InvocationMode, OriginalCallSiteId,
-        OriginalDeclarationId, OriginalHierarchySelectedOwner, OriginalJavaTypeSelection,
+        OriginalDeclarationId, OriginalExecutableContext, OriginalHierarchySelectedOwner, OriginalJavaTypeSelection,
         OriginalSelectedTypeOrigin, ReceiverRole, source_declaration_sites},
     original_string_type_binding::{PreparedConstructorBodyScope, PreparedOriginalTypeReplay},
 };
@@ -15,7 +15,29 @@ const COMPARABLE: &str = "java.lang.Comparable";
 const COMPARABLE_ERASURE: &str = "Ljava/lang/Comparable;";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Catalog(Vec<Call>);
+pub(crate) struct Catalog {
+    fields: Vec<Call>,
+    raw: Vec<RawCall>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RawCall {
+    site: OriginalCallSiteId,
+    cast: crate::original_java_authority::OriginalTypeOperationSiteId,
+    expression: Expr,
+    pub(crate) left_producer: Option<OriginalDeclarationId>,
+    pub(crate) right_producer: Option<OriginalDeclarationId>,
+}
+
+impl PartialEq for RawCall {
+    fn eq(&self, other: &Self) -> bool {
+        self.site == other.site && self.cast == other.cast
+            && self.left_producer == other.left_producer && self.right_producer == other.right_producer
+            && crate::original_java_authority::exact_expr_image(&self.expression, &other.expression)
+    }
+}
+
+impl Eq for RawCall {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Call {
@@ -40,26 +62,113 @@ fn backend_current(facts: &FactSet) -> bool {
         && crate::native_operation_backend::default_member(COMPARABLE, "compareTo", 1, &[], facts)
 }
 
+/// This recognition can request a refusal, but it never grants execution.
+pub(crate) fn raw_operands<'a>(expr: &'a Expr, facts: &FactSet) -> Option<(&'a Expr, &'a Expr)> {
+    let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved, .. } = expr else {
+        return None;
+    };
+    let [right] = args.as_slice() else { return None; };
+    let Expr::Cast { ty: JavaType::Named { name: cast_owner, args: cast_args }, expr: left, .. } =
+        receiver.as_ref() else { return None; };
+    if !matches!(name.as_str(), "compareTo" | "compare_to") || !type_args.is_empty()
+        || !cast_args.is_empty() || !backend_current(facts)
+        || (cast_owner != COMPARABLE && !(cast_owner == "Comparable"
+            && (resolved.as_ref().is_some_and(|resolved| resolved.declaring_type == COMPARABLE)
+                || !crate::effective_facts::EffectiveFacts::new(facts)
+                    .has_parsed_source_type_capability_for_name(cast_owner))))
+    {
+        return None;
+    }
+    Some((left, right))
+}
+
 impl Catalog {
     pub(crate) fn extend_from(&mut self, other: Self) {
-        for call in other.0 {
-            if !self.0.contains(&call) { self.0.push(call); }
+        for call in other.fields {
+            if !self.fields.contains(&call) { self.fields.push(call); }
+        }
+        for call in other.raw {
+            if !self.raw.contains(&call) { self.raw.push(call); }
         }
     }
 
     pub(crate) fn call(&self, expr: &Expr, facts: &FactSet) -> Option<&Call> {
         let (_, _, site) = operands(expr)?;
         if !backend_current(facts) { return None; }
-        let mut matches = self.0.iter().filter(|call| &call.site == site);
+        let mut matches = self.fields.iter().filter(|call| &call.site == site);
+        let call = matches.next()?;
+        matches.next().is_none().then_some(call)
+    }
+
+    pub(crate) fn raw_call(&self, expr: &Expr, facts: &FactSet) -> Option<&RawCall> {
+        raw_operands(expr, facts)?;
+        let (cast_expr, _, site) = operands(expr)?;
+        let Expr::Cast { origin, .. } = cast_expr else { return None; };
+        let cast = origin.original_site()?;
+        let mut matches = self.raw.iter().filter(|call| {
+            &call.site == site && &call.cast == cast
+                && crate::original_java_authority::exact_expr_image(&call.expression, expr)
+        });
         let call = matches.next()?;
         matches.next().is_none().then_some(call)
     }
 
     pub(crate) fn retains_binder(&self, owner: &TypeDecl, binder: &str) -> bool {
-        owner.source_names.as_ref().is_some_and(|names| self.0.iter().any(|call| {
+        owner.source_names.as_ref().is_some_and(|names| self.fields.iter().any(|call| {
             call.owner == *names && call.binder == binder
         }))
     }
+}
+
+fn observe_raw(
+    owner: &TypeDecl, expr: &Expr, scope: &PreparedConstructorBodyScope<'_>, facts: &FactSet,
+) -> Option<RawCall> {
+    let (original_left, original_right) = raw_operands(expr, facts)?;
+    let (cast_expr, _, site) = operands(expr)?;
+    let Expr::Cast { origin, .. } = cast_expr else { return None; };
+    let cast = origin.original_site()?;
+    if !matches!(site.executable_context(), OriginalExecutableContext::NamedCallable(_))
+        || cast.executable_context() != site.executable_context()
+        || !matches!(scope.written_type_operation_target(owner, cast_expr)?,
+            OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                enclosing: None, arguments } if binary_name == COMPARABLE && module == "java.base" && arguments.is_empty())
+    {
+        return None;
+    }
+    let method = scope.method_selection(owner, expr).ok().flatten()?;
+    let selected = method.original_selection();
+    if selected.target_binary_owner() != COMPARABLE || selected.target_module() != "java.base"
+        || selected.target_origin() != "CLASS" || selected.invocation_mode() != InvocationMode::Interface
+        || selected.receiver_role() != ReceiverRole::Expression || selected.java_name() != "compareTo"
+        || selected.declared_erasure_descriptor() != "(Ljava/lang/Object;)I"
+        || selected.instantiated_descriptor() != "(Ljava/lang/Object;)I"
+        || selected.invocation_result_descriptor() != "I" || selected.argument_descriptors().len() != 1
+        || selected.declared_varargs()
+    {
+        return None;
+    }
+    let descriptor = &selected.argument_descriptors()[0];
+    if !(descriptor.starts_with('L') && descriptor.ends_with(';') || descriptor.starts_with('[')
+        || crate::types::is_null_reference_expression(original_right))
+    {
+        return None;
+    }
+    let source_producer = |operand: &Expr| {
+        let selection = scope.method_selection(owner, operand).ok().flatten()?;
+        let original = selection.original_selection();
+        if original.context() != site.executable_context()
+            || original.invocation_mode() != InvocationMode::Static
+            || original.invocation_result_descriptor() != "Ljava/lang/Object;"
+        {
+            return None;
+        }
+        original.target_source_declaration().cloned()
+    };
+    Some(RawCall {
+        site: site.clone(), cast: cast.clone(), expression: expr.clone(),
+        left_producer: source_producer(original_left),
+        right_producer: source_producer(original_right),
+    })
 }
 
 fn proved_self_bound(owner: &TypeDecl, index: usize, binder: &str) -> bool {
@@ -183,9 +292,19 @@ pub(crate) fn collect(
     let units: Vec<_> = prepared.units().iter().collect();
     let (mut original_hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&owner_scope));
     let declarations = source_declaration_sites(program);
-    let mut admitted = Vec::new();
+    let mut catalog = Catalog::default();
     for site in &declarations {
         let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if let Some(body) = &method.body {
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                    if let Some(call) = observe_raw(owner, expr, &scope, facts) {
+                        catalog.raw.push(call);
+                    }
+                });
+            }
+        }
         let Some(names) = owner.source_names.as_ref() else { continue; };
         if owner.type_params.is_empty() || owner.extends.is_none() { continue; }
         let count = 1 + owner.implements.len();
@@ -216,7 +335,7 @@ pub(crate) fn collect(
         }
         // Keep the existing generic contract when a comparison in the same
         // owner still requires its legacy lowering route.
-        if !opaque_comparison { admitted.extend(calls); }
+        if !opaque_comparison { catalog.fields.extend(calls); }
     }
-    Catalog(admitted)
+    catalog
 }

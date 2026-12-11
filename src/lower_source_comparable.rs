@@ -3,6 +3,65 @@ use super::*;
 use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType};
 use crate::original_java_authority::{OriginalHierarchyRelation, OriginalHierarchySelectedOwner};
 
+pub(super) fn lower_raw_call(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    let (left, right) = crate::native_generic_field_comparable::raw_operands(expr, ctx.facts)?;
+    let Expr::Call { receiver: Some(cast), .. } = expr else { return None; };
+    let Expr::Cast { origin, .. } = cast.as_ref() else { return None; };
+    if source_interface_checked_cast::current_cast_site(origin, ctx).is_none()
+        || ctx.facts.native_generic_field_comparable.raw_call(expr, ctx.facts).is_none()
+    {
+        return Some(crate::unsupported::compile_error_expr(
+            "raw Comparable call requires its authenticated bootstrap cast and interface invocation",
+        ));
+    }
+    let object = JavaType::Named { name: "java.lang.Object".into(), args: vec![] };
+    if !native_object_erasure_uses_default_backend(&object, ctx) {
+        return Some(crate::unsupported::compile_error_expr(
+            "raw Comparable call requires the native retained Object carrier",
+        ));
+    }
+    let mut slot = RustSlotShape::for_storage(crate::types::nullable_java_type(object));
+    slot.erased_reference_storage.require_canonical_at(&[]);
+    let retain = |operand| {
+        let value = lower_expr_for_slot_with_refinements(
+            operand, env, Slot::Argument(slot.clone()), ctx, refinements,
+        );
+        apply_result_propagation_policy_from_ctx(value, operand, env, ctx)
+    };
+    let receiver = env.fresh_local_name("__java_raw_comparable_receiver");
+    let argument = env.fresh_local_name("__java_raw_comparable_argument");
+    let as_ref = |expr| receiver_method_call_projection_exact(expr, "as_ref", vec![]);
+    let prepare = apply_result_value_policy_from_ctx(function_call_projection(
+        RustExpr::path(["java_prepare_natural_order_receiver"]), vec![as_ref(retain(left))],
+    ), ctx);
+    let invoke = apply_result_value_policy_from_ctx(function_call_projection(
+        RustExpr::path(["java_invoke_prepared_comparable"]),
+        vec![force_shared_borrow_projection(RustExpr::Var(receiver.clone())),
+            as_ref(RustExpr::Var(argument.clone()))],
+    ), ctx);
+    let block = RustExpr::Block {
+        stmts: vec![
+            ordered_assignment_let_stmt(&receiver, prepare),
+            ordered_assignment_let_stmt(&argument, retain(right)),
+        ],
+        tail: Some(Box::new(invoke)),
+    };
+    let completion = match ctx.result_propagation_mode {
+        ResultPropagationMode::Propagate => RustExprShape::ResultPropagated,
+        ResultPropagationMode::UncaughtPanic => RustExprShape::ResultPanicRecovered,
+    };
+    Some(crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedComparable)
+        .preserve(RustExpr::shaped(completion, block)))
+}
+
 pub(super) fn lower_inherited_field_call(
     expr: &Expr,
     env: &ShapeEnv,
