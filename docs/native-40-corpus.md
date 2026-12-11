@@ -511,3 +511,42 @@ in the isolated verification recipe. All five runtime checks passed with
 An untranslated Java subclass supplied after translation has no executable
 Native override. Compile its source alongside the operator packet or provide
 a Native implementation of the generated dispatch trait at deployment.
+
+## JTS quadtree DoubleBits and IntervalSize
+
+The registered two-file packet contains 20 explicit declarations and one
+default constructor derived by javac. The original source translation
+compiled on the first attempt with the authenticated Native producer from
+the exp4j operators packet.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `DoubleBits` | Compiled source owner with retained receiver handles where caller aliasing requires them |
+| `EXPONENT_BIAS` | Original exponent bias of 1023 |
+| `x`, `xBits`, `DoubleBits(double)` | Constructor retains the original double separately from its canonical Java bit pattern |
+| `getDouble()` | Reinterprets the current mutable bit pattern as a double |
+| `biasedExponent()`, `getExponent()` | Extracts the original eleven-bit exponent field and applies the bias |
+| `zeroLowerBits(int)`, `getBit(int)` | Applies wrapping mask construction and Java's masked 64-bit shift distances |
+| `numCommonMantissaBits(DoubleBits)` | Reads both receivers in the original low-to-high order, including a comparison with the same allocation and a checked null peer |
+| `toString()`, `toBinaryString(double)` | Formats the bit pattern as unsigned binary and appends the stored original double using Java display |
+| `powerOf2(int)` | Enforces the original inclusive normal exponent bounds and constructs the checked double bit pattern |
+| `exponent(double)`, `truncateToPowerOfTwo(double)` | Reuses the original object construction and bit operations |
+| `maximumCommonMantissa(double, double)` | Preserves the zero and unequal-exponent exits and mutates the selected first mantissa |
+| `IntervalSize`, implicit `IntervalSize()` | Compiled source owner and default constructor |
+| `MIN_BINARY_EXPONENT` | Original limit of -50 |
+| `isZeroWidth(double, double)` | Checks equality, then divides the width by the larger absolute endpoint and applies the inclusive exponent test |
+
+The standalone Native observer and both independently compiled Java 17 runs
+matched all 18 rows with empty stderr at
+`bc3d1349b080826a85c0375484d189bc5dc81b0300100a7996c4fb2af125291b`.
+The oracle exercises signed zero, subnormal and canonical NaN handling,
+bounds text, same-object comparison, masking at 64 bits, exponent limits,
+binary formatting and the quadtree interval threshold.
+
+The authored caller makes the mantissa peer nullable through the original
+virtual method signature. Its two Native rows matched Java 17 with empty
+stderr at `5c89c2462c7760421219fd5658493ad124d3dfe1517fa64f202a6bd501cd6044`.
+The null result includes Java 17's full member and parameter diagnostic.
+The masked-display case confirms that `toString()` reads the updated bits
+and displays the original numeric value. Both closures compiled without
+translator changes.
