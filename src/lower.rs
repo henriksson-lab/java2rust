@@ -93,6 +93,8 @@ mod array_load_null_contracts;
 #[cfg(test)]
 #[path = "lower_rng_stream_diagnostics.rs"]
 mod rng_stream_diagnostics;
+#[path = "lower_original_platform_call.rs"]
+mod original_platform_call;
 #[cfg(test)]
 #[path = "lower_static_import_original_contracts.rs"]
 mod static_import_original_contracts;
@@ -37115,6 +37117,9 @@ fn lower_planned_call_expr_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
+    if let Some((value, _)) = original_platform_call::lower_math(expr, env, ctx, &ExprRefinements::default()) {
+        return Some(expr_stmt(value));
+    }
     if let Some(value) = stock_output_stream::lower_super(expr, ctx) {
         return Some(expr_stmt(value));
     }
@@ -43411,6 +43416,9 @@ fn lower_call_expr_variant_with_refinements(
         return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), value);
     }
     if let Some(value) = lower_native_optional_get_expr(expr, env, ctx, refinements) {
+        return value;
+    }
+    if let Some((value, _)) = original_platform_call::lower_math(expr, env, ctx, refinements) {
         return value;
     }
     if let Some(value) = lower_native_optional_or_else_expr(expr, env, ctx, refinements) {
@@ -99572,6 +99580,9 @@ fn lower_expr_for_slot_with_refinements_impl(
             return crate::unsupported::compile_error_expr("selected native Optional.get did not publish its produced value slot");
         };
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, shape)) = original_platform_call::lower_math(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, shape, &slot, ctx.facts);
     }
     if let Some(value) = lower_native_optional_or_else_expr(expr, env, ctx, refinements) {
         // This selected operation already publishes its physical V result.

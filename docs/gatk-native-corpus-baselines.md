@@ -1402,6 +1402,13 @@ order, fail-fast checks, replacements, and endpoint snapshots in the
 generated Rust 2021 crate. The original Histogram still needs its live
 collection views and remaining Bin and numeric operations.
 
+The static Math import control matches five Java 17 rows with empty
+Native stderr at
+`296676cff48f8bdfff9d944d2fe2283569226663097b9b8a17c2f83cf566828d`.
+The original javac overload controls argument widening and the selected
+Native operation. The replay covers argument order, integral overflow,
+both signed-zero lanes, and shadowing of the import by a source method.
+
 ### Picard CircularByteBuffer
 
 The authenticated production packet generated and compiled. A standalone

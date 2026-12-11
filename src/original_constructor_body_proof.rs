@@ -34,8 +34,8 @@ impl PreparedCurrentFieldSelection<'_> {
         self.original
     }
 }
-impl PreparedCurrentMethodSelection<'_> {
-    pub(crate) fn original_selection(&self) -> &crate::original_java_authority::PreparedOriginalMethodSelection {
+impl<'a> PreparedCurrentMethodSelection<'a> {
+    pub(crate) fn original_selection(&self) -> &'a crate::original_java_authority::PreparedOriginalMethodSelection {
         self.original
     }
 }
