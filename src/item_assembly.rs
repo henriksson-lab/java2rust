@@ -1381,7 +1381,7 @@ impl std::ops::DerefMut for CloneRequirementSearch<'_> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct CheckedTreeDisplayScope<'a> {
+struct CheckedTreeOperationScope<'a> {
     source: &'a crate::original_string_type_binding::PreparedConstructorBodyScope<'a>,
     emission: &'a crate::source_emission::SourceEmissionPlan,
 }
@@ -1392,7 +1392,7 @@ struct CloneStorageContext<'a> {
     representations: &'a RepresentationPlan,
     signatures: &'a SignaturePlan,
     program: &'a Program,
-    checked_tree_display: Option<CheckedTreeDisplayScope<'a>>,
+    checked_tree_operations: Option<CheckedTreeOperationScope<'a>>,
 }
 
 impl<'a> CloneRequirementCache<'a> {
@@ -1408,19 +1408,19 @@ impl<'a> CloneRequirementCache<'a> {
                 representations,
                 signatures,
                 program,
-                checked_tree_display: None,
+                checked_tree_operations: None,
             }),
             ..Default::default()
         }
     }
 
-    pub(crate) fn with_checked_tree_display_scope(
+    pub(crate) fn with_checked_tree_operation_scope(
         mut self,
         source: Option<&'a crate::original_string_type_binding::PreparedConstructorBodyScope<'a>>,
         emission: &'a crate::source_emission::SourceEmissionPlan,
     ) -> Self {
         if let Some(context) = &mut self.storage_context {
-            context.checked_tree_display = source.map(|source| CheckedTreeDisplayScope { source, emission });
+            context.checked_tree_operations = source.map(|source| CheckedTreeOperationScope { source, emission });
         }
         self
     }
@@ -6489,7 +6489,10 @@ fn callable_type_param_reaches_source_capability<'a>(
                 requires_capability = true;
                 return;
             }
-            if native_map_reference_capability(
+            let checked_key_set_equals = capability == SourceCallableCapability::JavaMapKey
+                && caller_owner.zip(search.storage_context).is_some_and(|(owner, context)|
+                    checked_tree_key_set_equality(owner, expr, types, context).is_some());
+            if !checked_key_set_equals && native_map_reference_capability(
                 expr,
                 type_param,
                 types,
@@ -6625,7 +6628,7 @@ fn callable_type_param_reaches_source_capability<'a>(
                 requires_capability = true;
                 return;
             }
-            let instantiated = if capability == SourceCallableCapability::JavaMapKey {
+            let instantiated = if capability == SourceCallableCapability::JavaMapKey && !checked_key_set_equals {
                 match expr {
                     // The resolved constructor includes inferred diamond arguments.
                     Expr::New { .. } => Some(infer_expr_type(expr, &types)),
@@ -6832,10 +6835,93 @@ fn callable_type_param_reaches_source_capability<'a>(
     false
 }
 
+/// This first bounds receipt is deliberately limited to two direct calls to
+/// the same emitted getter on the same instantiated SOURCE class.
+fn checked_tree_key_set_equality(
+    owner: &TypeDecl,
+    expr: &Expr,
+    types: &TypeEnv,
+    context: CloneStorageContext<'_>,
+) -> Option<()> {
+    use crate::original_java_authority::InvocationMode;
+    let Expr::Call { receiver: Some(left), name, args, type_args, .. } = expr else {
+        return None;
+    };
+    let [right] = args.as_slice() else { return None; };
+    if name != "equals" || !type_args.is_empty()
+        || ![left.as_ref(), right].iter().all(|operand| matches!(operand,
+            Expr::Call { args, type_args, .. } if args.is_empty() && type_args.is_empty()))
+    {
+        return None;
+    }
+    let scope = context.checked_tree_operations?;
+    if !scope.emission.contains_exact_named_declaration(owner) {
+        return None;
+    }
+    let selection = scope.source.method_selection(owner, expr).ok().flatten()?;
+    let selection = selection.original_selection();
+    let expected_context = selection.context();
+    if !crate::native_checked_tree_map_field::selects_checked_set_equals(selection, context.facts) {
+        return None;
+    }
+
+    let names = owner.source_names.as_ref()?;
+    let owner_id = names.original_declaration.as_ref()?;
+    let getter = |operand: &Expr| {
+        let Expr::Call { receiver, args, type_args, .. } = operand else { return None; };
+        if !args.is_empty() || !type_args.is_empty() {
+            return None;
+        }
+        let selection = scope.source.method_selection(owner, operand).ok().flatten()?;
+        let getter = selection.original_selection();
+        if getter.context() != expected_context
+            || getter.target_source_owner() != Some(owner_id)
+            || getter.target_origin() != "SOURCE_DECLARED"
+            || getter.invocation_mode() != InvocationMode::Virtual
+            || getter.declared_varargs()
+            || !getter.argument_descriptors().is_empty()
+            || !matches!(getter.declared_erasure_descriptor(),
+                "()Ljava/util/Set;" | "()Ljava/util/NavigableSet;")
+            || getter.instantiated_descriptor() != getter.declared_erasure_descriptor()
+        {
+            return None;
+        }
+        let receiver = match receiver.as_deref() {
+            Some(receiver @ Expr::This) => infer_expr_type(receiver, types),
+            Some(receiver @ Expr::Var(name, _)) if types.is_param(name) => infer_expr_type(receiver, types),
+            None => infer_expr_type(&Expr::This, types),
+            _ => return None,
+        };
+        let JavaType::Named { name, args } = crate::types::without_nullable(&receiver) else {
+            return None;
+        };
+        if ![&owner.name, &names.canonical, &names.binary].contains(&name)
+            || args.len() != owner.type_params.len()
+        {
+            return None;
+        }
+        let owner_type = JavaType::Named { name: owner.name.clone(), args: args.clone() };
+        Some((getter.target_source_declaration()?, owner_type))
+    };
+    let (left_getter, left_owner) = getter(left)?;
+    let (right_getter, right_owner) = getter(right)?;
+    if left_getter != right_getter || left_owner != right_owner {
+        return None;
+    }
+    let method = context.facts.native_checked_tree_map_fields
+        .key_set_getter(owner, left_getter, context.facts)?;
+    let shape = context.signatures.method_signature(owner, method)?.return_shape()?;
+    let left = context.signatures.instantiate_source_owner_slot(&left_owner, shape);
+    let right = context.signatures.instantiate_source_owner_slot(&right_owner, shape);
+    crate::native_checked_tree_map_field::checked_key_set_slots_match(
+        &left, &right, context.facts, context.representations,
+    ).then_some(())
+}
+
 /// Only the exact checked tree call whose value uses a co-emitted codec
 /// has no statically typed element display requirement.
 fn checked_tree_erased_display(owner: &TypeDecl, expr: &Expr, context: CloneStorageContext<'_>) -> bool {
-    let Some(scope) = context.checked_tree_display else { return false; };
+    let Some(scope) = context.checked_tree_operations else { return false; };
     if !matches!(expr, Expr::Call { name, args, .. }
         if matches!(name.as_str(), "toString" | "to_string") && args.is_empty())
     {
@@ -8837,7 +8923,7 @@ class SameBodies<T> {
             representations: &representations,
             signatures: &signatures,
             program: &resolved.program,
-            checked_tree_display: None,
+            checked_tree_operations: None,
         };
         for method in owner.members.iter().filter_map(|member| match member {
             Member::Method(method) => Some(method),
@@ -10255,7 +10341,7 @@ pub(crate) fn source_type_param_needs_trait_impl_capability(
             representations,
             signatures,
             program,
-            checked_tree_display: cache.storage_context.and_then(|context| context.checked_tree_display),
+            checked_tree_operations: cache.storage_context.and_then(|context| context.checked_tree_operations),
         }),
         memo: CloneRequirementMemoAccess::Borrowed(&mut memo),
     };

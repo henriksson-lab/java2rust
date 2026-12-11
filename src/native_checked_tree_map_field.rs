@@ -492,6 +492,45 @@ impl Catalog {
         self.layouts.iter().any(|layout| layout.mutable_value_owner.is_some())
     }
 
+    pub(crate) fn has_key_set_getters(&self) -> bool {
+        self.layouts.iter().any(|layout| layout.view_getters.iter().any(|(_, operation)|
+            matches!(operation, Operation::KeySet | Operation::DescendingKeySet)))
+    }
+
+    pub(crate) fn key_set_getter<'a>(
+        &self,
+        owner: &'a TypeDecl,
+        declaration: &OriginalDeclarationId,
+        facts: &FactSet,
+    ) -> Option<&'a MethodDecl> {
+        if !backend_current(facts) {
+            return None;
+        }
+        let context = OriginalExecutableContext::NamedCallable(declaration.clone());
+        let mut methods = owner.members.iter().filter_map(|member| {
+            let Member::Method(method) = member else { return None; };
+            (named_executable_context(member).as_ref() == Some(&context)).then_some(method)
+        });
+        let getter = methods.next()?;
+        if methods.next().is_some() {
+            return None;
+        }
+        let [Stmt::Return(Some(produced))] = getter.body.as_ref()?.statements.as_slice() else {
+            return None;
+        };
+        let operation = self.stock_call(owner, produced, facts)?;
+        if !matches!(operation, Operation::KeySet | Operation::DescendingKeySet) {
+            return None;
+        }
+        let mut layouts = self.layouts.iter().filter(|layout|
+            layout.matches_owner(owner) && owner.members.iter().any(|member|
+                matches!(member, Member::Field(field) if layout.matches_field(field)))
+                && layout.view_getter(getter) == Some(operation)
+        );
+        layouts.next()?;
+        layouts.next().is_none().then_some(getter)
+    }
+
     /// The display bound can only be discharged for the exact mutable
     /// SOURCE value layout, not merely for a Java collection spelling.
     pub(crate) fn erased_display_source<'a>(
@@ -807,6 +846,68 @@ fn uses_legacy_generic_order(owner: &TypeDecl, binder: &str, layout: &Layout, sc
 fn key_is_binder(layout: &Layout, binder: &str) -> bool {
     matches!(layout.key_type(), JavaType::Named { name, args }
         if name == binder && args.is_empty() && layout.owner.original_declaration.is_some())
+}
+
+/// The bootstrap Set.equals method whose checked key-view lowering uses
+/// the original tree comparator instead of the Rust hash-key trait.
+pub(crate) fn selects_checked_set_equals(
+    call: &crate::original_java_authority::PreparedOriginalMethodSelection,
+    facts: &FactSet,
+) -> bool {
+    call.target_binary_owner() == "java.util.Set"
+        && call.target_module() == "java.base"
+        && call.target_origin() == "CLASS"
+        && call.target_source_owner().is_none()
+        && call.target_source_declaration().is_none()
+        && call.java_name() == "equals"
+        && call.invocation_mode() == InvocationMode::Interface
+        && call.receiver_role() == ReceiverRole::Expression
+        && !call.declared_varargs()
+        && call.declared_erasure_descriptor() == "(Ljava/lang/Object;)Z"
+        && call.instantiated_descriptor() == "(Ljava/lang/Object;)Z"
+        && call.invocation_result_descriptor() == "Z"
+        && crate::native_operation_backend::default_member("java.util.Set", "equals", 1, &[], facts)
+}
+
+pub(crate) fn checked_key_set_slots_match(
+    left: &crate::slot_shape::RustSlotShape,
+    right: &crate::slot_shape::RustSlotShape,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> bool {
+    let Some(left_key) = checked_key_set_child(left, facts, representations) else { return false; };
+    let Some(right_key) = checked_key_set_child(right, facts, representations) else { return false; };
+    left_key.nominal_java_type() == right_key.nominal_java_type()
+        && crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            &left_key, facts, representations,
+        ) == crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            &right_key, facts, representations,
+        )
+}
+
+fn checked_key_set_child(
+    parent: &crate::slot_shape::RustSlotShape,
+    facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> Option<crate::slot_shape::RustSlotShape> {
+    use crate::slot_shape::{OwnershipShape, ViewShape};
+    if parent.view != ViewShape::CheckedTreeCollection || parent.native_allocation.sync() {
+        return None;
+    }
+    let JavaType::Named { name, args } = crate::types::without_nullable(parent.nominal_java_type()) else {
+        return None;
+    };
+    let [key] = args.as_slice() else { return None; };
+    if !matches!(name.as_str(), "java.util.Set" | "Set" | "java.util.NavigableSet" | "NavigableSet") {
+        return None;
+    }
+    let mut child = crate::shape_projection::native_collection_stored_child_shape(
+        parent, 0, facts, representations,
+    )?;
+    child.optional_element_type()?;
+    child.retain_nominal_java_type(key);
+    child.ownership = OwnershipShape::Owned;
+    Some(child)
 }
 
 /// The generic SOURCE codec consumes the exact nullable stored child.

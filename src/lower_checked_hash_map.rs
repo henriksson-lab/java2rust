@@ -610,7 +610,6 @@ pub(super) fn lower_key_set_equals(
     ctx: LowerCtx<'_>,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    use crate::original_java_authority::{InvocationMode, ReceiverRole};
     let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
     if name != "equals" || ctx.representations.world_plan().is_jvm() {
         return None;
@@ -618,28 +617,11 @@ pub(super) fn lower_key_set_equals(
     let [argument] = args.as_slice() else { return None; };
     let left = physical_call_value_shape(receiver, env, ctx);
     let right = physical_call_value_shape(argument, env, ctx);
-    let key_shape = |shape: &RustSlotShape| {
-        if shape.view != ViewShape::CheckedTreeCollection {
-            return None;
-        }
-        let JavaType::Named { name, args } = crate::types::without_nullable(shape.nominal_java_type()) else {
-            return None;
-        };
-        let [key] = args.as_slice() else { return None; };
-        matches!(name.as_str(), "java.util.Set" | "Set" | "java.util.NavigableSet" | "NavigableSet")
-            .then(|| key.clone())
-    };
-    if key_shape(&left)? != key_shape(&right)? {
-        return None;
-    }
-    let call = original_platform_call::selected(expr, ctx)?;
-    if call.target_binary_owner() != "java.util.Set" || call.target_module() != "java.base"
-        || call.target_origin() != "CLASS" || call.invocation_mode() != InvocationMode::Interface
-        || call.receiver_role() != ReceiverRole::Expression || call.declared_varargs()
-        || call.declared_erasure_descriptor() != "(Ljava/lang/Object;)Z"
-        || call.instantiated_descriptor() != "(Ljava/lang/Object;)Z"
-        || !crate::native_operation_backend::default_member("java.util.Set", "equals", 1, &[], ctx.facts)
-    {
+    if !crate::native_checked_tree_map_field::checked_key_set_slots_match(
+        &left, &right, ctx.facts, ctx.representations,
+    ) || !crate::native_checked_tree_map_field::selects_checked_set_equals(
+        original_platform_call::selected(expr, ctx)?, ctx.facts,
+    ) {
         return None;
     }
     let (left, left_shape) = lower_native_comparison_operand(receiver, &left, env, ctx, refinements)?;
