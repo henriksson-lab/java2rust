@@ -37,3 +37,60 @@ fn nullable_string_conditional_preserves_production_semantics() {
     );
     assert_eq!(observed.stdout, "0\n");
 }
+
+#[test]
+fn owning_nullable_source_string_stays_in_its_local_until_the_check() {
+    let source = r#"
+public class NullableLocalStringProbe {
+    private int calls;
+
+    private String optional(boolean ordinary) {
+        calls++;
+        if (ordinary) {
+            return null;
+        }
+        return "selected";
+    }
+
+    private String implicit(boolean ordinary) {
+        String value = optional(ordinary);
+        if (value != null) {
+            return value;
+        }
+        return "ordinary";
+    }
+
+    private String explicit(boolean ordinary) {
+        String value = this.optional(ordinary);
+        if (value == null) {
+            return "ordinary";
+        }
+        return value;
+    }
+
+    private int run() {
+        return "ordinary".equals(implicit(true)) && "selected".equals(implicit(false))
+            && "ordinary".equals(explicit(true)) && "selected".equals(explicit(false))
+            && calls == 4 ? 0 : 1;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(new NullableLocalStringProbe().run());
+    }
+}
+"#;
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "owning_nullable_source_string_local",
+        &[new_java2rust::BatchSource::new("NullableLocalStringProbe.java", source)],
+        r#"
+trait Completion { fn finish(self); }
+impl Completion for () { fn finish(self) {} }
+impl Completion for Result<(), translated::JavaException> {
+    fn finish(self) { self.unwrap(); }
+}
+fn main() { translated::NullableLocalStringProbe::main(&[]).finish(); }
+"#,
+    );
+    assert_eq!(observed.stdout, "0\n");
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}

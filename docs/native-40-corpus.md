@@ -1404,3 +1404,60 @@ and matched 15 more rows in JTS ItemBoundable and JTS CollectionUtil.
 The frozen normal CLI and regular library have SHA-256 digests
 `b9f1d1689500838907a2f67a5ae85d33127527af0b8305c91443550145cde83f` and
 `2a8dc13e71e9efbf71b3e0a4dc91e393237549e6185248cefcc3f503e6c02fe8`.
+
+## JTS DD
+
+The packet is `jts-double-double`, pinned to LocationTech JTS Git commit
+`a92aff4e7f54ea4398e55f80faf8d5ecebee4bea`. Its UTF-8 production file is
+`modules/core/src/main/java/org/locationtech/jts/math/DD.java` with SHA-256
+`a15fa71307698779201e31e3397ceb79157a56d3b6418de8e747884d3e3d7ee1`.
+The original Java 17 census has one type, 14 fields, five constructors
+and 69 methods, totaling 89 written declarations.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `DD` | Retained source reference carrying two words and the original source class metadata. |
+| `PI`, `TWO_PI`, `PI_2`, `E`, `NaN`, `TEN`, `ONE` | Class initialization computes and retains the original shared references. |
+| `EPS`, `SPLIT`, `MAX_PRINT_DIGITS`, `SCI_NOT_EXPONENT_CHAR`, `SCI_NOT_ZERO` | Emits the source scalar and String constants. |
+| `hi`, `lo` | Carries the mutable high and low words on the same owning allocation. |
+| `DD()`, `DD(double)`, `DD(double,double)`, `DD(DD)`, `DD(String)` | Constructs fresh instances with source initialization, copy and parser behavior. |
+| `createNaN()`, `valueOf(String)`, `valueOf(double)`, `copy(DD)`, `clone()` | Keeps fresh results, typed source cloning and owning reference identity. |
+| `init(double)`, `init(double,double)`, `init(DD)`, `setValue(DD)`, `setValue(double)` | Stores the source words in order and returns the original receiver where declared. |
+| `add(DD)`, `add(double)`, `selfAdd(DD)`, `selfAdd(double)`, `selfAdd(double,double)` | Keeps the compensated sums and the source choice of new or retained receiver. |
+| `subtract(DD)`, `subtract(double)`, `selfSubtract(DD)`, `selfSubtract(double)`, `negate()` | Retains the source subtraction and sign changes in their declared order. |
+| `multiply(DD)`, `multiply(double)`, `selfMultiply(DD)`, `selfMultiply(double)`, `selfMultiply(double,double)` | Preserves the split-word arithmetic and same-object operand reads. |
+| `divide(DD)`, `divide(double)`, `selfDivide(DD)`, `selfDivide(double)`, `selfDivide(double,double)`, `reciprocal()` | Keeps compensated division and the original conditional paths. |
+| `floor()`, `ceil()`, `signum()`, `rint()`, `trunc()`, `abs()` | Retains low-word boundary effects and sign and NaN branches. |
+| `sqr()`, `selfSqr()`, `sqr(double)`, `sqrt()`, `sqrt(double)`, `pow(int)` | Runs the source square, root and integer-power sequences. |
+| `determinant(double,double,double,double)`, `determinant(DD,DD,DD,DD)` | Executes the compensated determinant overloads. |
+| `min(DD)`, `max(DD)`, `gt(DD)`, `ge(DD)`, `lt(DD)`, `le(DD)`, `compareTo(DD)` | Preserves source ordering and input identity on the reference selectors. |
+| `doubleValue()`, `intValue()`, `isZero()`, `isNegative()`, `isPositive()`, `isNaN()` | Reads the retained components with Java scalar conversion and predicates. |
+| `equals(Object)`, `hashCode()` | Preserves the identity check, numeric equality, and source signed-zero normalization before hashing. |
+| `dump()`, `toString()`, `toStandardNotation()`, `toSciNotation()` | Uses the original format selection, including the nullable special-value result. |
+| `extractSignificantDigits(boolean,int[])`, `stringOfChar(char,int)`, `getSpecialNumberString()`, `magnitude(double)`, `parse(String)` | Keeps the exponent output array, significant-digit arithmetic, Java UTF-16 operations and checked parser exceptions. |
+
+The predecessor compiled the packet and matched 16 rows before ordinary
+decimal formatting reached a premature null unwrap. Both source formatters
+receive a nullable String and branch on that value. A two-branch diagnostic
+rewrite in guarded copies matched all 21 rows. The translator uses the
+selected SOURCE function's owning String result to keep the local nullable
+until the original check. The checked magnitude array and the compensated
+arithmetic run through the existing Native operations.
+
+The frozen native crate matched all 21 independently compiled Java 17 rows
+with empty stderr and SHA-256 `f073aefc1013c1d89be55d4862d2035a18db0b34d63e4485870049fa13fc9026`. The observer
+covers same-object multiplication, copy and clone identity, retained class
+constants, low-word precision, and exact decimal and parse-error output.
+The scoped regression verifies both nullable branches of qualified and
+receiverless source calls and checks that each initializer runs once.
+A separate conditional fixture reports the same moved-field diagnostic
+on the frozen predecessor and the candidate. That fixture exercises a
+nullable String field rather than a local initialized by a source call.
+
+The observation exercises the declared typed `compareTo(DD)`. An erased
+comparison caller can use the typed Native entry after checking that its
+operand retains the original DD allocation.
+
+The frozen normal CLI and regular library have SHA-256 digests
+`07df4b3022bc9ca82cfce2b27fe7c28995777d1fedace3258bd23da3d6945b18` and
+`a188d2c7c15bef9255b5c57533a7b0e7865475e160136c839ae4d6b3b918997c`.

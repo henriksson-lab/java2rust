@@ -28985,6 +28985,10 @@ fn refine_local_plan_from_initializer(
     let Some(initializer) = initializer else {
         return local_plan;
     };
+    if let Some(shape) = nullable_source_string_initializer_shape(declared_ty, initializer, env, ctx) {
+        local_plan.set_shape(shape);
+        return local_plan;
+    }
     if boxed_primitive_null_initializer_should_keep_declared_shape(declared_ty, initializer) {
         local_plan.set_java_ty(declared_ty.clone());
         local_plan.set_shape(nullable_declared_local_shape(declared_ty));
@@ -29215,6 +29219,34 @@ fn refine_local_plan_from_initializer(
     }
     local_plan.set_shape(initializer_shape);
     local_plan
+}
+
+/// Keep the owned nullable String from an emitted SOURCE method in the local
+/// slot before null-test refinements. A checked receiver on the call and a
+/// null String result are independent.
+fn nullable_source_string_initializer_shape(
+    declared_ty: &JavaType,
+    initializer: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    effective.native_jdk_string_owner(declared_ty)?;
+    if !matches!(initializer, Expr::Call { .. })
+        || !call_has_emitted_source_owner(initializer, env, ctx)
+    {
+        return None;
+    }
+    let mut result = resolved_source_declared_method_return_shape_for_call(initializer, ctx)
+        .or_else(|| source_method_return_shape_for_call(initializer, env, ctx))?;
+    let payload = result.optional_element_type()?;
+    if result.ownership != OwnershipShape::Owned
+        || effective.native_jdk_string_owner(&payload).is_none()
+    {
+        return None;
+    }
+    result.retain_nominal_java_type(declared_ty);
+    Some(result)
 }
 
 fn native_nullable_collection_result_matches_declared_local(
