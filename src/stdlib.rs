@@ -19131,6 +19131,28 @@ pub fn java_retarget_erased_generic_value<
 }}
 
 {object_string_result_protocol}
+/// Checked dispatch for the item-independent Collection.isEmpty operation.
+pub trait JavaCheckedCollectionQuery {{
+    fn java_is_empty_result(&self) -> Result<bool, JavaException>;
+}}
+
+/// Retains the collection's item type for a method-scoped Java bound.
+pub trait JavaCheckedCollection: JavaCheckedCollectionQuery {{
+    type Item;
+}}
+
+impl<T> JavaCheckedCollectionQuery for Vec<T> {{
+    fn java_is_empty_result(&self) -> Result<bool, JavaException> {{ Ok(self.is_empty()) }}
+}}
+
+impl<T> JavaCheckedCollection for Vec<T> {{
+    type Item = T;
+}}
+
+impl<T: JavaCheckedCollectionQuery + ?Sized> JavaCheckedCollectionQuery for &T {{
+    fn java_is_empty_result(&self) -> Result<bool, JavaException> {{ T::java_is_empty_result(*self) }}
+}}
+
 /// An owning Java reference admitted for a generic checked List Object query.
 /// Clone must only copy its reference header. The projection is made outside
 /// the backing store loan, and the original virtual operation runs after that.
@@ -38718,8 +38740,27 @@ fn native_fixed_composition_runtime_methods(
 
 pub(crate) fn java_native_collection_runtime_support() -> String {
     let mut support = include_str!("java_native_reference.rs").to_string();
+    support.push_str(include_str!("java_array_list_base.rs"));
     support.push_str(&format!(
-        r#"#[derive(Clone, Copy, PartialEq, Eq)]
+        r#"impl<T> JavaCheckedCollectionQuery for std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>> {{
+    fn java_is_empty_result(&self) -> Result<bool, JavaException> {{ Ok(self.borrow().is_empty()) }}
+}}
+
+impl<T> JavaCheckedCollection for std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>> {{
+    type Item = T;
+}}
+
+impl<T> JavaCheckedCollectionQuery for std::sync::Arc<std::sync::Mutex<JavaSyncNativeCollection<T>>> {{
+    fn java_is_empty_result(&self) -> Result<bool, JavaException> {{
+        Ok(self.lock().expect("Java shared object mutex poisoned").is_empty())
+    }}
+}}
+
+impl<T> JavaCheckedCollection for std::sync::Arc<std::sync::Mutex<JavaSyncNativeCollection<T>>> {{
+    type Item = T;
+}}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum JavaNativeCollectionMutation {{ Mutable, FixedSize, ImmutableEmpty, ImmutableSingleton, Unmodifiable, RemoveOnly }}
 
 /// Selected native implementation policy, retained by the original list header.

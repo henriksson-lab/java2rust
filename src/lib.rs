@@ -84,6 +84,8 @@ mod native_jdk_string;
 mod native_operation_backend;
 mod native_monitor_call;
 mod native_hash_map_parent_layout;
+mod native_array_list_parent_layout;
+mod native_collection_identity_local;
 mod native_checked_tree_map_field;
 mod native_generic_field_object;
 mod native_generic_field_comparable;
@@ -1840,6 +1842,10 @@ fn build_batch_translation_context_with_world(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
     );
+    resolved_context.facts.native_array_list_parent_layouts = native_array_list_parent_layout::collect(
+        &resolved_context.program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &world,
+    );
     resolved_context.facts.native_checked_tree_map_fields = native_checked_tree_map_field::Catalog::collect(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
@@ -2488,6 +2494,10 @@ fn translate_parsed_source_with_context(
         }
     };
     semantic_resolved_facts.native_hash_map_parent_layouts = native_hash_map_parent_layout::collect(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &execution_world::WorldPlan::default(),
+    );
+    semantic_resolved_facts.native_array_list_parent_layouts = native_array_list_parent_layout::collect(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );

@@ -482,6 +482,18 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
         return rust_type_for_slot_with_effective_facts_and_representations(&projected, facts, effective_facts, representations);
     }
     if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
+    if shape.view == ViewShape::CheckedCollectionQuery {
+        let query = RustType::Ref {
+            mutable: false,
+            lifetime: None,
+            inner: Box::new(RustType::DynTrait("JavaCheckedCollectionQuery".into())),
+        };
+        return if shape.optional_element_type().is_some() {
+            RustType::Option(Box::new(query))
+        } else {
+            query
+        };
+    }
     if let Some(rendered)=native_consumer_write_slot_rust_type(shape,facts,representations,|child|
         rust_type_for_slot_with_effective_facts_and_representations(child,facts,effective_facts,representations)) {return rendered;}
     if let Some(rendered) = source_spliterator_slot_rust_type(

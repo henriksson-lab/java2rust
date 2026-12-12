@@ -361,6 +361,139 @@ fn contains_unproved_argument_type(ty: &JavaType) -> bool {
     }
 }
 
+fn original_collection_bound(
+    declaration: &InvocationDeclaration,
+    binder: &str,
+    symbols: &ProgramSymbols,
+) -> bool {
+    let Some(owner) = symbols.current_unique_original_owner(&declaration.declaring_type) else {
+        return false;
+    };
+    let Some(methods) = symbols.methods_by_type.get(&declaration.declaring_type) else {
+        return false;
+    };
+    let mut matching = methods.iter().filter(|method| {
+        !method.inherited_contract
+            && method.java_name == declaration.java_name
+            && method.rust_name == declaration.rust_name
+            && method.params == declaration.declared_params
+            && method.method_type_params == declaration.type_params
+            && method.method_type_param_bounds == declaration.type_param_bounds
+    });
+    let Some(method) = matching.next() else { return false; };
+    let Some(original) = method.original_declaration.as_ref() else { return false; };
+    if matching.next().is_some() || !original.is_direct_method_of(owner) {
+        return false;
+    }
+    let Some(formal) = declaration.declared_params.iter().position(|param| {
+        !param.is_varargs() && matches!(&param.ty, JavaType::Named { name, args }
+            if name == binder && args.is_empty())
+    }) else {
+        return false;
+    };
+    symbols.original_method_selection_replay.as_ref()
+        .and_then(|prepared| prepared.method_selections())
+        .is_some_and(|catalogue| catalogue.contains(|selected| {
+            selected.target_origin() == "SOURCE_DECLARED"
+                && selected.target_source_owner() == Some(owner)
+                && selected.target_source_declaration() == Some(original)
+                && selected.java_name() == declaration.java_name
+                && crate::jvm_class_metadata::method_descriptor(selected.declared_erasure_descriptor())
+                    .is_ok_and(|descriptor| matches!(
+                        descriptor.parameters().get(formal),
+                        Some(crate::jvm_class_metadata::ValueType::Reference(name))
+                            if name == "Ljava/util/Collection;"
+                    ))
+        }))
+}
+
+// A lower A of T in T extends Collection<I> must itself project to
+// Collection<I>. Its item contributes an equality before I is solved. Keep
+// capture, wildcard and more general dependent bounds in their existing
+// inference lanes.
+fn incorporate_collection_item_bounds(
+    declaration: &InvocationDeclaration,
+    fresh: &HashMap<String, JavaType>,
+    variables: &HashSet<String>,
+    constraints: &mut HashMap<String, Bounds>,
+    scope: &TypeEnv,
+    symbols: &ProgramSymbols,
+    facts: &FactSet,
+) -> Result<bool, String> {
+    fn proper_item(ty: &JavaType, scope: &TypeEnv) -> bool {
+        match ty {
+            JavaType::Named { name, args } => {
+                !scope.is_type_parameter_name(name)
+                    && !scope.is_inference_capture(name)
+                    && args.iter().all(|arg| proper_item(arg, scope))
+            }
+            JavaType::String => true,
+            JavaType::Array(child) => {
+                matches!(child.as_ref(), JavaType::Primitive(_)) || proper_item(child, scope)
+            }
+            _ => false,
+        }
+    }
+
+    let mut equalities = Vec::new();
+    for (name, bound) in declaration.type_params.iter().zip(&declaration.type_param_bounds) {
+        let Some(JavaType::Named { name: collection, args }) = bound else { continue; };
+        if projection_owner(collection) != Some("java.util.Collection")
+            || !allows_native_owner(collection, symbols, facts)
+        {
+            continue;
+        }
+        let [JavaType::Named { name: item_binder, args }] = args.as_slice() else { continue; };
+        if !args.is_empty() || item_binder == name {
+            continue;
+        }
+        let (Some(JavaType::Named { name: parent, .. }), Some(item @ JavaType::Named { name: item_key, .. })) =
+            (fresh.get(name), fresh.get(item_binder))
+        else { continue; };
+        if !variables.contains(parent) || !variables.contains(item_key) {
+            continue;
+        }
+        let Some(lower_bounds) = constraints.get(parent).map(|bound| &bound.lowers) else { continue; };
+        if lower_bounds.is_empty() || !original_collection_bound(declaration, name, symbols) {
+            continue;
+        }
+        let mut items = Vec::new();
+        for lower in lower_bounds {
+            let actual = crate::types::without_nullable(lower);
+            let JavaType::Named { name: actual_owner, args: actual_args } = actual else { break; };
+            if scope.is_type_parameter_name(actual_owner) || scope.is_inference_capture(actual_owner) {
+                break;
+            }
+            let projection = if projection_owner(actual_owner) == Some("java.util.Collection")
+                && allows_native_owner(actual_owner, symbols, facts)
+            {
+                Some(actual_args.clone())
+            } else {
+                reference_projection(actual, "java.util.Collection", symbols, facts)?
+            };
+            let Some(projection) = projection else { break; };
+            let [element] = projection.as_slice() else { break; };
+            if !proper_item(element, scope)
+                || variables.iter().any(|binder| contains_type_parameter(element, binder))
+            {
+                break;
+            }
+            items.push(element.clone());
+        }
+        if items.len() == lower_bounds.len() {
+            equalities.extend(items.into_iter().map(|element| (element, item)));
+        }
+    }
+    for (element, item) in equalities {
+        match constrain(&element, item, variables, constraints, &HashMap::new(), symbols, facts, true) {
+            Proof::Yes => {}
+            Proof::No => return Ok(false),
+            Proof::Unproven(reason) => return Err(reason),
+        }
+    }
+    Ok(true)
+}
+
 fn evaluate(
     decl:&InvocationDeclaration, owner:&HashMap<String,JavaType>, explicit:&HashMap<String,JavaType>,
     actual:&[JavaType], scope:&TypeEnv, symbols:&ProgramSymbols, facts:&FactSet, phase:InvocationPhase,
@@ -444,6 +577,11 @@ fn evaluate(
                 }
             }
         }
+    }
+    if method.is_some() && !incorporate_collection_item_bounds(
+        decl, &fresh, &variables, &mut constraints, scope, symbols, facts,
+    )? {
+        return Ok(None);
     }
     for name in &decl.type_params {
         if explicit.contains_key(name){continue}

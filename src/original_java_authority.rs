@@ -3425,9 +3425,12 @@ impl PreparedOriginalHierarchyOwners {
         &self, unit: &crate::java_ir::Program, ty: &crate::java_ir::TypeDecl,
         written: &crate::java_ir::JavaType,
     ) -> bool {
-        if !matches!(self.selected_owner(unit, ty, OriginalHierarchyRelation::Extends, 0, written),
-            Some(OriginalHierarchySelectedOwner::Source { .. }))
-        { return false; }
+        match self.selected_owner(unit, ty, OriginalHierarchyRelation::Extends, 0, written) {
+            Some(OriginalHierarchySelectedOwner::Source { .. }) => {}
+            Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module })
+                if canonical == "java.util.ArrayList" && binary == canonical && module == "java.base" => {}
+            _ => return false,
+        }
         let Some(names) = ty.source_names.as_ref() else { return false; };
         let mut rows = self.raw.units.iter().flat_map(|unit| &unit.headers)
             .filter(|header| &header.names == names);
@@ -3926,10 +3929,20 @@ impl VerifiedOriginalEnvironment {
                 if *relation != OriginalHierarchyRelation::Extends || *ordinal != 0
                     || ty.kind != crate::java_ir::TypeKind::Class
                 { return false; }
-                let Some(OriginalHierarchySelectedOwner::Source { binary, .. }) = owner else { return false; };
+                let (binary, module, origin) = match owner {
+                    Some(OriginalHierarchySelectedOwner::Source { binary, .. }) =>
+                        (binary, "", "SOURCE"),
+                    // This is the finite parent transport used by the stock
+                    // ArrayList storage plan. A CLASS of the same leaf name
+                    // from a different module does not select that layout.
+                    Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module })
+                        if canonical == "java.util.ArrayList" && binary == canonical && module == "java.base" =>
+                        (binary, module.as_str(), "CLASS"),
+                    _ => return false,
+                };
                 let role = format!("EXTENDS:{}", id.original_name());
                 let expected = format!(
-                    "DECLARED[{binary};module=;origin=SOURCE;args=[DECLARED[java.lang.String;module=java.base;origin=CLASS;args=[]]]]"
+                    "DECLARED[{binary};module={module};origin={origin};args=[DECLARED[java.lang.String;module=java.base;origin=CLASS;args=[]]]]"
                 );
                 let mut candidates = self.bindings.iter().filter(|bind| {
                     bind.source == path && bind.role == role

@@ -4055,6 +4055,7 @@ impl OriginalNativeParentInventory {
         prepared:Option<&crate::original_string_type_binding::PreparedOriginalTypeUnits>,
     )->Self {
         use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType, NativeFacet};
+        use crate::original_java_authority::OriginalHierarchySelectedOwner;
         fn declarations<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
             for ty in types {
                 out.push(ty);
@@ -4129,6 +4130,20 @@ impl OriginalNativeParentInventory {
             if input_parents!=original_parents { continue; }
             let mut bindings=Vec::new();
             for position in 0..input_parents.len() {
+                // This is a Java supertype fact, independent of whether the
+                // SOURCE owner's stock base layout can be emitted. The same
+                // original edge must select both ArrayList and its String
+                // argument before short source spelling can project here.
+                if position == 0 && ty.kind == TypeKind::Class && ty.extends.is_some()
+                    && let Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module }) =
+                        prepared.and_then(|saved| saved.original_selected_string_superclass_owner(
+                            names, input_parents.len(),
+                        ))
+                    && canonical == "java.util.ArrayList" && binary == canonical && module == "java.base"
+                {
+                    bindings.push((position, canonical.clone()));
+                    continue;
+                }
                 let owner=if let Some(saved)=prepared {
                     saved.original_parent_declaration_owner(names,position,input_parents.len()).cloned()
                 } else {

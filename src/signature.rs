@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 #[path = "method_generic_bounds.rs"]
 mod method_generic_bounds;
+#[path = "checked_collection_queries.rs"]
+mod checked_collection_queries;
+pub(crate) use checked_collection_queries::is_selected as checked_collection_query_is_selected;
 #[path = "method_generic_projection.rs"]
 mod method_generic_projection;
 pub(crate) use method_generic_projection::HeaderMaterialization;
@@ -2997,6 +3000,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_checksum_array_parameters(declarations, &mut constraints);
         seed_native_bit_set_parameter_presence(facts, &mut constraints);
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
+        string_constructor_presence::seed_method_exception_messages(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
         string_constructor_presence::seed(support_program, facts, prepared, &mut constraints);
@@ -3409,6 +3413,7 @@ fn collect_signature_constraints_with_constant_context(
     if let Some(representations)=representations { seed_identity_set_birth_allocations(program,facts,representations,&mut constraints); }
     constraints.initializer_storage_edges = initializer_storage_edges(program, &constraints);
     constraints.method_generic_bounds = method_generic_bounds::collect(program, facts);
+    checked_collection_queries::seed(program, facts, prepared, &mut constraints);
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     seed_native_list_projection_slots(&mut constraints, usage);
     install_source_generic_allocation_edges_with_representations(program, usage, facts, representations, &mut constraints);
@@ -22747,6 +22752,7 @@ pub fn signature_constraint_provenance(
             | ViewShape::CheckedTreeComparator(_)
             | ViewShape::CheckedLinkedMapEntry
             | ViewShape::ListInterface
+            | ViewShape::CheckedCollectionQuery
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
         ) => SignatureConstraintProvenance::NativeViewRequirement,
         SignatureConstraint::RequiredView(ViewShape::Str) => {

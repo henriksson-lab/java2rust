@@ -63,6 +63,8 @@ pub enum ViewShape {
     NativeCharsetReference(Box<crate::native_charset_coder_provider::CharsetReferenceWitness>),
     /// Identity-preserving List interface operations, independent of payload storage.
     ListInterface,
+    /// A borrowed, item-independent view of an original Collection operation.
+    CheckedCollectionQuery,
     /// Canonical Object[] operations retaining the original covariant owner.
     ReferenceArray,
     /// Body-proven source parameter: original array root query only, no element ABI.

@@ -967,6 +967,24 @@ fn callable_type_param_needs_clone_bound_excluding(
     for stmt in &body.statements {
         crate::lower::collect_stmt_read_counts_for_liveness(stmt, &mut counts);
     }
+    // Testing a scalar formal against literal null borrows its optional
+    // carrier. It does not consume the Java reference returned later.
+    let scalar_formals = params.iter().filter_map(|param| {
+        matches!(&param.ty, JavaType::Named { name, args }
+            if name == type_param && args.is_empty()).then_some(param.name.as_str())
+    }).collect::<HashSet<_>>();
+    for stmt in &body.statements {
+        let Stmt::If { condition: Expr::Binary { op: BinaryOp::Eq | BinaryOp::Ne, left, right }, .. } = stmt
+        else { continue; };
+        let tested = match (left.as_ref(), right.as_ref()) {
+            (Expr::Var(name, _), Expr::Literal(Literal::Null))
+                | (Expr::Literal(Literal::Null), Expr::Var(name, _)) => name,
+            _ => continue,
+        };
+        if scalar_formals.contains(tested.as_str()) && let Some(count) = counts.get_mut(tested) {
+            *count = count.saturating_sub(1);
+        }
+    }
     typed_params
         .iter()
         .any(|name| counts.get(name).copied().unwrap_or(0) > 1)
@@ -5444,7 +5462,19 @@ fn function_type_params_with_clone_cache(
                 .signatures
                 .method_generic_bound_shape(owner, method, index)
         {
-            let children = (0..2)
+            if bound.view == ViewShape::CheckedCollectionQuery {
+                // The physical item may acquire a nullable carrier when an
+                // actual collection stores null. Keep the original binder,
+                // and let this invocation infer its complete physical item.
+                bounds = match method.type_param_bounds.get(index).and_then(Option::as_ref) {
+                    Some(JavaType::Named { args, .. }) if matches!(args.as_slice(), [JavaType::Named { args, .. }] if args.is_empty()) => {
+                        let JavaType::Named { name, .. } = &args[0] else { unreachable!() };
+                        vec![format!("JavaCheckedCollection<Item = {}>", rust_name_for_java_named_type(name))]
+                    }
+                    _ => vec!["JavaCheckedCollection".to_owned()],
+                };
+            } else {
+                let children = (0..2)
                 .map(|child| {
                     let shape = crate::shape_projection::native_collection_stored_child_shape(
                         bound,
@@ -5460,7 +5490,8 @@ fn function_type_params_with_clone_cache(
                     ))
                 })
                 .collect::<Vec<_>>();
-            bounds = vec![format!("JavaMapInsert<{}, {}>", children[0], children[1])];
+                bounds = vec![format!("JavaMapInsert<{}, {}>", children[0], children[1])];
+            }
         }
         let needs_clone = {
             let mut memo = cache.search.borrow_mut();
@@ -12027,6 +12058,11 @@ fn struct_fields_for_type(
                         }
                     } else if inherited.hash_map_base_layout().is_some() && shape.view == ViewShape::CheckedHashMap {
                         rust_type_for_slot_maybe_with_representations(&shape, facts, representations)
+                    } else if inherited.rust_name() == "__java_super"
+                        && facts.native_array_list_parent_layouts.lookup(ty, facts)
+                            .is_some_and(|layout| layout.field_type() == *inherited.field_type())
+                    {
+                        RustType::Named("JavaArrayListBase<Option<JavaString>>".into())
                     } else if inherited.rust_name() == "__java_super" {
                         // The carrier is an exact base-class subobject.  Do
                         // not re-project it through the open-hierarchy

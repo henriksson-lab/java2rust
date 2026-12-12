@@ -262,6 +262,22 @@ pub(crate) fn original_source_may_rebind_field(source: &str, field: &str) -> Opt
     Some(false)
 }
 
+/// Recover a local's original spelling before Rust identifier normalization.
+pub(crate) fn original_local_declarator_name(source: &str, declarator: Span) -> Option<String> {
+    let mut diagnostics = DiagnosticBag::new();
+    let tree = parse_tree(source, &mut diagnostics)?;
+    let root = tree.root_node();
+    if root.has_error() { return None; }
+    let node = root.descendant_for_byte_range(declarator.start(), declarator.end())?;
+    if node.kind() != "variable_declarator"
+        || node.start_byte() != declarator.start() || node.end_byte() != declarator.end()
+    {
+        return None;
+    }
+    let name = node.child_by_field_name("name")?;
+    source.get(name.byte_range()).map(str::to_owned)
+}
+
 /// Count raw spelling candidates even in source that ordinary lowering skips.
 /// A same-named local or member is intentionally counted as a possible use.
 pub(crate) fn original_source_identifier_count(source: &str, name: &str) -> Option<usize> {

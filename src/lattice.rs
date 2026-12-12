@@ -50,6 +50,7 @@ pub(crate) fn ownership_lattice_rank(requirement: &OwnershipShape) -> u8 {
 pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
     match requirement {
         ViewShape::ArrayRootQuery(_) => 70,
+        ViewShape::CheckedCollectionQuery => 68,
         ViewShape::NativeCharsetReference(witness) if witness.has_factory_view() => 76,
         ViewShape::NativeCharsetBase(_) | ViewShape::NativeCharsetBuiltin(_)
             | ViewShape::NativeCharsetReference(_) => 75,

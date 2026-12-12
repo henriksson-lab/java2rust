@@ -379,6 +379,14 @@ pub(crate) fn external_inherited_instance_fields_for_type(
         field.hash_map_base_layout = Some(layout.clone());
         fields.push(field);
     }
+    if let Some(layout) = facts.native_array_list_parent_layouts.lookup(ty, facts)
+        && seen_fields.insert("__java_super".to_string())
+    {
+        fields.push(ExternalInheritedInstanceField::new(
+            layout.base_owner().into(), "__java_super".into(), "__java_super".into(),
+            layout.field_type(), Some(NullabilityState::DefinitelyNonNull),
+        ));
+    }
     if let Some(super_name) = embedded_external_super_name_for_type(ty, facts)
         && seen_fields.insert("__java_super".to_string())
     {

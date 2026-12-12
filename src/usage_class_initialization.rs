@@ -8,6 +8,7 @@ pub(crate) enum NativeInitializationDependency {
     CharsetBaseBootstrap,
     CharsetCoderBaseBootstrap(crate::native_charset_coder_provider::Kind),
     ChecksumBootstrap,
+    ArrayListBaseBootstrap,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +91,15 @@ impl InitializationEffects {
                         Dependency::SourceSuperclass(parent) | Dependency::DefaultMethodInterface(parent) => {
                             dependencies.entry(owner.name.clone()).or_default()
                                 .push(InitializationStep::Source(parent.name.clone()));
+                        }
+                        Dependency::ExternalSuperclass(name)
+                            if facts.native_array_list_parent_layouts.lookup(owner, facts)
+                                .is_some_and(|layout| layout.base_owner() == name.as_str()) =>
+                        {
+                            required.insert(owner.name.clone());
+                            dependencies.entry(owner.name.clone()).or_default().push(
+                                InitializationStep::Native(NativeInitializationDependency::ArrayListBaseBootstrap),
+                            );
                         }
                         Dependency::ExternalDefaultMethodInterface(name)
                             if name == crate::class_initialization::CHECKSUM_OWNER =>

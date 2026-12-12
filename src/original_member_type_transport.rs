@@ -247,9 +247,14 @@ pub(super) fn capture(
                         (Expr::Call { receiver: Some(_), name, args, .. },
                             OriginalJavaTypeSelection::Declared {
                                 binary_name, module, origin: OriginalSelectedTypeOrigin::Class, ..
-                            }) => module == "java.base" && binary_name == "java.util.List"
+                            }) if module == "java.base" && binary_name == "java.util.List"
                                 && matches!((name.as_str(), args.len()),
-                                    ("get" | "remove", 1) | ("put" | "getOrDefault", 2)),
+                                    ("get" | "remove", 1) | ("put" | "getOrDefault", 2)) => true,
+                        // This remains only a local TYPE observation. The
+                        // consumer owns the direct call result and complete
+                        // identity-use proof before changing storage.
+                        (Expr::Call { .. }, graph) =>
+                            crate::native_collection_identity_local::is_stock_string_list(graph),
                         _ => false,
                     };
                     if !relevant {

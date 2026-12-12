@@ -101,6 +101,8 @@ mod rng_stream_diagnostics;
 pub(crate) mod native_optional_consumer;
 #[path = "lower_original_platform_call.rs"]
 mod original_platform_call;
+#[path = "lower_array_list_base.rs"]
+mod array_list_base;
 #[cfg(test)]
 #[path = "lower_static_import_original_contracts.rs"]
 mod static_import_original_contracts;
@@ -8357,6 +8359,7 @@ fn class_init_function_for_type(ty: &TypeDecl, ctx: LowerCtx) -> Option<RustFunc
                     CharsetCoderBaseBootstrap(Encoder) => "java_charset_encoder_base_ensure_initialized",
                     CharsetCoderBaseBootstrap(Decoder) => "java_charset_decoder_base_ensure_initialized",
                     ChecksumBootstrap => "java_checksum_ensure_initialized",
+                    ArrayListBaseBootstrap => "java_array_list_base_ensure_initialized",
                 }]),
                 InitializationStep::Source(dependency) => {
                     if !ctx.call_graph.class_initialization_required(dependency) { continue; }
@@ -9707,6 +9710,9 @@ fn source_external_supertype_conversion_impls_for_type(
     }
     let mut impls = BTreeSet::new();
     if let Some(adapter) = checked_hash_map::direct_parent_conversion(ty, ctx) {
+        impls.insert(adapter);
+    }
+    if let Some(adapter) = array_list_base::query_impl(ty, ctx) {
         impls.insert(adapter);
     }
     let source_input_stream = source_type_extends_jdk_input_stream_facade(ty, ctx);
@@ -13714,6 +13720,11 @@ fn lower_constructor_field_value_plan(
             )
         }
         ConstructorFieldValuePlan::Default { field_name, shape } => {
+            if field_name == "__java_super" && ctx.facts.native_array_list_parent_layouts.lookup(owner_ty, ctx.facts).is_some() {
+                let value = function_call_projection(RustExpr::path(["JavaArrayListBase", "new"]), vec![]);
+                let needs = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeListView);
+                return (field_name, needs.preserve(value));
+            }
             if field_name == "__java_super" && ctx.facts.native_hash_map_parent_layouts.lookup(owner_ty, ctx.facts).is_some_and(|layout| !layout.is_linked()) {
                 let value = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "new"]), vec![]);
                 use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
@@ -23704,6 +23715,26 @@ fn lower_stmt(
             if let Some(plan) = &source_interface_local_plan {
                 local_plan.set_shape(plan.shape().clone());
             }
+            let collection_identity_local = initializer.as_ref().and_then(|value| {
+                if !matches!(value, Expr::Call { .. })
+                    || !matches!(ty, JavaType::Named { name, args }
+                        if matches!(name.as_str(), "List" | "java.util.List") && args.len() == 1)
+                {
+                    return None;
+                }
+                let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+                let method = ctx.current_method_decl?;
+                let prepared = ctx.prepared_original_types?;
+                let scope = prepared.constructor_body_scope(ctx.support_local_type_program).ok().flatten()?;
+                let source = physical_call_value_shape(value, env, ctx);
+                let alias = crate::native_collection_identity_local::select(
+                    owner, method, stmt, &source, prepared, &scope, ctx.facts, ctx.representations,
+                )?;
+                Some((source, alias))
+            });
+            if let Some((_, alias)) = &collection_identity_local {
+                local_plan.set_shape(alias.clone());
+            }
             let raw_source_local = raw_source_fields::lower_local(stmt, env, ctx, refinements);
             if let Some((_, shape)) = &raw_source_local {
                 local_plan.set_shape(shape.clone());
@@ -23743,6 +23774,11 @@ fn lower_stmt(
             let mut lowered_initializer = initializer
                 .as_ref()
                 .map(|expr| {
+                    if let Some((source, _)) = &collection_identity_local {
+                        return lower_expr_for_slot_with_refinements(
+                            expr, env, Slot::Assignment(source.clone()), ctx, refinements,
+                        );
+                    }
                     if let Some((value, _, _)) = &projected_comparator {
                         return value.clone();
                     }
@@ -37531,6 +37567,12 @@ fn lower_planned_call_expr_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> Option<RustStmt> {
+    if let Some((value, _)) = array_list_base::lower(expr, env, ctx, &ExprRefinements::default()) {
+        return Some(expr_stmt(value));
+    }
+    if let Some(value) = lower_checked_collection_is_empty(expr, env, ctx, &ExprRefinements::default()) {
+        return Some(expr_stmt(value));
+    }
     if let Some(value) = native_optional_consumer::lower(expr, env, ctx, &ExprRefinements::default()) {
         return Some(expr_stmt(value));
     }
@@ -43851,6 +43893,12 @@ fn lower_call_expr_variant_with_refinements(
         return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), value);
     }
     if let Some(value) = lower_native_optional_get_expr(expr, env, ctx, refinements) {
+        return value;
+    }
+    if let Some((value, shape)) = array_list_base::lower(expr, env, ctx, refinements) {
+        return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(shape), value);
+    }
+    if let Some(value) = lower_checked_collection_is_empty(expr, env, ctx, refinements) {
         return value;
     }
     if let Some(value) = native_optional_consumer::lower(expr, env, ctx, refinements) {
@@ -55092,6 +55140,63 @@ fn introduce_source_array_query_argument_temporaries(
     Some(LoweredCallArgs{args:rust_args,temporaries})
 }
 
+fn introduce_checked_collection_argument_temporaries(
+    args: &[Expr],
+    shapes: &[RustSlotShape],
+    mut rust_args: Vec<RustExpr>,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+) -> Option<LoweredCallArgs> {
+    if shapes.iter().all(|shape| shape.view != ViewShape::CheckedCollectionQuery) {
+        return None;
+    }
+    let mut temporaries = Vec::new();
+    for (index, (source, target)) in args.iter().zip(shapes).enumerate() {
+        let name = env.fresh_local_name(&format!("__java_collection_argument_{index}"));
+        if target.view != ViewShape::CheckedCollectionQuery {
+            temporaries.push(CallArgumentTemporary::new(name.clone(), rust_args[index].clone()));
+            rust_args[index] = RustExpr::Var(name);
+            continue;
+        }
+        if crate::types::is_null_reference_expression(source) {
+            rust_args[index] = RustExpr::raw_leaf("None::<&dyn JavaCheckedCollectionQuery>");
+            continue;
+        }
+        let actual = physical_call_value_shape(source, env, ctx);
+        let mut value = lower_expr_with_refinements(source, env, ctx, &ExprRefinements::default());
+        value = apply_result_propagation_policy_from_ctx(value, source, env, ctx);
+        if actual.view == ViewShape::CheckedCollectionQuery {
+            temporaries.push(CallArgumentTemporary::new(name.clone(), value));
+            rust_args[index] = RustExpr::Var(name);
+            continue;
+        }
+
+        // Stage a copy of the original shared reference before evaluating
+        // siblings. A plain local collection can lend its storage to the
+        // final operand without copying its items.
+        let shared_source = concrete_java_type_name(crate::types::without_nullable(&actual.java_ty))
+            .is_some_and(|owner| source_type_uses_implemented_shared_storage(owner, ctx));
+        if actual.native_allocation.shared() || shared_source {
+            value = apply_clone_projection(value);
+        } else if matches!(source, Expr::Var(..)) {
+            if index + 1 != args.len() {
+                rust_args[index] = crate::unsupported::compile_error_expr(
+                    "Collection query across a later operand requires an owning original reference",
+                );
+                continue;
+            }
+            value = force_shared_borrow_projection(value);
+        }
+        temporaries.push(CallArgumentTemporary::new(name.clone(), value));
+        rust_args[index] = RustExpr::raw_leaf(if actual.optional_element_type().is_some() {
+            format!("{name}.as_ref().map(|reference| reference as &dyn JavaCheckedCollectionQuery)")
+        } else {
+            format!("Some(&{name} as &dyn JavaCheckedCollectionQuery)")
+        });
+    }
+    Some(LoweredCallArgs { args: rust_args, temporaries })
+}
+
 fn lower_java_array_length_access(
     receiver: &Expr,
     env: &ShapeEnv,
@@ -59239,6 +59344,10 @@ fn lower_null_comparison_expr_for_shape(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if array_list_base::result_shape(value, ctx).is_some_and(|shape| shape.optional_element_type().is_some()) {
+        let (operand, _) = array_list_base::lower(value, env, ctx, refinements)?;
+        return lower_null_comparison_expr(op, operand, null_on_left);
+    }
     if let Expr::Call {
         receiver: Some(receiver),
         ..
@@ -62893,6 +63002,9 @@ fn lower_args_for_call_target_with_java_temporaries(
         };
     }
     if let Some(staged)=introduce_source_array_query_argument_temporaries(args,&shapes,rust_args.clone(),resolved,env,ctx){return staged;}
+    if let Some(staged) = introduce_checked_collection_argument_temporaries(args, &shapes, rust_args.clone(), env, ctx) {
+        return staged;
+    }
     let self_field_staged = introduce_mutating_self_argument_temporaries(
         target,
         call_receiver,
@@ -64651,6 +64763,26 @@ fn lower_argument_for_explicit_slot(
     slot: Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if slot_target_shape(&slot).is_some_and(|target| target.view == ViewShape::CheckedCollectionQuery) {
+        if crate::types::is_null_reference_expression(arg) {
+            return RustExpr::raw_leaf("None::<&dyn JavaCheckedCollectionQuery>");
+        }
+        let actual = physical_call_value_shape(arg, env, ctx);
+        let value = lower_expr_with_refinements(arg, env, ctx, &ExprRefinements::default());
+        if actual.view == ViewShape::CheckedCollectionQuery {
+            return value;
+        }
+        if !matches!(arg, Expr::Var(..)) {
+            return crate::unsupported::compile_error_expr(
+                "the selected Collection query requires an original reference place");
+        }
+        let value = emit::emit_expr(&value);
+        return RustExpr::raw_leaf(if actual.optional_element_type().is_some() {
+            format!("({value}).as_ref().map(|value| value as &dyn JavaCheckedCollectionQuery)")
+        } else {
+            format!("Some(&({value}) as &dyn JavaCheckedCollectionQuery)")
+        });
+    }
     trace_static_source_field_expr(arg,ctx,"explicit-argument-entry",||format!("slot={slot:?}"));
     if let Some((value, produced)) = native_primitive_array_cast::lower(
         arg, env, ctx, &ExprRefinements::default(),
@@ -67891,6 +68023,38 @@ fn current_method_native_bound_shape(java_ty: &JavaType, ctx: LowerCtx) -> Optio
     ctx.signatures
         .method_generic_bound_shape(owner, method, index)
         .cloned()
+}
+
+fn lower_checked_collection_is_empty(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    if !matches!(name.as_str(), "isEmpty" | "is_empty") || !args.is_empty()
+        || ctx.representations.world_plan().is_jvm()
+    {
+        return None;
+    }
+    let selection = original_platform_call::selected(expr, ctx)?;
+    if !crate::signature::checked_collection_query_is_selected(selection, ctx.facts) {
+        return None;
+    }
+    let carrier = physical_call_value_shape(receiver, env, ctx);
+    if carrier.view != ViewShape::CheckedCollectionQuery
+        && !current_method_native_bound_shape(&carrier.java_ty, ctx)
+            .is_some_and(|bound| bound.view == ViewShape::CheckedCollectionQuery)
+    {
+        return None;
+    }
+    let mut value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+    if carrier.optional_element_type().is_some() {
+        value = unwrap_required_java_value(receiver_method_call_projection_exact(value, "as_ref", vec![]), ctx);
+    }
+    Some(apply_result_value_policy_from_ctx(
+        receiver_method_call_projection_exact(value, "java_is_empty_result", vec![]), ctx,
+    ))
 }
 
 fn retained_native_map_query_argument_plan(
@@ -71766,6 +71930,38 @@ fn native_string_callback_capture_reference(shape: &RustSlotShape, ctx: LowerCtx
     ) && native_string_materialization_has_header(shape, ctx)
 }
 
+/// The default native StringBuilder is a concrete owning header whose Clone
+/// retains the mutable builder allocation.
+fn native_string_builder_header(shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    const OWNER: &str = "java.lang.StringBuilder";
+    if ctx.representations.world_plan().is_jvm()
+        || !ctx.facts.java_string_identity_representation
+        || shape.dispatch != DispatchShape::Concrete
+        || shape.view != ViewShape::Native
+    {
+        return false;
+    }
+    let types = env.type_env();
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    for ty in [&shape.java_ty, shape.nominal_java_type()] {
+        let payload = crate::types::without_nullable(ty);
+        let JavaType::Named { name, args } = payload else { return false; };
+        let lexical = types.static_type_alias(name).unwrap_or(name);
+        if !args.is_empty()
+            || !matches!(name.as_str(), "StringBuilder" | OWNER)
+            || !matches!(lexical, "StringBuilder" | OWNER)
+            || java_type_is_in_scope_type_parameter(payload, ctx)
+            || types.is_type_parameter_name(name)
+            || crate::call_plan::java_type_owner_is_parsed_source(name, types, ctx.facts)
+            || !effective.native_shared_reference_carrier(payload)
+        {
+            return false;
+        }
+    }
+    crate::native_operation_backend::default_owner(OWNER, ctx.facts)
+        && native_text_value_rust_name(shape, ctx) == "StringBuilder"
+}
+
 #[path = "lower_native_callback_inputs.rs"]
 mod native_callback_inputs;
 #[path = "lower_source_callback_entry.rs"]
@@ -71831,6 +72027,7 @@ fn lower_functional_callback_with_selected_inputs(
     let retained_reference = |shape: &RustSlotShape| {
         if native_throwable_callback_capture_reference(shape, env, ctx)
             || native_charset_coder_callback_capture_reference(shape, env, ctx)
+            || (shape.ownership == OwnershipShape::Owned && native_string_builder_header(shape, env, ctx))
             || class_reference::retained_capture(shape, env, ctx)
             || properties_reference(shape) || shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
         {
@@ -72760,7 +72957,29 @@ fn lower_native_functional_value_as_callback(
         && (native_functional_adapter_owner(&actual.java_ty, env, ctx)? != owner
             || native_functional_adapter_owner(actual.nominal_java_type(), env, ctx)? != owner)
     { return None; }
-    let mut capture_shape = callback_shape.clone();
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let keep_string_supplier_source = owner == "Supplier"
+        && ctx.facts.java_string_identity_representation
+        && crate::native_operation_backend::default_member("java.util.function.Supplier", "get", 0, &[], ctx.facts)
+        && actual.dispatch == DispatchShape::Concrete
+        && actual.view == ViewShape::Native
+        && native_functional_result_slot(&actual, ctx).is_some_and(|result| {
+            result.optional_element_type().is_none()
+                && effective.native_jdk_string_owner(&result.java_ty).is_some()
+        })
+        && native_functional_result_slot(callback_shape, ctx).is_some_and(|result| {
+            result.optional_element_type().is_some_and(|value| {
+                effective.native_jdk_string_owner(&value).is_some()
+            })
+        });
+    // Keep an existing Supplier's physical result ABI. The synthesized
+    // callback adapts each successful String to the target nullable result
+    // when it invokes get, and forwards any exception unchanged.
+    let mut capture_shape = if keep_string_supplier_source {
+        actual.clone()
+    } else {
+        callback_shape.clone()
+    };
     capture_shape.ownership = OwnershipShape::Owned;
     capture_shape.dispatch = DispatchShape::Concrete;
     if crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -72830,12 +73049,17 @@ fn lower_native_functional_value_as_callback(
     }
     let receiver = "__java_inline_sam_receiver";
     let mut callback_env = env.clone();
+    let receiver_java_type = if keep_string_supplier_source {
+        capture_shape.java_ty.clone()
+    } else {
+        callback_shape.java_ty.clone()
+    };
     // Nullability belongs to the captured Rust slot, not the Java method
     // owner. In particular, Optional<Supplier<T>> must still invoke Supplier.
     callback_env.insert_local_shape_with_java_type(
         receiver,
         capture_shape,
-        callback_shape.java_ty.clone(),
+        receiver_java_type,
     );
     let inputs = if let Some(selected) = selected {
         selected.inputs(callback_shape, env, ctx)?.to_vec()
@@ -73717,6 +73941,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = array_list_base::result_shape(expr, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_endpoint_entry_value_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_cursor_next_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_iterator_shape(expr, env, ctx) { return actual; }
@@ -100350,6 +100575,14 @@ fn lower_expr_for_slot_with_refinements_impl(
             return crate::unsupported::compile_error_expr("selected native Optional.get did not publish its produced value slot");
         };
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some(value) = lower_checked_collection_is_empty(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(
+            value, value_shape(JavaType::Primitive(PrimitiveType::Boolean)), &slot, ctx.facts,
+        );
+    }
+    if let Some((value, shape)) = array_list_base::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, shape, &slot, ctx.facts);
     }
     if let Some(value) = native_optional_consumer::lower(expr, env, ctx, refinements) {
         return value;
@@ -137178,7 +137411,13 @@ fn lower_lossless_append_text_value(
     let physical = physical_call_value_shape(part, env, ctx);
     let native_string_header = ctx.facts.java_string_identity_representation
         && native_string_materialization_has_header(&physical, ctx);
-    let value = if native_string_header || matches!(ty, JavaType::String | JavaType::Primitive(_)) || native_exception {
+    let value = if native_string_builder_header(&physical, env, ctx)
+        && crate::native_operation_backend::default_member("java.lang.StringBuilder", "toString", 0, &[], ctx.facts)
+    {
+        let value = lower_expr_with_refinements(part, env, ctx, refinements);
+        let value = apply_result_propagation_policy_from_ctx(value, part, env, ctx);
+        force_shared_borrow_projection(value)
+    } else if native_string_header || matches!(ty, JavaType::String | JavaType::Primitive(_)) || native_exception {
         force_shared_borrow_projection(lower_expr_with_refinements(part, env, ctx, refinements))
     } else if matches!(ty, JavaType::Array(_)) {
         lower_string_concat_part_with_refinements(part, env, ctx, refinements)

@@ -861,3 +861,65 @@ GATK CompressedDataList, HTSJDK ListMap, Picard Graph components, and
 JTS Assert also matched their previous Java 17 results across 31 rows.
 The focused toolchain checks covered stock key dispatch, generic Object
 reference identity, and nullable equals arguments.
+
+## HTSJDK ValidationUtils
+
+The exact packet contains 11 explicit declarations and one javac-derived
+constructor. The authenticated predecessor emitted incompatible Rust
+bounds for `Collection<I>` and `Collection<?>`. The authored Java caller
+also exposed missing Native ArrayList superclass operations and nullable
+Supplier results.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ValidationUtils` | Compiled source owner with the ten original overloads and predicates. |
+| Javac-derived `ValidationUtils()` | Executable default constructor. |
+| `nonNull(T)` | Forwards the original reference with the default object name. A successful call returns the same reference. |
+| `nonNull(T,String)` | Tests null before returning the original reference. The String overload preserves a null name in Java concatenation. |
+| `nonNull(T,Supplier<String>)` | Defers the checked Supplier call until rejection. A missing receiver, a null supplied message, and a thrown source exception retain distinct outcomes. |
+| `nonEmpty(T,String)` with `T extends Collection<?>` | Preserves the concrete owning reference, rejects null before dispatch, and runs its virtual `isEmpty` operation once. |
+| `isNonEmpty(Collection<?>)` | Returns false for null and otherwise invokes the original collection's checked `isEmpty` operation through a borrowed view. |
+| `nonEmpty(String,String)` | Rejects null before its emptiness test, preserves the message's String rules, and returns the original nonempty reference. |
+| `nonEmpty(String)` | Delegates with the original default name. Whitespace remains nonempty. |
+| `nonEmpty(T)` with `T extends Collection<I>` | Carries the original item binder into the wildcard overload and returns the original collection. |
+| `validateArg(boolean,String)` | Constructs a checked exception only on rejection. The direct message remains nullable. |
+| `validateArg(boolean,Supplier<String>)` | Evaluates the invocation condition before entering the Supplier result path. The original supplied message or callback failure determines the exception outcome. |
+
+The co-translated source subclass keeps one stock ArrayList base. A lexical
+`super.isEmpty()` checks that base, while Collection invokes the override on
+the original subclass reference. The caller observes a stored null element,
+both retained references through the declared List locals, and the exact
+number of virtual checks. The two List locals preserve their original
+nominal types and use the owning subclass reference for their checked
+reference comparisons.
+
+The Supplier result carries `Option<JavaString>` independently from the
+callback receiver. A retained closure copies a native StringBuilder header
+before capture. Later Java concatenation borrows that header, so the
+round-trip observes the same mutable builder. The direct observer also
+checks that the `nonNull` passthrough does not require a Clone operation on
+its value.
+
+The authenticated ArrayList superclass path covers a compiled direct,
+final, no-argument subclass with a stock String element binding and the
+selected base operations. The checked Collection API can call known
+compiled implementations or a Native implementation of its reference
+operations. A newly supplied Java class requires its method bodies to be
+compiled into the Native deployment.
+
+The authenticated Native CLI and regular library have SHA-256 digests
+`c329b4542374c07701d77ee8d597b1023feb64e13a6baca5ef55209a083ddc88`
+and `160288e886aa1eb4654f749645dc189c6c5bfebf852864efd3507d8b6afb2c94`.
+The standalone exact closure compiled. The direct Rust caller and the
+co-translated Java caller each matched all 26 Java 17 rows with empty
+stderr at `cbc7d995d2d4f46d238ec0967cf3f1af81b0ca74286b614bf944a8b25680ad40`.
+The earlier HTSJDK CodeUtil and Iterables and JTS Assert and ObjectCounter
+observations matched across 38 replayed rows.
+
+A preservation fixture still fails to compile a legacy Optional value.
+The predecessor and this producer emit the same `NullableNativeSupplierProbe.run`
+body and the same missing `Clone` error for `Box<dyn Any>`. The
+`ProducerBuilderCopyProbe` reproduces the same generic interface conversion
+and moved field errors with byte-identical source-owner Rust from both
+producers. The nullable Supplier, retained callback, and generic Clone
+preservation checks passed on the authenticated compiler pair.
