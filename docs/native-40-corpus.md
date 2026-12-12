@@ -1129,3 +1129,27 @@ The CLI and regular library have SHA-256 digests
 The focused checks also verify independent null ingress in a constructor
 compiled without a Java caller, and preserve the existing published
 parent view's identity and shared state.
+
+## HTSJDK StopWatch
+
+The exact one-file closure has nine explicit originals and a
+javac-derived default constructor. The authenticated Native baseline
+compiled with the same CLI and regular library used for JTS
+ItemBoundable.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `StopWatch` | Compiled source owner holds three independent instance fields. |
+| Javac-derived `StopWatch()` | Executable default constructor initializes the original zero times and false running state. |
+| `startTime`, `elapsedTime`, `running` | Preserve the original signed Java long values and boolean state. |
+| `start()` | Reads the Native wall clock in milliseconds, records the start time, and sets running. |
+| `stop()` | Reads the wall clock, accumulates the original signed difference, and clears running. |
+| `reset()` | Calls stop before resetting the timestamps. |
+| `getElapsedTime()` | Adds a current interval only while running. The stopped value stays fixed. |
+| `getElapsedTimeSecs()` | Divides the elapsed milliseconds by 1000 with Java integer truncation. |
+
+The Native observer matched nine independently compiled Java 17 rows
+with empty stderr at
+`d7f72ac029c5e6d81010a9a0f696c1a3086d497241977f2e43aa920eef952370`.
+The oracle compares reset and instance isolation, frozen values after
+stop, and integer truncation. Its output uses no absolute timestamp.
