@@ -7463,7 +7463,7 @@ class JavaAtomicLongUse {
 
     assert!(
         translation.rust.contains("pub struct AtomicLong")
-            && translation.rust.contains("std::cell::Cell<i64>")
+            && translation.rust.contains("std::sync::atomic::AtomicI64")
             && translation.rust.contains("AtomicLong::new(0")
             && translation.rust.contains("count.increment_and_get()")
             && translation.rust.contains("count.get_and_increment();")
@@ -7476,7 +7476,7 @@ class JavaAtomicLongUse {
         translation.rust
     );
 
-    cargo_check_generated_modules(
+    cargo_test_generated_modules(
         "java_atomic_long_use",
         vec![GeneratedCrateModule {
             name: "fixture",
@@ -7493,6 +7493,41 @@ mod generated_tests {
         assert_eq!(fixture.after_get_and_increment(), 5);
         assert_eq!(fixture.add_and_read(), 7);
         assert_eq!(fixture.add_int(3), 7);
+    }
+
+    #[test]
+    fn copies_keep_atomic_identity_and_wrapping() {
+        let counter = AtomicLong::new(i64::MAX);
+        let alias = counter.clone();
+        let different = AtomicLong::new(i64::MAX);
+        assert_eq!(counter, alias);
+        assert_ne!(counter, different);
+        assert_eq!(counter.java_reference_identity(), alias.java_reference_identity());
+        assert_ne!(counter.java_reference_identity(), different.java_reference_identity());
+        assert_eq!(alias.get_and_increment(), i64::MAX);
+        assert_eq!(counter.get(), i64::MIN);
+        assert_eq!(counter.add_and_get(-1), i64::MAX);
+        assert_eq!(alias.increment_and_get(), i64::MIN);
+        assert_eq!(counter.to_string(), i64::MIN.to_string());
+    }
+
+    #[test]
+    fn atomic_aliases_share_native_thread_updates() {
+        let counter = AtomicLong::new_0();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let local = counter.clone();
+            let start = start.clone();
+            workers.push(std::thread::spawn(move || {
+                start.wait();
+                (0..256).map(|_| local.get_and_increment()).collect::<Vec<_>>()
+            }));
+        }
+        let mut ids = workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..1024).collect::<Vec<_>>());
+        assert_eq!(counter.get(), 1024);
     }
 }
 "#,

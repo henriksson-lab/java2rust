@@ -3514,6 +3514,7 @@ fn source_field_types_with_inherited(
 }
 
 fn source_method_needs_class_type_param_clone_bound(
+    owner: &TypeDecl,
     method: &MethodDecl,
     type_param: &str,
     fields: &HashMap<String, JavaType>,
@@ -3684,7 +3685,13 @@ fn source_method_needs_class_type_param_clone_bound(
     if copies_argument_field {
         return true;
     }
-    if !java_type_contains_type_param(&method.return_type, type_param) {
+    // A borrowed return lends the existing generic field, so only the
+    // earlier owned-local or argument reads can require a payload clone.
+    if !java_type_contains_type_param(&method.return_type, type_param)
+        || storage_context.and_then(|context| context.signatures.method_signature(owner, method))
+            .and_then(|signature| signature.return_shape())
+            .is_some_and(|shape| matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow))
+    {
         return false;
     }
     body.statements.iter().any(|stmt| {
@@ -10735,6 +10742,7 @@ fn source_method_class_type_param_needs_clone_bound(
             .values()
             .any(|field_ty| java_type_contains_type_param(field_ty, type_param))
             && source_method_needs_class_type_param_clone_bound(
+                ty,
                 method,
                 type_param,
                 fields,

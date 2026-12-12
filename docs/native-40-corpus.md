@@ -1253,3 +1253,53 @@ checks Boolean selection against null, Boolean true and the string `"true"`.
 The frozen normal CLI and regular library have SHA-256 digests
 `719a64fdf6acd1dadd0dcc27cabaa5455ccb480a6d2cf4c2e38054ee42757951` and
 `b864f66550013be4aa4eb05268916dc6e7919b016f5917d6fc545b7ea6713e66`.
+
+## GATK UniqueIDWrapper
+
+The packet is `gatk-unique-id-wrapper` from the Broad Institute GATK at Git
+commit `f0941754d12d5ed3e91eba449753fb0ad3b54bba`. The sole UTF-8 production file is
+`src/main/java/org/broadinstitute/hellbender/utils/UniqueIDWrapper.java`
+with SHA-256 `6dec7cec56e14ff9f91fbcc5f218b04a76d06b29fe4cedd0ec74487aaa9e5b91`.
+The Java 17 census has seven written declarations and no derived member.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `UniqueIDWrapper<A>` | Represents the same original class and one shared counter across generic instantiations. |
+| `counter` | The initialized atomic counter retains one allocation across static reads and Native threads. |
+| `id` | Immutable ID assigned the pre-increment value from the original counter operation. |
+| `wrapped` | Final nullable generic reference slot preserving the identity of the input. |
+| `UniqueIDWrapper(A)` | Allocates one ID before storing the original nullable payload. |
+| `getId()` | Reads the existing instance ID without incrementing. |
+| `getWrapped()` | Borrows the stored nullable reference without requiring the payload to implement Rust `Clone`. |
+
+The predecessor compiled the exact source but returned ID zero for every
+allocation in the observed serial and concurrent calls. The generated static
+accessor copied a facade handle whose `Clone` duplicated the number. The
+shared native AtomicLong storage retains the allocation across those reads
+and performs one sequentially consistent fetch-add per constructor. The
+increment and addition methods retain Java's signed wrapping and their
+individual pre-operation or post-operation return values. The native facade
+uses allocation identity for reference equality and hashing.
+
+The original generic binder and final field assignment furnish the nullable
+constructor boundary. The source descriptor still erases `A` to `Object`.
+The borrowed getter's return shape controls the required Rust bounds, while
+owned return copies can still require `Clone`. The Java oracle verifies
+nullable and aliased values and that constructors on two workers consume the
+same 32-element sequence. The Native observer uses Rust threads and invokes
+the emitted constructor on each worker. The original source documents the
+counter's process-local scope, which supplies the same deployment assumption
+for the translated class.
+
+The exact generated crate compiled through the frozen normal Native producer.
+Its direct Rust integration caller matched five Java 17 rows with empty stderr
+and SHA-256 `0018f6b7a5fc235ac971b4b95f28a4778e2bbc9573e9b1584eef93eb8e24a51f`. A co-translated Java
+caller matched three more rows with SHA-256
+`2ae4d00940d7369c7de205fd66c9a8bbba740664611a7a5bdb1bf037677aea4f`. Focused execution covers
+aliasing, wraparound and 1,024 concurrent fetch-add operations, with
+existing owned generic reads preserved. HTSJDK PeekIterator and
+IterableOnceIterator replayed 11 rows through the same frozen pair.
+
+The frozen normal CLI and regular library have SHA-256 digests
+`3272cfe717e2fff72dbc77a551950facb1eceef779c3ab452a66858e3b343c2e` and
+`074c7e9c628991a465c5fe41cf9e630129526d93d1d4a31eed7a4f82f3fcae4f`.

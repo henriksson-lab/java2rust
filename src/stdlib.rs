@@ -14991,9 +14991,9 @@ impl std::fmt::Display for AtomicInteger {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AtomicLong {
-    value: std::cell::Cell<i64>,
+    value: std::sync::Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl AtomicLong {
@@ -15007,46 +15007,40 @@ impl AtomicLong {
 
     pub fn new(value: i64) -> AtomicLong {
         AtomicLong {
-            value: std::cell::Cell::new(value),
+            value: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(value)),
         }
     }
 
     pub fn get(&self) -> i64 {
-        self.value.get()
+        self.value.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn set(&self, value: i64) {
-        self.value.set(value);
+        self.value.store(value, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn increment_and_get(&self) -> i64 {
-        let value = self.value.get().wrapping_add(1);
-        self.value.set(value);
-        value
+        self.add_and_get(1)
     }
 
     pub fn add_and_get(&self, delta: i64) -> i64 {
-        let value = self.value.get().wrapping_add(delta);
-        self.value.set(value);
-        value
+        self.value.fetch_add(delta, std::sync::atomic::Ordering::SeqCst).wrapping_add(delta)
     }
 
     pub fn get_and_increment(&self) -> i64 {
-        let value = self.value.get();
-        self.value.set(value.wrapping_add(1));
-        value
+        self.value.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     }
 }
 
-impl Clone for AtomicLong {
-    fn clone(&self) -> Self {
-        AtomicLong::new(self.value.get())
+impl JavaReferenceIdentity for AtomicLong {
+    fn java_reference_identity(&self) -> *const () {
+        std::sync::Arc::as_ptr(&self.value).cast()
     }
 }
 
 impl PartialEq for AtomicLong {
     fn eq(&self, other: &Self) -> bool {
-        self.value.get() == other.value.get()
+        std::sync::Arc::ptr_eq(&self.value, &other.value)
     }
 }
 
@@ -15054,13 +15048,13 @@ impl Eq for AtomicLong {}
 
 impl std::hash::Hash for AtomicLong {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.value.get(), state);
+        std::hash::Hash::hash(&self.java_reference_identity(), state);
     }
 }
 
 impl std::fmt::Display for AtomicLong {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.value.get())
+        write!(f, "{}", self.get())
     }
 }
 

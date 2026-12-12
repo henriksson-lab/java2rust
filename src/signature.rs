@@ -3008,6 +3008,7 @@ fn solve_signature_round_with_protocol_items(
         string_constructor_presence::seed_method_exception_messages(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
         retained_object_constructor_presence::seed(support_program, facts, prepared, &mut constraints);
+        retained_object_constructor_presence::seed_unbounded_owner_formals(support_program, prepared, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
         string_constructor_presence::seed(support_program, facts, prepared, &mut constraints);
         seed_iterator_bulk_action_presence(support_program, facts, prepared, &mut constraints);
