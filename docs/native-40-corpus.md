@@ -923,3 +923,47 @@ body and the same missing `Clone` error for `Box<dyn Any>`. The
 and moved field errors with byte-identical source-owner Rust from both
 producers. The nullable Supplier, retained callback, and generic Clone
 preservation checks passed on the authenticated compiler pair.
+
+## Jahmm LogNormalDistribution
+
+The authenticated Native baseline compiled this exact three-file closure
+without a translator change. The independent census found 39 explicit
+declarations and no javac-derived members. The original source includes
+LogNormalDistribution and the same pinned GaussianDistribution and
+RandomDistribution files audited in packet 21.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `LogNormalDistribution` | Compiled source owner implements the original distribution interface. |
+| `mean`, `variance`, `standardDeviation`, `logTerm` | Four original double fields. The constructor computes the deviation and reads the Gaussian class's initialized log constant when computing the log term. |
+| `SQRT2PI` | Source class initialization computes and stores the original square root before constructing the generator. |
+| `randomGenerator` | Own class-static stock Random allocation, independent of the Gaussian source class's generator. |
+| `LogNormalDistribution()`, `LogNormalDistribution(double,double)` | Delegating and parameterized constructors keep the default parameters, ordered calculations, and checked exception for nonpositive variance. |
+| `mean()`, `variance()` | Executable reads of the stored log-domain parameters. |
+| `arithmeticMean()`, `arithmeticVariance()` | Original exponential formulas and arithmetic order. |
+| `generate()` | Draws a Gaussian from this class's generator, scales and shifts the value, and exponentiates it. |
+| `logProbability(double)`, `probability(double)` | Original checked argument paths and original density formulas. The signed-zero, negative, positive-infinite and NaN observations match. |
+| `serialVersionUID` | Original private long constant. |
+
+The companion owners keep the declaration dispositions from packet 21.
+The current emitted Gaussian owner includes both constructors, all five
+methods, the five instance fields, its Random reference, the two ordered
+static assignments and their initializer, and the original long constant.
+The interface retains its three dispatch methods and Serializable marker
+ancestry. The packet exercises distribution methods, with Java object
+serialization outside these call paths.
+
+The CLI and regular library are the same authenticated pair used for
+HTSJDK ValidationUtils. Both observers matched two independent Java 17
+executions byte for byte with empty stderr.
+
+| Observation | Matching rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| Direct | 17 | `2d85c3962b38f3063358437e3f428a06d24923bab2c315030bd6c41c758b03c9` |
+| Seeded | 8 | `4e9091c4f205286e42430af90d3d07d002c025220e3381def4fd212b9dcbdd52` |
+
+The direct observer compares the default draw's finite-positive property.
+The seeded observer interleaves draws from the two source classes, checks
+Gaussian-derived values at the oracle's scaled precision, checks uniform
+draws by their raw bits, and reseeds one instance. The guarded same-crate
+observer uses the generated accessors for the existing Native handles.
