@@ -18,6 +18,8 @@ mod reference_return_nullability;
 mod throwable_constructor_nullability;
 #[path = "signature_retained_supplier_presence.rs"]
 mod retained_supplier_presence;
+#[path = "signature_retained_object_constructor_presence.rs"]
+mod retained_object_constructor_presence;
 #[path = "signature_string_constructor_presence.rs"]
 mod string_constructor_presence;
 #[cfg(test)]
@@ -3005,6 +3007,7 @@ fn solve_signature_round_with_protocol_items(
         seed_native_coder_supplier_result_presence(support_program, facts, prepared, &mut constraints);
         string_constructor_presence::seed_method_exception_messages(support_program, facts, prepared, &mut constraints);
         retained_supplier_presence::seed(support_program, facts, prepared, representations, &mut constraints);
+        retained_object_constructor_presence::seed(support_program, facts, prepared, &mut constraints);
         seed_retained_iterator_parameter_presence(support_program, facts, prepared, &mut constraints);
         string_constructor_presence::seed(support_program, facts, prepared, &mut constraints);
         seed_iterator_bulk_action_presence(support_program, facts, prepared, &mut constraints);

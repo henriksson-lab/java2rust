@@ -1090,3 +1090,42 @@ The unseeded draw is checked for its nonnegative result in the ordinary
 parameter case. The Native observer matched 17 Java 17 rows with empty
 stderr at
 `fb53f63c1022778587b1617def1087e069314ecbc1d9fde509498c4889e84e6b`.
+
+## JTS ItemBoundable
+
+The packet contains two files, eight original declarations, and no
+javac-derived member. The exact predecessor compiled with a public
+constructor that required both Object arguments to be present. The
+co-translated Java caller supplied enough null evidence to make its
+separate constructor build nullable. The authenticated signature rule
+now retains each original nullable parameter in the standalone closure.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Boundable` | Compiled source interface with owning receiver adapters for known implementations. |
+| Interface `getBounds()` | Checked Native callers receive the compiled implementation's nullable Object reference through virtual dispatch. |
+| `ItemBoundable` | Compiled source owner implementing Boundable and carrying the original Serializable marker ancestry. |
+| `bounds` | Retains the nullable original bounds reference. |
+| `item` | Retains the independently nullable original item reference. |
+| `ItemBoundable(Object,Object)` | Moves each nullable argument into its original field. |
+| `getBounds()`, `getItem()` | Return the selected field's reference. Changes through another alias remain visible. |
+
+A Native caller can provide a retained Object header or a modeled
+linked reference through the published erased carrier. Getter
+reference copying uses those existing representations. An external
+payload needs that retention contract before it can enter this Java
+reference boundary.
+
+The direct caller and translated Java caller matched all five Java 17
+rows, including independent null arguments, aliasing through the
+interface, mutation, and equal String contents with distinct
+identities. Both observations had empty stderr and stdout SHA-256
+`0f48a9ea5b6a585b9392884cd891313d42df08c374cd934cf75b78c987f6b287`.
+Eleven JTS ObjectCounter replay rows also matched.
+
+The CLI and regular library have SHA-256 digests
+`9bcc1f742e3dcc7fb23268a859093a42dac2513930a6435950ea8fea2bfbc35a` and
+`294d2601cd42ef643aff371e8d073d8c8ecfbe9eb1441cee31cd91e2e2b1398d`.
+The focused checks also verify independent null ingress in a constructor
+compiled without a Java caller, and preserve the existing published
+parent view's identity and shared state.
