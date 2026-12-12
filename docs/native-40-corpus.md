@@ -1060,3 +1060,33 @@ Java 17 output byte for byte with empty stderr.
 | --- | ---: | --- |
 | Direct | 16 | `61d8261ee07cf3a0b92ca85a635c2ac6dd3755bb300426c83e469df25cf643b7` |
 | Co-translated caller | 20 | `4c090f294285d7424cd29c2244bc0578cae581a16b8fae92e60b5f3c8ceb65cc` |
+
+## Jahmm PoissonDistribution
+
+The exact two-file closure contains 19 original declarations and no
+javac-derived member. The authenticated Native baseline compiled with
+the same CLI and regular library used for JTS PriorityQueue.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `PoissonDistribution` | Compiled source owner implements the original discrete distribution interface. |
+| `mean` | Stores the original double passed to the constructor. |
+| `logFactTable` | One class-static, checked double array initializes the original 30 entries. |
+| `C0`, `C1`, `C3`, `C5`, `C7` | Original double coefficients used in the Stirling expression. |
+| `PoissonDistribution(double)` | Checks the original nonpositive condition and retains the original mean. |
+| `mean()` | Executable read of the original parameter. |
+| `generate()` | Multiplies draws from the existing Native Math random holder until the original cutoff, then returns the adjusted Java integer count. |
+| `logProbability(int)` | Executes the original log-domain formula and propagates the checked argument exception from the factorial helper. |
+| `probability(int)` | Exponentiates the checked result in source order. |
+| `logFactorial(int)` | Uses the original table length to select the lookup or Stirling calculation. Negative indices keep the original checked failure. |
+| `serialVersionUID` | Original private long constant. |
+| `DiscreteDistribution` | Compiled interface with the original Serializable marker ancestry. |
+| Interface `generate()`, `logProbability(int)`, `probability(int)` | Dispatch through the compiled Poisson implementation. |
+
+The observer covers ordinary masses and log masses, the original
+table-to-Stirling boundary, the tail and recurrence, NaN propagation,
+both zero signs in invalid construction, and negative observations.
+The unseeded draw is checked for its nonnegative result in the ordinary
+parameter case. The Native observer matched 17 Java 17 rows with empty
+stderr at
+`fb53f63c1022778587b1617def1087e069314ecbc1d9fde509498c4889e84e6b`.
