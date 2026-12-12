@@ -188,7 +188,8 @@ pub(super) fn capture(
                     Member::Field(field)
                         if crate::native_checked_hash_map_field::declaration_candidate(owner, field)
                             && (matches!(&field.ty, JavaType::Named { args, .. } if args.len() == 2)
-                                || crate::native_checked_hash_map_field::private_raw_map(field)) =>
+                                || crate::native_checked_hash_map_field::private_raw_map(field))
+                        || static_object_comparator_declaration(field) =>
                     {
                         add(MemberTypePosition::Field, unit.field(field));
                     }
@@ -272,6 +273,15 @@ pub(super) fn capture(
         }
     }
     Ok(Some(result))
+}
+
+fn static_object_comparator_declaration(field: &crate::java_ir::FieldDecl) -> bool {
+    field.modifiers.contains(&crate::java_ir::Modifier::Static)
+        && field.modifiers.contains(&crate::java_ir::Modifier::Final)
+        && matches!(&field.ty, JavaType::Named { name, args }
+            if matches!(name.as_str(), "Comparator" | "java.util.Comparator")
+                && matches!(args.as_slice(), [JavaType::Named { name, args }]
+                    if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty()))
 }
 
 // Match the complete root structure before exposing any CLASS child. Changed
@@ -518,6 +528,31 @@ impl PreparedMemberTypeTransportScope<'_> {
         current: &JavaType,
     ) -> Option<&OriginalJavaTypeSelection> {
         self.current_member_row(owner, member, position, current).map(|row| &row.graph)
+    }
+
+    /// Read the original declaration graph from an independently checked
+    /// replayed body image. The original slot remains the authority even if
+    /// resolution canonicalized a type spelling in the current member.
+    pub(crate) fn replayed_member_declaration_graph(
+        &self,
+        replay: &PreparedConstructorBodyScope<'_>,
+        owner: &TypeDecl,
+        member: &Member,
+        position: MemberTypePosition,
+    ) -> Option<&OriginalJavaTypeSelection> {
+        if !replay.contains_current_type(owner)
+            || !owner.members.iter().any(|candidate| candidate == member)
+        {
+            return None;
+        }
+        let owner_id = owner.source_names.as_ref()?.original_declaration.as_ref()?;
+        let id = member_id(member)?;
+        let original_owners = owners(self.input);
+        let original_owner = original_owners.into_iter().find(|candidate| {
+            candidate.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(owner_id)
+        })?;
+        let original = original_owner.members.iter().find(|candidate| member_id(candidate) == Some(id))?;
+        self.member_declaration_graph(original_owner, original, position, slot(original, position)?)
     }
 
     fn current_member_row(

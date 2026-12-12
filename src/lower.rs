@@ -1658,6 +1658,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let uses_retained_collections =
         signatures.uses_retained_native_collection_storage(facts) || uses_array_list_view
             || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeListView)
+            || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCollectionView)
             || facade_support.requires_native_retained_runtime;
     let mut support_file = RustFile { items: std::mem::take(&mut facade_support.items) };
     runtime_needs.extend(&runtime_frame.collect(&support_file));
@@ -1924,6 +1925,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_hash_map.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCollectionsArrayAdd) {
+        file.items.push(RustItem::Raw(include_str!("java_collections_array_add.rs").into()));
+    }
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCollectionView) {
+        file.items.push(RustItem::Raw(include_str!("java_collection_view.rs").into()));
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeCheckedTreeMap) {
         file.items.push(RustItem::Raw(include_str!("java_checked_tree_map.rs").into()));
@@ -3134,6 +3141,9 @@ fn collect_source_object_to_string_fallback_items(
 }
 
 fn source_object_display_string_expr(ty: &TypeDecl, ctx: LowerCtx) -> RustExpr {
+    if checked_hash_map::display_body(ty, "self", ctx).is_some() {
+        return display_string_write_expr("self.to_string()", true, false);
+    }
     let runtime_builder = crate::runtime_support::FragmentBuilder::new(ctx.runtime_frame);
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
@@ -3326,13 +3336,15 @@ fn source_object_to_string_contract<'a>(
 }
 
 fn source_object_display_impl_target(ty: &TypeDecl, ctx: LowerCtx) -> String {
-    let Some((owner, method, _)) =
+    let clone_bounds = if let Some((owner, method, _)) =
         source_object_to_string_contract(ty, ctx.support_local_type_program)
-    else {
+    {
+        source_object_protocol_method_bounds(ty, owner, method, ctx).unwrap_or_default()
+    } else if let Some((_, bound)) = checked_hash_map::display_body(ty, "self", ctx) {
+        vec![bound]
+    } else {
         return source_object_fallback_impl_target(ty, ctx);
     };
-    let clone_bounds =
-        source_object_protocol_method_bounds(ty, owner, method, ctx).unwrap_or_default();
     if clone_bounds.is_empty() {
         return source_object_fallback_impl_target(ty, ctx);
     }
@@ -4483,6 +4495,11 @@ fn lower_type_with_emission(
         "type_nested",
         &ty.name,
     );
+    if let Some(item) = collection_view::abstract_callback_item(ty, ctx) {
+        file.items.push(item);
+        file.items.extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
+        return;
+    }
 
     if let Some(item) = source_native_appendable_impl_item(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
@@ -4844,7 +4861,15 @@ fn lower_type_with_emission(
             .iter()
             .any(|function| function.name == "to_string")
         {
-            functions.push(source_object_to_string_fallback_function());
+            let mut display = source_object_to_string_fallback_function();
+            if let Some((body, bound)) = checked_hash_map::display_body(ty, "self", ctx) {
+                display.return_type = Some(crate::exception_lowering::exception_result_type(
+                    RustType::Named("JavaLogicalString".into()),
+                ));
+                display.where_bounds.push(bound);
+                display.body = vec![RustStmt::Return(Some(RustExpr::raw_leaf(body)))];
+            }
+            functions.push(display);
         }
     }
     static_functions.extend(static_storage_accessor_functions_for_type(ty, ctx));
@@ -4982,6 +5007,9 @@ fn lower_type_with_emission(
     }
     file.items
         .extend(source_supertype_conversion_impls_for_type(ty, ctx));
+    if let Some(item) = checked_hash_map::erased_key_stock_members(ty, ctx) {
+        file.items.push(item);
+    }
     let throwable_text = protocol_callables.as_ref().map(|inventory|
         source_throwable_virtual_text::emit(ty, ctx, inventory)
     ).transpose();
@@ -6004,6 +6032,12 @@ fn source_java_display_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>, runt
             format!("({call}).into_java_erased_display_result()"),
             bounds,
         )
+    } else if let Some((body, bound)) = checked_hash_map::display_body(
+        ty, if placement.interior_mutable() && placement.shared() {
+            if placement.sync() { "self.lock().expect(\"Java shared object mutex poisoned\")" } else { "self.borrow()" }
+        } else { "self" }, ctx,
+    ) {
+        (body, vec![bound])
     } else if let Some(body) = source_charset_text_protocol_body(ty, ctx) {
         (body, vec![])
     } else if let Some(body) = source_throwable_display::protocol_body(ty, ctx) {
@@ -21289,7 +21323,7 @@ fn method_body_calls_mutable_current_receiver_method(
 }
 
 fn rust_type_is_callback_param(ty: &RustType) -> bool {
-    if let RustType::Ref { inner, .. } = ty {
+    if let RustType::Ref { inner, .. } | RustType::Option(inner) = ty {
         return rust_type_is_callback_param(inner);
     }
     matches!(
@@ -32388,6 +32422,9 @@ fn lower_return_stmt_with_refinements(
             wrap_returns_in_ok,
         );
     }
+    if let Some(value) = expr.and_then(|expr| checked_hash_map::lower_source_map_return(expr, env, ctx, refinements)) {
+        return return_stmt(Some(value), wrap_returns_in_ok);
+    }
     let declared_return_shape = ctx
         .current_method_decl
         .map(|method| method.return_type.clone())
@@ -37758,6 +37795,12 @@ fn lower_planned_call_expr_stmt(
     if let Some(value) = reference_array_sort::lower(expr, env, ctx) {
         return Some(expr_stmt(value));
     }
+    if let Some(value) = collections_add_all::lower(expr, env, ctx) {
+        return Some(expr_stmt(value));
+    }
+    if let Some((value, _)) = collection_view::lower(expr, env, ctx, &ExprRefinements::default()) {
+        return Some(expr_stmt(value));
+    }
     if let Some((value, _)) = checked_hash_map::lower(expr, env, ctx, &ExprRefinements::default()) {
         return Some(expr_stmt(value));
     }
@@ -39955,6 +39998,44 @@ fn lower_enhanced_for_stmt(
             char_element,*var_type==JavaType::Primitive(PrimitiveType::Int),access_name,mutable,statements,label);
     }
     let array_shape = physical_call_value_shape(iterable, env, ctx);
+    if array_shape.view == ViewShape::CollectionInterface
+        && let Some(mut item) = native_collection_child_result_shape(&array_shape, 0, ctx)
+    {
+        item.ownership = OwnershipShape::Owned;
+        insert_enhanced_for_binding_shape(ctx, &mut loop_env, var_name, source_var_name, &access_name, binding, item);
+        let cursor = loop_env.fresh_local_name("__java_collection_cursor");
+        let source = lower_expr_with_refinements(iterable, env, ctx, refinements);
+        let source = if array_shape.optional_element_type().is_some() {
+            unwrap_required_java_value(source, ctx)
+        } else {
+            source
+        };
+        let invoke = |receiver, name| apply_result_value_policy_from_ctx(
+            receiver_method_call_projection_exact(receiver, name, vec![]), ctx,
+        );
+        let mut statements = vec![
+            RustStmt::If {
+                condition: logical_not_projection(invoke(RustExpr::Var(cursor.clone()), "has_next_result")),
+                then_body: vec![RustStmt::Break(None)],
+                else_body: vec![],
+            },
+            RustStmt::Let {
+                mutable: var_is_assigned,
+                name: access_name,
+                ty: None,
+                value: Some(invoke(RustExpr::Var(cursor.clone()), "next_result")),
+            },
+        ];
+        statements.extend(lower_block_with_refinements(body, &mut loop_env, wrap_returns_in_ok, ctx, refinements));
+        return expr_stmt(RustExpr::Block {
+            stmts: vec![
+                RustStmt::Let { mutable: true, name: cursor, ty: None,
+                    value: Some(invoke(source, "iterator_result")) },
+                RustStmt::Loop { label: label.map(str::to_owned), body: statements },
+            ],
+            tail: None,
+        });
+    }
     let array_ty = array_shape
         .optional_element_type()
         .unwrap_or_else(|| array_shape.java_ty.clone());
@@ -43325,6 +43406,10 @@ mod checked_hash_map;
 mod retained_map_key_array;
 #[path = "lower_reference_array_sort.rs"]
 mod reference_array_sort;
+#[path = "lower_collections_add_all.rs"]
+mod collections_add_all;
+#[path = "lower_collection_view.rs"]
+mod collection_view;
 #[path = "lower_source_comparable.rs"]
 mod source_comparable;
 #[path = "lower_retained_iterator_field.rs"]
@@ -43348,6 +43433,10 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = collections_add_all::lower(expr, env, ctx) { return value; }
+    if let Some((value, _)) = collection_view::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = collection_view::lower_abstract_callback(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = checked_hash_map::lower_erased_factory(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_checksum_calls::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_bit_set_calls::lower(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_decimal_symbols::lower(expr, env, ctx, refinements) { return value; }
@@ -71861,6 +71950,17 @@ fn lower_functional_interface_local_call(
         })
         .collect();
     if let Some(callback_name) = inline_callback_name {
+        if source_inline_callback_has_nullable_abi(&ctx, &shape) {
+            let callback = receiver_method_call_projection_exact(
+                RustExpr::Var(callback_name.into()), "as_deref_mut", vec![],
+            );
+            let checked = source_functional_invocation_returns_result(Some(receiver), name, args, env, ctx) == Some(true);
+            return Some(crate::coercion::staged_instance_call_projection(callback, lowered_args, |callback, arguments| {
+                let callback = unwrap_required_java_value(callback, ctx);
+                let call = function_call_projection(callback, arguments);
+                if checked { apply_result_value_policy_from_ctx(call, ctx) } else { call }
+            }));
+        }
         let mut call = function_call_projection(RustExpr::Var(callback_name.clone()), lowered_args);
         if source_functional_invocation_returns_result(Some(receiver), name, args, env, ctx)
             == Some(true)
@@ -71948,6 +72048,29 @@ fn source_functional_parameter_is_inline(name: &str, ctx: LowerCtx) -> bool {
             .source_callback_plan()
             .uses_value_carrier(&key)
     })
+}
+
+fn source_inline_callback_has_nullable_abi(context: &LowerCtx<'_>, shape: &RustSlotShape) -> bool {
+    let ctx = *context;
+    shape.optional_element_type().is_some() && ctx.current_method_decl.is_some_and(|method| {
+        ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+            .is_some_and(|owner| ctx.signatures.checked_source_map_return(owner, method).is_some())
+    })
+}
+
+fn lower_nullable_inline_callback(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'_>,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    let Expr::Var(binding, _) = receiver.as_ref() else { return None; };
+    let parent = env.local_shape(binding)?;
+    if !source_functional_parameter_is_inline(binding, ctx)
+        || !source_inline_callback_has_nullable_abi(&ctx, parent)
+    {
+        return None;
+    }
+    let child = native_collection_child_result_shape(parent, 1, ctx)?;
+    Some((lower_functional_interface_local_call(Some(receiver), name, args, env, ctx)?, child))
 }
 
 fn source_functional_parameter_callback_key(
@@ -72047,19 +72170,36 @@ fn lower_source_callback_argument(
         callback_shape.ownership = OwnershipShape::Owned;
         return lower_expr_for_slot(arg, env, argument_slot(callback_shape), ctx);
     }
+    let nullable_destination = shape.optional_element_type().is_some()
+        && matches!(key, crate::usage::CallableKey::CallbackParameter { owner, .. }
+            if owner.method_identity_parts().is_some_and(|(owner, method)| {
+                find_context_type_decl_by_erased_name(ctx, owner).is_some_and(|owner|
+                    owner.members.iter().any(|member| matches!(member, Member::Method(candidate)
+                        if crate::java_signature::source_method_rust_name(candidate) == method
+                            && ctx.signatures.checked_source_map_return(owner, candidate).is_some())))
+            }));
+    if nullable_destination && crate::types::is_null_reference_expression(arg) {
+        return RustExpr::path(["None"]);
+    }
     if let Expr::Var(name, _) = arg
         && source_functional_parameter_is_inline(name, ctx)
     {
-        return force_mutable_borrow_projection(lower_expr(arg, env, ctx));
+        let value = lower_expr(arg, env, ctx);
+        if nullable_destination && env.local_shape(name).is_some_and(|shape| source_inline_callback_has_nullable_abi(&ctx, shape)) {
+            return receiver_method_call_projection_exact(value, "as_deref_mut", vec![]);
+        }
+        let value = force_mutable_borrow_projection(value);
+        return if nullable_destination { option_some_projection(value) } else { value };
     }
     let returns_result = ctx.callable_analysis.callable_returns_result(key);
-    force_mutable_borrow_projection(lower_functional_callback_with_contract(
+    let value = force_mutable_borrow_projection(lower_functional_callback_with_contract(
         arg,
         shape,
         returns_result,
         env,
         ctx,
-    ))
+    ));
+    if nullable_destination { option_some_projection(value) } else { value }
 }
 
 /// A selected Properties header already owns its runtime allocation. Its
@@ -74175,6 +74315,7 @@ fn native_enum_set_factory_value_shape(
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
     if let Some(actual) = array_list_base::result_shape(expr, ctx) { return actual; }
+    if let Some(actual) = checked_hash_map::inherited_stock_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_endpoint_entry_value_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_cursor_next_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = checked_hash_map::tree_iterator_shape(expr, env, ctx) { return actual; }
@@ -100633,6 +100774,26 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(value) = checked_hash_map::lower_field_birth(expr, &slot, ctx) {
         return value;
     }
+    if let Some(value) = collections_add_all::lower_set_birth(expr, &slot, ctx) {
+        return value;
+    }
+    if let Some(target) = slot_target_shape(&slot)
+        && let Some(value) = collection_view::lower_birth(expr, env, target, ctx, refinements)
+    {
+        return value;
+    }
+    if let Some((value, actual)) = collection_view::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = collection_view::lower_abstract_callback(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = checked_hash_map::lower_erased_factory(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = lower_nullable_inline_callback(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some(value) = checked_hash_map::lower_tree_birth(expr, env, &slot, ctx, refinements) {
         return value;
     }
@@ -105739,6 +105900,7 @@ fn lower_source_constructor_expr_for_concrete_slot(
         qualifier,
         args,
         body,
+        infer_type_arguments,
         resolved,
         ..
     } = expr
@@ -105805,6 +105967,23 @@ fn lower_source_constructor_expr_for_concrete_slot(
         target.rust_name(),
         ctx.facts,
     );
+    let constructor_arg_plan = match constructor_arg_plan {
+        ArgumentLoweringPlan::Shaped(shapes)
+            if *infer_type_arguments
+                && source_ty.source_names.is_some()
+                && concrete_java_type_name(&target_java_ty)
+                    .and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+                    .is_some_and(|target| target.source_names == source_ty.source_names)
+                && source_ty.members.iter().all(|member| {
+                    !matches!(member, Member::Constructor(ctor) if !ctor.type_params.is_empty())
+                }) =>
+        {
+            ArgumentLoweringPlan::Shaped(shapes.iter().map(|shape| {
+                ctx.signatures.instantiate_source_owner_slot(&target_java_ty, shape)
+            }).collect())
+        }
+        plan => plan,
+    };
     let mut rust_args = resolved
         .as_ref()
         .and_then(|resolved| lower_resolved_constructor_varargs_args(args, env, resolved, ctx))
@@ -109544,6 +109723,10 @@ fn source_functional_callback_adapter(
     } else { None };
     let original_method = original_recipe.as_ref().zip(original_class.as_ref()).map(|(recipe, class)|
         source_producer_reference::callback_original_reference_method(&recipe.method_name, trait_name, class, sync));
+    let erased_key_method = checked_hash_map::ignored_erased_factory_key(expression, interface, target, ctx)
+        .then(|| format!(
+            "    fn __java_invoke_erased_key(&self, _key: Option<JavaErasedValue>) -> {result_type} {{ (self.__call)(None) }}"
+        ));
     let mut item = functional_adapter_item_source(
         &adapter,
         &format!("dyn std::ops::Fn({}) -> {result_type}{bounds}", types.join(", ")),
@@ -109570,6 +109753,7 @@ fn source_functional_callback_adapter(
                 })
                 .chain(std::iter::once("    fn __java_reference_identity(&self) -> *const () { JavaReferenceIdentity::java_reference_identity(&self.__call) }".to_string()))
                 .chain(original_method.into_iter())
+                .chain(erased_key_method)
                 .collect::<Vec<_>>()
                 .join("\n")
         ),
@@ -115498,6 +115682,7 @@ fn lower_native_collection_display(
         actual_shape_for_slot_expr_with_slot(expr, env, ctx.expr_shape_context(), &Slot::Value);
     let shape = current_instance_field_shape_with_env(expr, env, ctx).unwrap_or(inferred);
     let kind = crate::conversion_plan::native_collection_display_kind(&shape, ctx.facts)?;
+    let collection_view = shape.view == ViewShape::CollectionInterface;
     // A retained payload must have a known runtime, not a guessed facade.
     if shape.native_allocation.shared()
         && crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -115510,7 +115695,7 @@ fn lower_native_collection_display(
     let mut displays = Vec::new();
     for index in 0..count {
         let mut child = native_collection_child_result_shape(&shape, index, ctx)?;
-        child.ownership = if shape.native_allocation.shared() {
+        child.ownership = if shape.native_allocation.shared() || collection_view {
             OwnershipShape::Owned
         } else {
             OwnershipShape::SharedBorrow
@@ -115540,7 +115725,7 @@ fn lower_native_collection_display(
             apply_result_value_policy_from_ctx(
                 function_call_projection(
                     RustExpr::path(["JavaObjectDisplay", "java_object_display_result"]),
-                    vec![if shape.native_allocation.shared() {
+                    vec![if shape.native_allocation.shared() || collection_view {
                         force_shared_borrow_projection(value)
                     } else {
                         value
@@ -115570,7 +115755,7 @@ fn lower_native_collection_display(
     }
     let name = env.fresh_local_name("__java_display_source");
     let lowered = lower_expr_with_refinements(expr, env, ctx, refinements);
-    let lowered = if shape.native_allocation.shared() {
+    let lowered = if shape.native_allocation.shared() || collection_view {
         clone_native_allocation_reference_for_evaluation(
             materialize_current_self_handle_shared_field_receiver(expr, lowered, env, ctx),
             &shape,
@@ -115585,11 +115770,13 @@ fn lower_native_collection_display(
         name.clone()
     });
     let mut args = Vec::new();
-    let helper = if shape.native_allocation.shared() {
+    let helper = if collection_view {
+        "to_string_result_with"
+    } else if shape.native_allocation.shared() {
         args.push(if shape.optional_element_type().is_some() {
-            present
+            present.clone()
         } else {
-            force_shared_borrow_projection(present)
+            force_shared_borrow_projection(present.clone())
         });
         if kind.is_map_like() {
             "java_native_map_to_string_result"
@@ -115597,7 +115784,7 @@ fn lower_native_collection_display(
             "java_native_collection_to_string_result"
         }
     } else {
-        let borrowed_items = receiver_method_call_projection_exact(present, "iter", vec![]);
+        let borrowed_items = receiver_method_call_projection_exact(present.clone(), "iter", vec![]);
         args.push(borrowed_items);
         if kind.is_map_like() {
             "java_map_iter_display_result"
@@ -115606,7 +115793,11 @@ fn lower_native_collection_display(
         }
     };
     args.extend(displays);
-    let result = function_call_projection(RustExpr::path([helper]), args);
+    let result = if collection_view {
+        receiver_method_call_projection_exact(present, helper, args)
+    } else {
+        function_call_projection(RustExpr::path([helper]), args)
+    };
     let result = if shape.optional_element_type().is_some() {
         let absent = if null_is_text {
             function_call_projection(

@@ -93,7 +93,10 @@ pub struct SignaturePlan {
     generic_list_queries: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     generic_checked_map_keys: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     generic_checked_map_value_copies: HashMap<MethodKey, std::collections::BTreeSet<String>>,
+    checked_set_factory_keys: HashMap<MethodKey, String>,
     checked_source_map_aliases: Arc<HashMap<(MethodKey, BindingId), (BindingId, RustSlotShape)>>,
+    checked_source_map_returns: Arc<HashMap<MethodKey, (BindingId, RustSlotShape)>>,
+    abstract_collection_callbacks: Arc<HashMap<String, crate::native_hash_map_parent_layout::AbstractCollectionCallback>>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
@@ -1931,7 +1934,11 @@ pub struct SignatureConstraintState {
     field_initializer_locals: HashMap<FieldKey, Vec<LocalConstraintSet>>,
     methods: HashMap<MethodKey, MethodConstraintSet>,
     checked_map_collector_keys: HashMap<MethodKey, String>,
+    checked_set_factory_keys: HashMap<MethodKey, String>,
+    collection_factory_value_copies: HashMap<MethodKey, String>,
     checked_source_map_aliases: Arc<HashMap<(MethodKey, BindingId), (BindingId, RustSlotShape)>>,
+    checked_source_map_returns: Arc<HashMap<MethodKey, (BindingId, RustSlotShape)>>,
+    abstract_collection_callbacks: Arc<HashMap<String, crate::native_hash_map_parent_layout::AbstractCollectionCallback>>,
     constructors: HashMap<ConstructorKey, ConstructorConstraintSet>,
     fields: HashMap<FieldKey, Vec<SignatureConstraint>>,
     generic_binders: HashMap<(JavaOwnerKey, usize), Vec<SignatureConstraint>>,
@@ -3022,12 +3029,16 @@ fn solve_signature_round_with_protocol_items(
         seed_anonymous_linked_map_fields(support_program, facts, prepared, &mut constraints);
         seed_checked_tree_map_fields(support_program, facts, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
+        seed_erased_hash_map_factory_storage(support_program, facts, &mut constraints);
         seed_checked_source_map_aliases(support_program, usage, facts, prepared, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_optional_receiver_formals(support_program, facts, prepared, &mut constraints);
         seed_checked_erased_source_callback_invocations(support_program, facts, &mut constraints);
         seed_raw_list_callback_ingress(support_program, facts, prepared, &mut constraints);
         seed_retained_raw_list_results(support_program, facts, prepared, &mut constraints);
+        seed_collections_add_all_factory_storage(support_program, facts, prepared, &mut constraints);
+        seed_live_collection_formals(support_program, facts, prepared, &mut constraints);
+        seed_nullable_object_comparator_fields(support_program, facts, prepared, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
         seed_raw_comparable_operands(support_program, facts, &mut constraints);
     }
@@ -3908,6 +3919,225 @@ fn seed_retained_raw_list_results(
     }
 }
 
+fn seed_collections_add_all_factory_storage(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::native_collections_add_all::{FreshCollection, factory_storage};
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let retained = SignatureConstraint::RequiredNativeAllocation(
+        crate::storage_strategy::StoragePlacement::new(true, true, false),
+    );
+    let nullable_item = SignatureConstraint::NullableValueAtPath(vec![0]);
+    let owned = SignatureConstraint::RequiredOwnership(OwnershipShape::Owned);
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(factory) = factory_storage(owner, method, &scope, facts) else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            let Some(slots) = constraints.methods.get_mut(&key) else { continue; };
+            let Some(local) = slots.local_mut_by_binding(factory.destination) else { continue; };
+            let container = match factory.kind {
+                FreshCollection::List => retained.clone(),
+                FreshCollection::Set => SignatureConstraint::RequiredView(ViewShape::CheckedHashSet),
+            };
+            let result = [owned.clone(), nullable_item.clone(), container];
+            push_unique_signature_constraints(&mut local.constraints, &result);
+            match factory.kind {
+                FreshCollection::List => {
+                    constraints.collection_factory_value_copies.insert(key.clone(), factory.element.into());
+                }
+                FreshCollection::Set => {
+                    constraints.checked_set_factory_keys.insert(key.clone(), factory.element.into());
+                }
+            }
+            for requirement in result {
+                add_method_return_constraint(constraints, &key, requirement);
+            }
+            for requirement in [
+                owned.clone(),
+                retained.clone(),
+                nullable_item.clone(),
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            ] {
+                add_method_param_constraint(constraints, &key, &factory.array.name, requirement);
+            }
+        }
+    }
+}
+
+fn seed_nullable_object_comparator_fields(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use crate::original_string_type_binding::MemberTypePosition;
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let Some(types) = prepared.member_type_transport_scope(prepared.namespace()) else { return; };
+    if !["java.lang.Object", "java.util.Comparator"].into_iter()
+        .all(|owner| crate::native_operation_backend::default_owner(owner, facts))
+        || !crate::native_operation_backend::default_member("java.util.Comparator", "compare", 2, &[], facts)
+    {
+        return;
+    }
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Field(field) = member else { continue; };
+            if !field.modifiers.contains(&Modifier::Static) || !field.modifiers.contains(&Modifier::Final) {
+                continue;
+            }
+            let Some(OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                arguments, .. }) = types.replayed_member_declaration_graph(&scope, owner, member, MemberTypePosition::Field)
+            else { continue; };
+            if binary_name != "java.util.Comparator" || module != "java.base"
+                || !matches!(arguments.as_slice(), [OriginalJavaTypeSelection::Declared { binary_name, module,
+                    origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments }]
+                    if binary_name == "java.lang.Object" && module == "java.base" && arguments.is_empty())
+            {
+                continue;
+            }
+            let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field)) else { continue; };
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::NullableValueAtPath(vec![0]),
+                SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![0]),
+            ]);
+        }
+    }
+}
+
+fn seed_live_collection_formals(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    const COLLECTION: &str = "java.util.Collection";
+    const ITERATOR: &str = "java.util.Iterator";
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use crate::original_string_type_binding::MemberTypePosition;
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let Some(types) = prepared.member_type_transport_scope(prepared.namespace()) else { return; };
+    let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            for (index, formal) in method.params.iter().enumerate() {
+                let Some(OriginalJavaTypeSelection::Declared { binary_name, module,
+                    origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments
+                }) = types.replayed_member_declaration_graph(&scope, owner, member, MemberTypePosition::MethodParameter(index))
+                else { continue; };
+                let [element] = arguments.as_slice() else { continue; };
+                if module != "java.base" || !matches!(binary_name.as_str(), COLLECTION | ITERATOR)
+                    || !crate::native_operation_backend::default_owner(&binary_name, facts)
+                {
+                    continue;
+                }
+                let mut operations = HashSet::new();
+                let mut iterated = false;
+                let mut append_string_formals = HashSet::new();
+                crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                    iterated |= matches!(stmt, Stmt::EnhancedFor { iterable: Expr::Var(name, _), .. } if name == &formal.name);
+                });
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                    let Expr::Call { receiver: Some(receiver), args, name, .. } = expr else { return; };
+                    let collection_use = matches!(receiver.as_ref(), Expr::Var(local, _) if local == &formal.name)
+                        && args.is_empty() && matches!(name.as_str(), "size" | "iterator" | "hasNext" | "next");
+                    let string_use = name == "append" && matches!(args.as_slice(), [Expr::Var(..)]);
+                    if !collection_use && !string_use { return; }
+                    let Some(selected) = scope.method_selection(owner, expr).ok().flatten() else { return; };
+                    let selected = selected.original_selection();
+                    if selected.target_module() != "java.base" || selected.target_origin() != "CLASS" {
+                        return;
+                    }
+                    if collection_use && selected.target_binary_owner() == binary_name
+                        && crate::native_operation_backend::default_member(&binary_name, name, 0, &[], facts)
+                    {
+                        operations.insert(name.clone());
+                    }
+                    if string_use && selected.target_binary_owner() == "java.lang.StringBuilder"
+                        && selected.declared_erasure_descriptor() == "(Ljava/lang/String;)Ljava/lang/StringBuilder;"
+                        && let [Expr::Var(name, _)] = args.as_slice()
+                    {
+                        append_string_formals.insert(name.clone());
+                    }
+                });
+                let reads_sole = operations.contains("size") && operations.contains("iterator");
+                let joins = iterated && native_jdk_string_return_type(&method.return_type, facts);
+                if binary_name == COLLECTION && (reads_sole || joins) {
+                    for requirement in [
+                        nullable.clone(),
+                        SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                        SignatureConstraint::RequiredView(ViewShape::CollectionInterface),
+                        SignatureConstraint::NullableValueAtPath(vec![0]),
+                    ] {
+                        add_method_param_constraint(constraints, &key, &formal.name, requirement);
+                    }
+                    if matches!(element, OriginalJavaTypeSelection::Wildcard { upper: None, lower: None }) {
+                        add_method_param_constraint(constraints, &key, &formal.name,
+                            SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![0]));
+                    }
+                    if reads_sole {
+                        let original_return = types.replayed_member_declaration_graph(
+                            &scope, owner, member, MemberTypePosition::MethodReturn,
+                        );
+                        if original_return == Some(element) {
+                            add_method_return_constraint(constraints, &key, nullable.clone());
+                        }
+                    }
+                    for formal in method.params.iter().filter(|formal| append_string_formals.contains(&formal.name)) {
+                        if native_jdk_string_return_type(&formal.ty, facts) {
+                            add_method_param_constraint(constraints, &key, &formal.name, nullable.clone());
+                        }
+                    }
+                }
+                if binary_name == ITERATOR && operations.contains("hasNext") && operations.contains("next")
+                    && let Some(OriginalJavaTypeSelection::Declared { binary_name, module,
+                        origin: OriginalSelectedTypeOrigin::Class, arguments, .. }) = types.replayed_member_declaration_graph(
+                            &scope, owner, member, MemberTypePosition::MethodReturn,
+                        )
+                    && module == "java.base" && matches!(binary_name.as_str(), COLLECTION | "java.util.List")
+                    && arguments.as_slice() == std::slice::from_ref(element)
+                {
+                    // This direct fresh List binding carries the elements read
+                    // from the original iterator all the way to the caller.
+                    let [
+                        Stmt::VarDecl { name, binding: Some(binding), initializer: Some(birth), .. },
+                        Stmt::While { .. }, Stmt::Return(Some(Expr::Var(returned, _))),
+                    ] = body.statements.as_slice() else { continue; };
+                    if name != returned
+                        || !crate::native_hash_map_parent_layout::selected_empty_list_birth(
+                            owner, birth, &scope, facts, "java.util.LinkedList",
+                        )
+                    {
+                        continue;
+                    }
+                    let item = SignatureConstraint::NullableValueAtPath(vec![0]);
+                    if let Some(local) = constraints.methods.get_mut(&key)
+                        .and_then(|slots| slots.local_mut_by_binding(binding))
+                    {
+                        push_unique_signature_constraints(&mut local.constraints, std::slice::from_ref(&item));
+                    }
+                    add_method_param_constraint(constraints, &key, &formal.name, nullable.clone());
+                    add_method_param_constraint(constraints, &key, &formal.name, item.clone());
+                    add_method_return_constraint(constraints, &key, item);
+                }
+            }
+        }
+    }
+}
+
 fn seed_checked_optional_receiver_formals(
     program: &Program,
     facts: &FactSet,
@@ -4027,12 +4257,82 @@ fn seed_checked_source_map_aliases(
 ) {
     let Some(prepared) = prepared else { return; };
     let mut aliases = HashMap::new();
+    let mut returns = HashMap::new();
+    let mut callbacks = HashMap::new();
+    let scope = prepared.constructor_body_scope(program).ok().flatten();
+    let member_types = prepared.member_type_transport_scope(prepared.namespace());
     for declaration in crate::original_java_authority::source_declaration_sites(program) {
         let owner = declaration.owner();
         for member in &owner.members {
             let Member::Method(method) = member else { continue; };
             let Some(method_usage) = usage.source_method_usage(owner, method) else { continue; };
             let key = MethodKey::source_method(owner, method);
+            if let Some(returned) = crate::native_hash_map_parent_layout::returned_map_alias(
+                program, owner, method, facts, prepared, method_usage,
+            ) {
+                returns.insert(key.clone(), returned);
+                if let Some(body) = &method.body {
+                    let mut iterated = HashSet::new();
+                    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                        if let Stmt::EnhancedFor { iterable: Expr::Var(name, _), .. } = stmt {
+                            iterated.insert(name.clone());
+                        }
+                    });
+                    for formal in method.params.iter().filter(|formal| {
+                        iterated.contains(&formal.name)
+                            && matches!(&formal.ty, JavaType::Named { name, args }
+                                if matches!(name.as_str(), "Collection" | "java.util.Collection") && args.len() == 1)
+                    }) {
+                        for requirement in [
+                            SignatureConstraint::RequiredView(ViewShape::CollectionInterface),
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::NullableValueAtPath(vec![0]),
+                        ] {
+                            add_method_param_constraint(constraints, &key, &formal.name, requirement);
+                        }
+                    }
+                    for formal in method.params.iter().filter(|formal| matches!(&formal.ty,
+                        JavaType::Named { name, args } if matches!(name.as_str(), "Function" | "java.util.function.Function")
+                            && args.len() == 2))
+                    {
+                        for requirement in [
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::NullableValueAtPath(vec![0]),
+                            SignatureConstraint::NullableValueAtPath(vec![1]),
+                        ] {
+                            add_method_param_constraint(constraints, &key, &formal.name, requirement);
+                        }
+                    }
+                    if let (Some(scope), Some(types)) = (&scope, &member_types) {
+                        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                            let Expr::Call { receiver: Some(receiver), .. } = expr else { return; };
+                            let Expr::Var(receiver, _) = receiver.as_ref() else { return; };
+                            let Some((index, formal)) = method.params.iter().enumerate()
+                                .find(|(_, formal)| &formal.name == receiver) else { return; };
+                            let Some(callback) = crate::native_hash_map_parent_layout::abstract_collection_callback(
+                                program, owner, expr, scope, facts,
+                            ) else { return; };
+                            let original = types.replayed_member_declaration_graph(
+                                scope, owner, member, crate::original_string_type_binding::MemberTypePosition::MethodParameter(index),
+                            );
+                            if !matches!(original, Some(crate::original_java_authority::OriginalJavaTypeSelection::Declared {
+                                binary_name, origin: crate::original_java_authority::OriginalSelectedTypeOrigin::Source,
+                                arguments, ..
+                            }) if binary_name == &callback.names.binary && arguments.len() == 2) {
+                                return;
+                            }
+                            for requirement in [
+                                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            ] {
+                                add_method_param_constraint(constraints, &key, &formal.name, requirement);
+                            }
+                            callbacks.insert(callback.names.canonical.clone(), callback);
+                        });
+                    }
+                }
+            }
             let Some(method_slots) = constraints.methods.get_mut(&key) else { continue; };
             let mut admitted_aliases = Vec::new();
             for alias in crate::native_hash_map_parent_layout::local_aliases(
@@ -4078,6 +4378,89 @@ fn seed_checked_source_map_aliases(
         }
     }
     constraints.checked_source_map_aliases = Arc::new(aliases);
+    constraints.checked_source_map_returns = Arc::new(returns);
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        let Some(callback) = owner.source_names.as_ref().and_then(|names| callbacks.get(&names.canonical))
+        else { continue; };
+        let [Member::Method(method)] = owner.members.as_slice() else { continue; };
+        let [formal] = method.params.as_slice() else { continue; };
+        let key = MethodKey::source_method(owner, method);
+        for requirement in [
+            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+        ] {
+            add_method_param_constraint(constraints, &key, &formal.name, requirement.clone());
+            add_method_return_constraint(constraints, &key, requirement);
+        }
+        debug_assert_eq!(owner.original_declaration.as_ref(), Some(&callback.owner));
+    }
+    constraints.abstract_collection_callbacks = Arc::new(callbacks);
+}
+
+fn seed_erased_hash_map_factory_storage(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    let catalog = &facts.native_hash_map_parent_layouts;
+    let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+    for declaration in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = declaration.owner();
+        if let Some(factory) = catalog.erased_factory_interface(owner, facts) {
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                let Some(crate::original_java_authority::OriginalExecutableContext::NamedCallable(id)) =
+                    crate::original_string_type_binding::named_executable_context(member) else { continue; };
+                if id != factory.method { continue; }
+                let [formal] = method.params.as_slice() else { continue; };
+                let key = MethodKey::source_method(owner, method);
+                for requirement in [nullable.clone(), SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)] {
+                    add_method_param_constraint(constraints, &key, &formal.name, requirement.clone());
+                    add_method_return_constraint(constraints, &key, requirement);
+                }
+            }
+        }
+        let Some(layout) = catalog.lookup(owner, facts) else { continue; };
+        let Some(value) = layout.erased_map_value_binder() else { continue; };
+        let value_type = |ty: &JavaType| {
+            matches!(crate::types::without_nullable(ty), JavaType::Named { name, args }
+                if name == value && args.is_empty())
+        };
+        for member in &owner.members {
+            match member {
+                Member::Constructor(ctor) if !ctor.type_params.iter().any(|name| name == value) => {
+                    let key = ConstructorKey::source_constructor(owner, ctor);
+                    for formal in ctor.params.iter().filter(|formal| value_type(&formal.ty)) {
+                        add_constructor_param_constraint(constraints, &key, &formal.name, nullable.clone());
+                    }
+                }
+                Member::Method(method) if value_type(&method.return_type)
+                    && !method.type_params.iter().any(|name| name == value) =>
+                {
+                    let Some(body) = &method.body else { continue; };
+                    let key = MethodKey::source_method(owner, method);
+                    let Some(slots) = constraints.methods.get_mut(&key) else { continue; };
+                    let mut has_factory = false;
+                    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                        let Stmt::VarDecl { binding: Some(binding), initializer: Some(init), .. } = stmt else { return; };
+                        if layout.erased_factory_call(init).is_none() { return; }
+                        has_factory = true;
+                        if let Some(local) = slots.local_mut_by_binding(binding) {
+                            retain_only_storage_nullability(&mut local.constraints, NullabilityState::MaybeNull);
+                            push_unique_signature_constraints(&mut local.constraints, &[
+                                nullable.clone(), SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            ]);
+                        }
+                    });
+                    if has_factory {
+                        add_method_return_constraint(constraints, &key, nullable.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn seed_inherited_hash_map_list_locals(
@@ -4107,6 +4490,35 @@ fn seed_inherited_hash_map_list_locals(
                     }) {
                         add_method_param_constraint(constraints, &key, &param.name,
                             SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+                    }
+                    if layout.has_erased_key() && matches!(crate::types::without_nullable(&param.ty),
+                        JavaType::Named { name, args } if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty())
+                    {
+                        for requirement in [
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::RequiredCanonicalErasedHeaderAt(Vec::new()),
+                        ] {
+                            add_method_param_constraint(constraints, &key, &param.name, requirement);
+                        }
+                    }
+                    if let Some(binder) = layout.collection_element_binder()
+                        && !method.type_params.iter().any(|name| name == binder)
+                        && matches!(crate::types::without_nullable(&param.ty),
+                            JavaType::Named { name, args }
+                                if matches!(name.as_str(), "Collection" | "java.util.Collection")
+                                    && matches!(args.as_slice(), [item]
+                                        if matches!(crate::types::generic_read_type_ref(item),
+                                            JavaType::Named { name, args } if name == binder && args.is_empty())))
+                    {
+                        for requirement in [
+                            SignatureConstraint::RequiredView(ViewShape::CollectionInterface),
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::NullableValueAtPath(vec![0]),
+                        ] {
+                            add_method_param_constraint(constraints, &key, &param.name, requirement);
+                        }
                     }
                 }
             }
@@ -16363,6 +16775,8 @@ fn build_signature_plan_from_constraints(
     let mut plan = SignaturePlan {
         source_field_constants: constraints.source_field_constants.clone(),
         checked_source_map_aliases: constraints.checked_source_map_aliases.clone(),
+        checked_source_map_returns: constraints.checked_source_map_returns.clone(),
+        abstract_collection_callbacks: constraints.abstract_collection_callbacks.clone(),
         array_root_queries:constraints.array_root_queries.clone(),
         source_interface_cursors: constraints.source_interface_cursors.clone(),
         source_self_iterators: constraints.source_self_iterators.clone(),
@@ -16571,6 +16985,13 @@ impl SignaturePlan {
             .is_some_and(|binders| binders.contains(binder))
     }
 
+    pub(crate) fn is_checked_set_factory_key(&self, owner: &TypeDecl, method: &MethodDecl, binder: &str) -> bool {
+        self.checked_set_factory_keys.get(&MethodKey::source_method(owner, method))
+            .is_some_and(|key| key == binder)
+            && self.method_signature(owner, method).and_then(|signature| signature.return_shape())
+                .is_some_and(|shape| shape.view == ViewShape::CheckedHashSet)
+    }
+
     pub(crate) fn requires_generic_checked_map_value_copy(
         &self, owner: &TypeDecl, method: &MethodDecl, binder: &str,
     ) -> bool {
@@ -16641,12 +17062,29 @@ fn checked_map_query_binders(
     let collect = |expr: &Expr, env: &ShapeEnv| -> Option<()> {
         let facts = context.facts()?;
         if let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts)
-            && matches!(layout.stock_virtual_operation(expr),
-                Some(crate::native_hash_map_parent_layout::StockVirtualOperation::Get
-                    | crate::native_hash_map_parent_layout::StockVirtualOperation::Put))
-            && let Some(key) = layout.key_binder()
+            && layout.erased_factory_call(expr).is_some()
+            && let Some(key) = layout.original_key_binder()
         {
-            keys.borrow_mut().insert(key.to_owned());
+            values.borrow_mut().insert(key.to_owned());
+            return Some(());
+        }
+        if let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts)
+            && let Some(operation) = layout.stock_virtual_operation(expr)
+        {
+            use crate::native_hash_map_parent_layout::StockVirtualOperation;
+            if operation != StockVirtualOperation::Size && let Some(key) = layout.key_binder() {
+                keys.borrow_mut().insert(key.to_owned());
+            }
+            if matches!(operation, StockVirtualOperation::Get | StockVirtualOperation::Put)
+                && let Some(value) = layout.erased_map_value_binder()
+            {
+                values.borrow_mut().insert(value.to_owned());
+            }
+            if operation == StockVirtualOperation::Put
+                && let Some(value) = layout.collection_element_binder()
+            {
+                values.borrow_mut().insert(value.to_owned());
+            }
             return Some(());
         }
         let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
@@ -16729,7 +17167,7 @@ fn publish_generic_query_requirements(
     let mut checked_keys = HashMap::new();
     let mut checked_values = HashMap::new();
     for (key, &(owner, method)) in &declarations {
-        let (mut binders, values) = if has_checked_fields {
+        let (mut binders, mut values) = if has_checked_fields {
             let lexical_outer = owner.compiler_anonymous_origin.as_ref().and_then(|origin| {
                 let outer = *owners.get(facts.captures.outer_this_type_for_type(&owner.name)?)?;
                 origin.matches_retained_enclosing_type(outer).then_some(outer)
@@ -16745,11 +17183,14 @@ fn publish_generic_query_requirements(
             retained_checked_map_key_binder(child, owner, plan, facts).map(str::to_owned)
         }));
         binders.extend(constraints.checked_map_collector_keys.get(key).cloned());
+        binders.extend(constraints.checked_set_factory_keys.get(key).cloned());
+        values.extend(constraints.collection_factory_value_copies.get(key).cloned());
         if !binders.is_empty() { checked_keys.insert(key.clone(), binders); }
         if !values.is_empty() { checked_values.insert(key.clone(), values); }
     }
     plan.generic_checked_map_keys = checked_keys;
     plan.generic_checked_map_value_copies = checked_values;
+    plan.checked_set_factory_keys = constraints.checked_set_factory_keys.clone();
     if plan.generic_list_queries.is_empty() && plan.generic_checked_map_keys.is_empty()
         && plan.generic_checked_map_value_copies.is_empty()
     {
@@ -18969,6 +19410,21 @@ impl SignaturePlan {
             .map(|(original, _)| original)
     }
 
+    pub(crate) fn checked_source_map_return(
+        &self, owner: &TypeDecl, method: &MethodDecl,
+    ) -> Option<(&BindingId, &RustSlotShape)> {
+        self.checked_source_map_returns.get(&MethodKey::source_method(owner, method))
+            .map(|(binding, shape)| (binding, shape))
+    }
+
+    pub(crate) fn abstract_collection_callback(
+        &self, owner: &TypeDecl,
+    ) -> Option<&crate::native_hash_map_parent_layout::AbstractCollectionCallback> {
+        let names = owner.source_names.as_ref()?;
+        self.abstract_collection_callbacks.get(&names.canonical)
+            .filter(|callback| owner.original_declaration.as_ref() == Some(&callback.owner))
+    }
+
     pub fn required_declared_field_shape(&self, ty: &TypeDecl, field: &FieldDecl) -> RustSlotShape {
         let key = FieldKey::source_field(ty, field);
         let node = SignatureDependencyNode::Field { field: key.clone() };
@@ -19801,6 +20257,9 @@ fn collect_type_signatures(
                         })
                         .collect(),
                     {
+                        if let Some((_, shape)) = constraints.checked_source_map_returns.get(&method_key) {
+                            Some(shape.clone())
+                        } else {
                         let constraints = method_constraints
                             .map(|constraints| constraints.return_constraints.clone())
                             .unwrap_or_default();
@@ -19818,6 +20277,7 @@ fn collect_type_signatures(
                             shape.retain_nominal_java_type(nominal);
                         }
                         shape
+                        }
                     },
                     effective_method
                         .body
@@ -23055,12 +23515,14 @@ pub fn signature_constraint_provenance(
             | ViewShape::NativeCharsetReference(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::CheckedHashMap
+            | ViewShape::CheckedHashSet
             | ViewShape::CheckedTreeMap
             | ViewShape::CheckedTreeCollection
             | ViewShape::CheckedTreeIterator
             | ViewShape::CheckedTreeComparator(_)
             | ViewShape::CheckedLinkedMapEntry
             | ViewShape::ListInterface
+            | ViewShape::CollectionInterface
             | ViewShape::CheckedCollectionQuery
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
         ) => SignatureConstraintProvenance::NativeViewRequirement,
@@ -46254,6 +46716,7 @@ fn constrained_return_shape_before_stored_view(
 fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
     if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::IteratorBulkConsumer(_)
         |ViewShape::SourceSpliteratorWrite(_)|ViewShape::NativeCharsetReference(_)|ViewShape::CheckedHashMap
+        |ViewShape::CheckedHashSet|ViewShape::CollectionInterface
         |ViewShape::CheckedTreeMap|ViewShape::CheckedTreeCollection|ViewShape::CheckedTreeIterator|ViewShape::CheckedTreeComparator(_)|ViewShape::CheckedLinkedMapEntry) {
         apply_required_view(shape,ViewShape::Native);
     }

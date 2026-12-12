@@ -1557,3 +1557,74 @@ raw ArrayList pattern.
 The normal CLI and regular library have SHA-256 digests
 `e61db95f61cbaf60f8734463e05a96cac4fe2c2cee92041440856bf9ae0d6287` and
 `ab0535683471b146dbf58ccaa152e60a4bf7b316ce8eeddbdcb632e41207756a`.
+
+## HTSJDK CollectionUtil
+
+The pinned file contains 23 explicit declarations and three analyzed
+implicit constructors. The frozen predecessor emitted Rust with 19
+compile errors. A guarded rewrite experiment matched the Java 17
+observations after the collection allocations, map subobjects and
+callback bridges carried their original reference domains.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `CollectionUtil` | Compiled source utility class. |
+| Implicit `CollectionUtil()` | Lowered stock Object default construction. |
+| `OBJECT_TOSTRING_COMPARATOR` | Checked comparator over nullable canonical Object references, with original virtual stringification and String comparison order. |
+| `makeList(T...)` | Fresh ArrayList retaining the nullable element references from the original argument array. |
+| `makeSet(T...)` | Fresh checked HashSet with Java hashing, equality and nullable element references. |
+| `makeCollection(Iterator<T>)` | Checked cursor traversal into a fresh LinkedList, preserving nulls and element identity. |
+| `join(Collection<?>, String)` | Live collection cursor and original StringBuilder length test, with checked Object text. |
+| `getSoleElement(Collection<T>)` | Checked size and iterator calls, nullable result and the original format argument order. |
+| `partition(Collection<V>, Partitioner<V,K>)` | Checked call to a retained Native provider, followed by insertion in the original MultiMap. |
+| `partition(Collection<V>, Function<? super V,? extends K>)` | Checked nullable Function invocation and retained MultiMap projection. |
+| `MultiMap<K,V>` | Compiled source owner with a checked original HashMap subobject. |
+| Implicit `MultiMap()` | Constructs the stock checked HashMap subobject. |
+| `MultiMap.append(K,V)` | Creates an absent bucket and appends the original nullable element. |
+| `MultiMap.appendAll(K,Collection<? extends V>)` | One checked virtual bulk-add call on the original bucket. Stock LinkedList retains its source-array-before-write order. |
+| `MultiMap.initializeKeyIfUninitialized(K)` | Checked presence query and insertion of a new LinkedList on a miss. |
+| `Partitioner<V,K>` | Abstract source contract with an owning Native provider projection. |
+| Implicit `Partitioner()` | Abstract base initialization has no instance data or effect beyond stock Object construction. |
+| `Partitioner.getPartition(V)` | Checked virtual provider operation over nullable reference input and result. |
+| `DefaultingMap<K,V>` | Compiled source owner with checked HashMap storage and erased Object keys. |
+| `DefaultingMap.defaultGenerator` | Retains the nullable original Factory reference. |
+| `DefaultingMap.injectValueOnDefault` | Preserves the constructor's Boolean injection mode. |
+| `DefaultingMap(V)` | Runs the original delegated constructor with a constant nullable result. |
+| `DefaultingMap(Factory<V,K>,boolean)` | Initializes the stock map and retains the original provider and injection mode. |
+| `DefaultingMap.get(Object)` | Checks presence, invokes the factory on a miss, optionally injects the result and dispatches a hit to stock superclass storage. |
+| `DefaultingMap.Factory<V,K>` | Compiled interface with the checked erased-input bridge and owning reference forwarding. |
+| `Factory.make(K)` | Uses the concrete provider's key check with nullable input and result. |
+
+The varargs insertion loop reads each array slot just before its insert.
+The live HashSet regression mutates the next slot from a key hash callback.
+The checked cursor path retains partition elements and bucket aliases.
+The observer also verifies comparator null-check order, default-value
+identity, present-null suppression and checked rejection of a wrong key
+by a concrete String factory bridge.
+The constructor resolver retains the original nested Factory declaration
+for diamond inference, including when a compiled caller declares another
+class with the same simple name.
+
+The Native provider projection takes an original compiled Native operation
+and an owning reference. Executing a new Partitioner or Factory supplied
+only as arbitrary Java bytecode after translation requires its executable
+body. Include that implementation in the Native build or supply a Native
+provider with the same checked operation contract.
+
+Both Java 17 runs matched the normal Native output byte for byte with
+empty stderr. The exact observer produced 16 rows, SHA-256
+`19c8ec8e2938de9cd49adb3847b676a4f315f6087c2fc8e34d22d91eebdab987`. The regular CLI and library have SHA-256 digests
+`565d482f965af335f11e71508a92b5a08dad6fdf40eb16aa99b924ab2a387bc8` and
+`e4ba7dd07cdbee3e686447a673ccd4f521cd8982beda876e14a142707e6075eb`.
+
+The co-translated Java provider observer matched 2 rows,
+SHA-256 `937950ddf2fe62620939e4227a70416b1f51a87ded7e7dd10b2523992280c8c6`, through both the closed Partitioner
+hierarchy and the Factory constructor's typed interface bridge.
+
+The earlier packet replays also matched their Java 17 oracles.
+
+- `jts-object-counter` matched 11 rows.
+- `htsjdk-validation-utils` matched 26 rows.
+- `htsjdk-resource-limited-map` matched 20 rows.
+- `htsjdk-list-map` matched 5 rows.
+- `picard-graph-components` matched 7 rows.

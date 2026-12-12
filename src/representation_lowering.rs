@@ -3094,6 +3094,18 @@ fn source_hierarchy_specialized_type_param_forwarded_arg(
     let downcast = format!(
         "(Box::new({value}) as Box<dyn std::any::Any>).downcast::<{storage_ty}>().expect(\"invalid Java generic hierarchy argument\")"
     );
+    if let RustType::Option(stored) = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+        &storage_shape, facts, representations,
+    )
+        && let RustType::Option(target) = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            payload_shape, facts, representations,
+        )
+        && let RustType::Ref { mutable, inner, .. } = target.as_ref()
+        && inner == &stored
+    {
+        let view = if *mutable { "as_mut" } else { "as_ref" };
+        return Some(format!("{downcast}.{view}().{view}()"));
+    }
     Some(match payload_shape.ownership {
         OwnershipShape::Owned | OwnershipShape::CopyValue => format!("*{downcast}"),
         OwnershipShape::SharedBorrow => format!("&*{downcast}"),
@@ -7287,6 +7299,17 @@ pub(crate) fn source_interface_trait_item_with_surface(
         );
         methods.push(signature.clone());
         forwarding_signatures.push(signature);
+    }
+    if let Some(factory) = facts.native_hash_map_parent_layouts.erased_factory_interface(ty, facts) {
+        let declaration = format!(
+            "    fn __java_invoke_erased_key(&self, key: Option<JavaErasedValue>) -> Result<Option<{}>, JavaException> where {}: Clone + std::any::Any",
+            factory.output, factory.input
+        );
+        methods.push(format!(
+            "{declaration} {{ let key = key.map(java_retarget_erased_generic_value_result::<JavaErasedValue, {}>).transpose()?; self.{}(key) }}",
+            factory.input, factory.rust_method
+        ));
+        forwarding_signatures.push(format!("{declaration};"));
     }
     if let Some(original) = crate::source_callbacks::source_producer_original_reference_recipe(
         ty, program, facts, representations, signatures,

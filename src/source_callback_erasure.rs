@@ -123,7 +123,7 @@ pub(crate) struct SelectedProducerResult {
     owner: TypeDecl,
     method: MethodDecl,
 }
-fn source_method_backend_replaced(owner:&str,method:&MethodDecl,facts:&crate::facts::FactSet)->bool {
+pub(crate) fn source_method_backend_replaced(owner:&str,method:&MethodDecl,facts:&crate::facts::FactSet)->bool {
     use crate::facts::FactProvenance;
     let replacement=|provenance|matches!(provenance,FactProvenance::UserOverride|FactProvenance::ExternalLibraryPack);
     let args=method.params.iter().map(|param|param.ty.clone()).collect::<Vec<_>>();

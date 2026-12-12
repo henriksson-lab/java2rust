@@ -10146,8 +10146,10 @@ pub(crate) fn clone_native_allocation_reference_for_evaluation(
 ) -> RustExpr {
     let checked_reference = match shape.view {
         ViewShape::CheckedHashMap => Some("JavaCheckedHashMap"),
+        ViewShape::CheckedHashSet => Some("JavaCheckedHashSet"),
         ViewShape::CheckedTreeCollection => Some("JavaCheckedTreeCollection"),
         ViewShape::ListInterface => Some("JavaListView"),
+        ViewShape::CollectionInterface => Some("JavaCollectionView"),
         _ => None,
     };
     if let Some(carrier) = checked_reference {

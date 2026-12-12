@@ -95,6 +95,7 @@ mod native_checked_hash_map_field;
 mod native_linked_map_field;
 mod native_checked_map_key_tree;
 mod native_reference_array_sort;
+mod native_collections_add_all;
 mod native_throwable_constructor_operation;
 mod native_charset_constructor_effect;
 mod native_charset_base_layout;

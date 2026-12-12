@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeCharacterCase, NativeCharacterClassification, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals, NativeDecimalSymbols, NativeFormatterLocale, NativeConsumer, NativeRunnable, NativeStringIntegerMapCollector, NativeCheckedHashMap, NativeCheckedTreeMap, NativeCheckedReferenceSort, NativeCheckedMapKeyTree, NativeCheckedComparable, NativeMethodReflection, NativeCloseable, NativeIteratorObject, NativeListView, SyncPrimitiveArrayCopy, NativeMathRandom }
+pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeCharacterCase, NativeCharacterClassification, NativeTextFacades, NativeStreams, NativeBitSetStreams, NativeProperties, NativeProcess, NativeStringListEquals, NativeDecimalSymbols, NativeFormatterLocale, NativeConsumer, NativeRunnable, NativeStringIntegerMapCollector, NativeCheckedHashMap, NativeCheckedTreeMap, NativeCheckedReferenceSort, NativeCheckedMapKeyTree, NativeCheckedComparable, NativeMethodReflection, NativeCloseable, NativeIteratorObject, NativeListView, NativeCollectionView, SyncPrimitiveArrayCopy, NativeMathRandom, NativeCollectionsArrayAdd }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RuntimeNeeds(BTreeSet<RuntimeNeed>, Option<FrameIdentity>);
@@ -36,6 +36,7 @@ impl RuntimeNeeds {
                 || self.contains(RuntimeNeed::NativeCloseable)
                 || self.contains(RuntimeNeed::NativeIteratorObject)
                 || self.contains(RuntimeNeed::NativeListView)
+                || self.contains(RuntimeNeed::NativeCollectionView)
             {
                 self.0.insert(RuntimeNeed::ErasedObjectCore);
             }

@@ -1544,6 +1544,8 @@ fn checked_hash_map_slot_rust_type(
 ) -> Option<RustType> {
     let carrier = match shape.view {
         ViewShape::CheckedHashMap => "JavaCheckedHashMap",
+        ViewShape::CheckedHashSet => "JavaCheckedHashSet",
+        ViewShape::CollectionInterface => "JavaCollectionView",
         ViewShape::CheckedTreeMap => "JavaCheckedTreeMap",
         ViewShape::CheckedTreeCollection => "JavaCheckedTreeCollection",
         ViewShape::CheckedLinkedMapEntry => "JavaCheckedLinkedEntry",
@@ -1560,7 +1562,9 @@ fn checked_hash_map_slot_rust_type(
         }
         Some(rust_type_for_slot_with_facts_and_representations(&child, facts, representations))
     };
-    let children = if shape.view == ViewShape::CheckedTreeCollection {
+    let children = if matches!(shape.view,
+        ViewShape::CheckedTreeCollection | ViewShape::CheckedHashSet | ViewShape::CollectionInterface)
+    {
         vec![child(0)?]
     } else {
         vec![child(0)?, child(1)?]

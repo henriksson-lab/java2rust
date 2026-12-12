@@ -4,7 +4,7 @@ use crate::original_java_authority::{ConstructorEdgeKind, ConstructorTargetOrigi
 
 pub(super) fn direct_parent_conversion(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<String> {
     let layout = ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
-    if layout.is_linked() { return None; }
+    if layout.is_linked() || layout.has_erased_key() { return None; }
     let parent = ctx.signatures.field_shape(&ty.name, "__java_super")?;
     if parent.view != ViewShape::CheckedHashMap || parent.native_allocation.sync() {
         return None;
@@ -35,12 +35,83 @@ impl<{parameters}> From<{owner}> for {parent} {{
     Some(conversion)
 }
 
+pub(super) fn display_body(ty: &TypeDecl, payload: &str, ctx: LowerCtx<'_>) -> Option<(String, String)> {
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    let value = layout.checked_display_value()?;
+    if !crate::native_operation_backend::default_member("java.util.AbstractMap", "toString", 0, &[], ctx.facts)
+        || source_object_to_string_contract(ty, ctx.support_local_type_program).is_some()
+    {
+        return None;
+    }
+    let display = if layout.has_collection_bucket() {
+        r#"|value| match value {
+            Some(bucket) => bucket.to_string_result_with(|item| java_generic_optional_to_string_result(&item)),
+            None => Ok("null".to_string().into()),
+        }"#
+    } else {
+        "|value| java_generic_optional_to_string_result(&value)"
+    };
+    Some((
+        format!("{{ let map = ({payload}).__java_super.clone(); map.to_string_result_with({display}) }}"),
+        format!("{value}: Clone + std::any::Any"),
+    ))
+}
+
+pub(super) fn erased_key_stock_members(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<RustItem> {
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(ty, ctx.facts)?;
+    let value = layout.erased_map_value_binder()?;
+    let target = crate::item_assembly::rust_impl_target_for_source_type(
+        ty, ctx.support_local_type_program, Some(ctx.representations),
+    );
+    let declared = |name, count| ty.members.iter().any(|member| {
+        matches!(member, Member::Method(method) if method.name == name && method.params.len() == count)
+    });
+    let mut methods = Vec::new();
+    if !declared("containsKey", 1) {
+        methods.push(format!(r#"pub fn contains_key(&self, key: Option<JavaErasedValue>) -> Result<bool, JavaException>
+where {value}: Clone {{
+    self.__java_super.contains_key_result(&key)
+}}"#));
+    }
+    if !declared("put", 2) {
+        methods.push(format!(r#"pub fn put(&self, key: Option<JavaErasedValue>, value: Option<{value}>)
+    -> Result<Option<{value}>, JavaException> where {value}: Clone {{
+    self.__java_super.put_result(key, value).map(Option::flatten)
+}}"#));
+    }
+    Some(RustItem::Raw(format!("impl{target} {{\n{}\n}}", methods.join("\n"))))
+}
+
 pub(super) fn source_alias_shape<'a>(
     binding: &crate::binding_id::BindingId, ctx: LowerCtx<'a>,
 ) -> Option<&'a RustSlotShape> {
     let method = ctx.current_method_decl?;
     let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
     ctx.signatures.checked_source_map_alias_shape(owner, method, binding)
+}
+
+pub(super) fn lower_source_map_return(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'_>, refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Var(name, _) = expr else { return None; };
+    let method = ctx.current_method_decl?;
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let (binding, target) = ctx.signatures.checked_source_map_return(owner, method)?;
+    if env.binding_id(name) != Some(binding) { return None; }
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let reference = env.fresh_local_name("__java_returned_source_map");
+    let table = env.fresh_local_name("__java_returned_map_table");
+    let field = field_projection(RustExpr::Var(reference.clone()), "__java_super");
+    let value = RustExpr::Block {
+        stmts: vec![
+            ordered_assignment_let_stmt(&reference, value),
+            ordered_assignment_let_stmt(&table, apply_clone_projection(field)),
+        ],
+        tail: Some(Box::new(receiver_method_call_projection_exact(
+            RustExpr::Var(table), "with_source", vec![RustExpr::Var(reference)],
+        ))),
+    };
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
 }
 
 pub(super) fn lower_source_alias_initializer(
@@ -1159,6 +1230,112 @@ fn lower_tree_endpoint_value_consumer(
     }, result))
 }
 
+pub(super) fn inherited_stock_result_shape(expr: &Expr, ctx: LowerCtx<'_>) -> Option<RustSlotShape> {
+    let (parent, method, _) = inherited_stock_receiver(expr, ctx)?;
+    if !matches!(method, NativeCollectionMethod::MapGet | NativeCollectionMethod::MapInsert) {
+        return None;
+    }
+    let mut shape = native_collection_child_result_shape(&parent, 1, ctx)?;
+    shape.ownership = OwnershipShape::Owned;
+    shape.java_ty = crate::types::nullable_java_type(shape.java_ty);
+    Some(shape)
+}
+
+fn erased_map_key_operand<'a>(
+    expr: &'a Expr,
+    ctx: LowerCtx<'_>,
+) -> Option<&'a Expr> {
+    let Expr::Cast { origin, .. } = expr else { return None; };
+    let method = ctx.current_method_decl?;
+    let site = origin.original_site()?;
+    let id = method.original_type_context.as_ref()?.named_declaration_at(method.span, "method_declaration")?;
+    let crate::original_java_authority::OriginalExecutableContext::NamedCallable(site_method) =
+        site.executable_context() else { return None; };
+    if site_method != id { return None; }
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)?;
+    let prepared = ctx.prepared_original_types?;
+    [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
+        let scope = prepared.constructor_body_scope(program).ok().flatten()?;
+        layout.erased_key_cast(owner, expr, &scope)
+    })
+}
+
+pub(super) fn lower_erased_factory(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx<'_>,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Call { receiver: Some(receiver), args, .. } = expr else { return None; };
+    let [argument] = args.as_slice() else { return None; };
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let layout = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts)?;
+    let factory = layout.erased_factory_call(expr)?;
+    let prepared = ctx.prepared_original_types?;
+    let admitted = [ctx.support_local_type_program, ctx.program].into_iter().any(|program| {
+        prepared.constructor_body_scope(program).ok().flatten()
+            .and_then(|scope| scope.method_selection(owner, expr).ok().flatten())
+            .is_some_and(|selected| selected.original_selection().target_source_declaration() == Some(&factory.method))
+    });
+    if !admitted { return None; }
+    let key = erased_map_key_operand(argument, ctx)?;
+    let key = object_query_header(key, &physical_call_value_shape(key, env, ctx), env, ctx)?;
+    let receiver_shape = physical_call_value_shape(receiver, env, ctx);
+    let receiver = lower_expr_with_refinements(receiver, env, ctx, refinements);
+    let receiver = if receiver_shape.optional_element_type().is_some() {
+        receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(receiver, "as_ref", vec![]), "cloned", vec![],
+        )
+    } else {
+        option_some_projection(apply_clone_projection(receiver))
+    };
+    let value = crate::coercion::staged_instance_call_projection(receiver, vec![key], |receiver, arguments| {
+        let receiver = unwrap_required_java_value(receiver, ctx);
+        apply_result_value_policy_from_ctx(
+            receiver_method_call_projection_exact(receiver, "__java_invoke_erased_key", arguments), ctx,
+        )
+    });
+    Some((value, value_shape(crate::types::nullable_java_type(layout.value_type()))))
+}
+
+/// A lexically unbounded key erases to Object in this constructor lambda.
+/// A concrete instantiation of the same interface still performs its bridge
+/// check, even for an unused formal.
+pub(super) fn ignored_erased_factory_key(
+    expr: &Expr, interface: &TypeDecl, target: &RustSlotShape, ctx: LowerCtx<'_>,
+) -> bool {
+    let Some(owner) = ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
+    else { return false; };
+    let Some(layout) = ctx.facts.native_hash_map_parent_layouts.lookup(owner, ctx.facts) else { return false; };
+    if !layout.accepts_erased_factory(interface) { return false; }
+    let Some(factory) = ctx.facts.native_hash_map_parent_layouts.erased_factory_interface(interface, ctx.facts)
+    else { return false; };
+    let Some(index) = interface.type_params.iter().position(|name| name == &factory.input)
+    else { return false; };
+    let JavaType::Named { args: types, .. } = &target.java_ty else { return false; };
+    if !matches!(types.get(index), Some(JavaType::Named { name, args })
+        if args.is_empty() && Some(name.as_str()) == layout.original_key_binder())
+    {
+        return false;
+    }
+    let Some(ctor) = ctx.current_constructor_decl else { return false; };
+    let Some(Stmt::ConstructorInvocation { kind: ConstructorInvocationKind::This, args, .. }) =
+        ctor.body.as_ref().and_then(|body| body.statements.first()) else { return false; };
+    if !args.iter().any(|argument| crate::original_java_authority::exact_expr_image(argument, expr)) {
+        return false;
+    }
+    let Expr::Lambda { params, body, .. } = expr else { return false; };
+    let [param] = params.as_slice() else { return false; };
+    let mut used = false;
+    let mut visit = |expr: &Expr| { used |= matches!(expr, Expr::Var(name, _) if name == &param.name); };
+    match body {
+        LambdaBody::Expr(value) => crate::semantic_analysis::walk_expr(value, &mut visit),
+        LambdaBody::Block(block) => crate::semantic_analysis::walk_block_exprs(block, &mut visit),
+    }
+    !used
+}
+
 fn inherited_stock_receiver(
     expr: &Expr,
     ctx: LowerCtx<'_>,
@@ -1170,6 +1347,7 @@ fn inherited_stock_receiver(
     let method = match layout.stock_virtual_operation(expr)? {
         StockVirtualOperation::Get => NativeCollectionMethod::MapGet,
         StockVirtualOperation::Put => NativeCollectionMethod::MapInsert,
+        StockVirtualOperation::ContainsKey => NativeCollectionMethod::MapContainsKey,
         StockVirtualOperation::Size => NativeCollectionMethod::Len,
     };
     let shape = ctx.signatures.field_shape(&owner.name, "__java_super")?.clone();
@@ -1234,6 +1412,8 @@ fn lower_operation(
                 && !stored.native_allocation.sync()
                 && crate::erased_reference_storage::canonical_header_slot(&stored, ctx.facts)
             {
+                let argument = erased_map_key_operand(argument, ctx).unwrap_or(argument);
+                let actual = physical_call_value_shape(argument, env, ctx);
                 let value = object_query_header(argument, &actual, env, ctx).unwrap_or_else(|| {
                     lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx)
                 });
@@ -1313,7 +1493,11 @@ fn lower_operation(
         }
         let retain_list = index == 1 && method == NativeCollectionMethod::MapInsert
             && stored.view == ViewShape::ListInterface && matches!(argument, Expr::Var(_, _));
-        let value = if retain_list {
+        let value = if stored.view == ViewShape::CollectionInterface
+            && let Some(view) = super::collection_view::lower_birth(argument, env, &stored, ctx, refinements)
+        {
+            view
+        } else if retain_list {
             let value = lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx);
             apply_clone_projection(value)
         } else if current_instance_field_shape_with_env(argument, env, ctx).is_some_and(|field| {

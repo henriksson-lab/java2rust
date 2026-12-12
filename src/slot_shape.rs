@@ -63,6 +63,8 @@ pub enum ViewShape {
     NativeCharsetReference(Box<crate::native_charset_coder_provider::CharsetReferenceWitness>),
     /// Identity-preserving List interface operations, independent of payload storage.
     ListInterface,
+    /// Retaining dispatch for the operations declared by Collection.
+    CollectionInterface,
     /// A borrowed, item-independent view of an original Collection operation.
     CheckedCollectionQuery,
     /// Canonical Object[] operations retaining the original covariant owner.
@@ -73,6 +75,8 @@ pub enum ViewShape {
     JavaSemanticHash,
     /// Owning hash table with checked original Object key operations.
     CheckedHashMap,
+    /// Stock HashSet with checked hash and equality, backed by a HashMap.
+    CheckedHashSet,
     /// Ordered map retaining the comparator and checked Comparable keys.
     CheckedTreeMap,
     /// Owning checked Set/Collection operations produced by an admitted tree view.

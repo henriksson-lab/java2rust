@@ -4,17 +4,38 @@ use super::*;
 use std::sync::Arc;
 use crate::original_string_type_binding::{MemberTypePosition, OwnedClassTypeMask, TypeTransportStep};
 
-/// Only name atoms selected as CLASS by the original declared-slot receipt.
-/// This carries no SOURCE binding, executable-body or native backend grant.
+/// Type names proved in the original constructor's declaration scope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ClassAtoms {
+pub(super) struct FormalTypeAtoms {
     canonical: Option<String>,
-    children: Vec<(TypeTransportStep, ClassAtoms)>,
+    source: Option<SourceFormalOwner>,
+    children: Vec<(TypeTransportStep, FormalTypeAtoms)>,
 }
-impl ClassAtoms {
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceFormalOwner {
+    canonical: String,
+    enclosing: Vec<crate::original_java_authority::OriginalDeclarationId>,
+}
+
+impl SourceFormalOwner {
+    fn new(canonical: &str, symbols: &ProgramSymbols) -> Option<Self> {
+        let owner = symbols.current_original_type_owner(canonical)?;
+        let enclosing = constructor_owner_frame(symbols, owner)?
+            .into_iter()
+            .map(|frame| frame.original)
+            .collect();
+        Some(Self { canonical: canonical.to_owned(), enclosing })
+    }
+
+    fn is_current(&self, name: &str, symbols: &ProgramSymbols) -> bool {
+        self.canonical == name && Self::new(name, symbols).as_ref() == Some(self)
+    }
+}
+
+impl FormalTypeAtoms {
     fn capture(value:&JavaType,mask:Option<&OwnedClassTypeMask>)->Self {
-        let Some(mask)=mask else{return Self::default()};
-        let canonical=mask.canonical_class_name(value).map(str::to_owned);
+        let canonical=mask.and_then(|m|m.canonical_class_name(value)).map(str::to_owned);
         let slots:Vec<(TypeTransportStep,&JavaType)>=match value {
             JavaType::Named{args,..}=>args.iter().enumerate().map(|(i,t)|(TypeTransportStep::Argument(i),t)).collect(),
             JavaType::Array(t)=>vec![(TypeTransportStep::Array,t)],
@@ -24,20 +45,26 @@ impl ClassAtoms {
             JavaType::Intersection(ts)=>ts.iter().enumerate().map(|(i,t)|(TypeTransportStep::Intersection(i),t)).collect(),
             _=>vec![],
         };
-        let children=slots.into_iter().map(|(step,t)|(step,Self::capture(t,mask.child(step)))).filter(|(_,atoms)|!atoms.is_empty()).collect();
-        Self{canonical,children}
+        let children=slots.into_iter().map(|(step,t)|(step,Self::capture(t,mask.and_then(|m|m.child(step))))).collect();
+        Self{canonical,source:None,children}
     }
-    fn is_empty(&self)->bool{self.canonical.is_none()&&self.children.is_empty()}
-    pub(super) fn preserves(&self,value:&JavaType)->bool {
-        matches!(value,JavaType::Named{name,..} if self.canonical.as_ref()==Some(name))
+    fn is_empty(&self)->bool {
+        self.canonical.is_none() && self.source.is_none() && self.children.iter().all(|(_, child)| child.is_empty())
+    }
+    pub(super) fn preserves(&self,value:&JavaType,symbols:&ProgramSymbols)->bool {
+        matches!(value,JavaType::Named{name,..} if self.canonical.as_ref()==Some(name)
+            || self.source.as_ref().is_some_and(|source| source.is_current(name, symbols)))
     }
     pub(super) fn child(&self,step:TypeTransportStep)->Option<&Self>{self.children.iter().find(|(key,_)|*key==step).map(|(_,value)|value)}
+    fn child_mut<'a>(atoms: &'a mut Option<&mut Self>, step: TypeTransportStep) -> Option<&'a mut Self> {
+        atoms.as_deref_mut()?.children.iter_mut().find(|(key, _)| *key == step).map(|(_, child)| child)
+    }
 }
 struct QualifiedConstructorAtoms {
     owner: crate::java_ir::SourceTypeNames,
     context: Arc<crate::original_java_authority::OriginalSyntaxIndex>,
     span: crate::diagnostics::Span,
-    atoms: Vec<ClassAtoms>,
+    atoms: Vec<FormalTypeAtoms>,
 }
 #[derive(Default)]
 pub(super) struct ConstructorTransports { rows:Vec<QualifiedConstructorAtoms> }
@@ -45,7 +72,7 @@ pub(super) struct ConstructorTransports { rows:Vec<QualifiedConstructorAtoms> }
 pub(super) struct ConstructorFormalReceipt {
     expected: Box<ConstructorSymbol>,
     owner_frame: Vec<ConstructorOwnerFrame>,
-    atoms: Vec<ClassAtoms>,
+    atoms: Vec<FormalTypeAtoms>,
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 struct ConstructorOwnerFrame {
@@ -88,7 +115,7 @@ fn constructor_owner_frame(symbols:&ProgramSymbols,owner:&str)->Option<Vec<Const
     Some(frames)
 }
 impl ConstructorFormalReceipt {
-    pub(super) fn atoms_for(&self,constructor:&ConstructorSymbol,index:usize,symbols:&ProgramSymbols)->Option<&ClassAtoms>{
+    pub(super) fn atoms_for(&self,constructor:&ConstructorSymbol,index:usize,symbols:&ProgramSymbols)->Option<&FormalTypeAtoms>{
         let mut current=constructor.clone();current.formal_receipt=None;
         (current==*self.expected&&constructor_owner_frame(symbols,&constructor.declaring_type).as_ref()==Some(&self.owner_frame)).then(||self.atoms.get(index)).flatten()
     }
@@ -315,7 +342,7 @@ impl MemberScopes {
             }
             None
         }
-        fn ty(value:&mut JavaType,mask:Option<&OwnedClassTypeMask>,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,source_binaries:&HashMap<String,Option<crate::java_ir::SourceTypeNames>>,identities:&SourceTypeIdentityAliases){
+        fn ty(value:&mut JavaType,mask:Option<&OwnedClassTypeMask>,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,source_binaries:&HashMap<String,Option<crate::java_ir::SourceTypeNames>>,identities:&SourceTypeIdentityAliases,mut formal_atoms:Option<&mut FormalTypeAtoms>){
             let selected_source=mask.and_then(|mask|mask.source_target(value));
             let canonical_name=if let Some(saved)=selected_source {
                 let current=source_binaries.get(&saved.binary).and_then(Option::as_ref);
@@ -340,7 +367,14 @@ impl MemberScopes {
                     if !binder && !preserved{
                         match lexical(name,owner,symbols,identities){
                             Some(Some(selected))=>{
-                                if let Some(Some(selected))=canonical.get(&selected){*name=selected.clone();}
+                                if let Some(Some(selected))=canonical.get(&selected){
+                                    if let Some(atoms) = formal_atoms.as_deref_mut() {
+                                        // Keep this lexical selection tied to its exact SOURCE
+                                        // declaration. Its qualified prefix is not a new lookup.
+                                        atoms.source = SourceFormalOwner::new(selected, symbols);
+                                    }
+                                    *name=selected.clone();
+                                }
                                 else{*value=JavaType::Unknown(format!("unproved lexical SOURCE type {owner}::{name}"));return;}
                             }
                             Some(None)=>{*value=JavaType::Unknown(format!("ambiguous lexical SOURCE type {owner}::{name}"));return;}
@@ -350,13 +384,19 @@ impl MemberScopes {
                             },
                         }
                     }
-                    for (i,arg) in args.iter_mut().enumerate(){ty(arg,mask.and_then(|m|m.child(TypeTransportStep::Argument(i))),owner,binders,aliases,symbols,canonical,source_binaries,identities)}
+                    for (i,arg) in args.iter_mut().enumerate(){
+                        let step=TypeTransportStep::Argument(i);
+                        ty(arg,mask.and_then(|m|m.child(step)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,step));
+                    }
                 }
-                JavaType::Array(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Array)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
-                JavaType::Nullable(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Nullable)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
-                JavaType::Wildcard(Some(WildcardBound::Extends(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardExtends)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
-                JavaType::Wildcard(Some(WildcardBound::Super(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardSuper)),owner,binders,aliases,symbols,canonical,source_binaries,identities),
-                JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){ty(t,mask.and_then(|m|m.child(TypeTransportStep::Intersection(i))),owner,binders,aliases,symbols,canonical,source_binaries,identities)},_=>{},
+                JavaType::Array(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Array)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,TypeTransportStep::Array)),
+                JavaType::Nullable(t)=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::Nullable)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,TypeTransportStep::Nullable)),
+                JavaType::Wildcard(Some(WildcardBound::Extends(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardExtends)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,TypeTransportStep::WildcardExtends)),
+                JavaType::Wildcard(Some(WildcardBound::Super(t)))=>ty(t,mask.and_then(|m|m.child(TypeTransportStep::WildcardSuper)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,TypeTransportStep::WildcardSuper)),
+                JavaType::Intersection(ts)=>for (i,t) in ts.iter_mut().enumerate(){
+                    let step=TypeTransportStep::Intersection(i);
+                    ty(t,mask.and_then(|m|m.child(step)),owner,binders,aliases,symbols,canonical,source_binaries,identities,FormalTypeAtoms::child_mut(&mut formal_atoms,step));
+                },_=>{},
             }
         }
         fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,ancestors:&[TypeDecl],unique_owners:&[TypeDecl],unique_members:&HashSet<(usize,usize,usize,bool)>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,source_binaries:&HashMap<String,Option<crate::java_ir::SourceTypeNames>>,identities:&SourceTypeIdentityAliases,transports:&mut ConstructorTransports){
@@ -372,15 +412,20 @@ impl MemberScopes {
                 match member{
                 Member::Method(m)=>if let Some(unit)=scopes.unit_for(m.original_type_context.as_ref(),m.span,false){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    ty(&mut m.return_type,saved.and_then(|s|s.first()).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities);
-                    for (i,p) in m.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i+1)).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities)}
-                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities)}
+                    ty(&mut m.return_type,saved.and_then(|s|s.first()).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities,None);
+                    for (i,p) in m.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i+1)).and_then(Option::as_ref),&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities,None)}
+                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&m.type_params,&aliases,symbols,canonical,source_binaries,identities,None)}
                 },
                 Member::Constructor(c)=>if let Some(unit)=scopes.unit_for(c.original_type_context.as_ref(),c.span,true){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    let atoms=c.params.iter().enumerate().map(|(i,p)|ClassAtoms::capture(&p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref))).collect::<Vec<_>>();
-                    for (i,p) in c.params.iter_mut().enumerate(){ty(&mut p.ty,saved.and_then(|s|s.get(i)).and_then(Option::as_ref),&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities)}
-                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities)}
+                    let mut atoms=Vec::with_capacity(c.params.len());
+                    for (i,p) in c.params.iter_mut().enumerate(){
+                        let mask=saved.and_then(|s|s.get(i)).and_then(Option::as_ref);
+                        let mut param_atoms=FormalTypeAtoms::capture(&p.ty,mask);
+                        ty(&mut p.ty,mask,&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities,saved.map(|_| &mut param_atoms));
+                        atoms.push(param_atoms);
+                    }
+                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,None,&owner,&c.type_params,&aliases,symbols,canonical,source_binaries,identities,None)}
                     if atoms.iter().any(|a|!a.is_empty())&&let (Some(owner),Some(context))=(&decl.source_names,&c.original_type_context){
                         transports.rows.push(QualifiedConstructorAtoms{owner:owner.clone(),context:context.clone(),span:c.span,atoms});
                     }

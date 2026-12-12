@@ -60,9 +60,10 @@ pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
         ViewShape::NativeConsumerWrite(_) | ViewShape::IteratorBulkConsumer(_)
         | ViewShape::SourceSpliteratorWrite(_) => 65,
         ViewShape::JavaSemanticHash => 55,
-        ViewShape::CheckedHashMap | ViewShape::CheckedTreeMap | ViewShape::CheckedTreeComparator(_)
+        ViewShape::CheckedHashMap | ViewShape::CheckedHashSet | ViewShape::CheckedTreeMap | ViewShape::CheckedTreeComparator(_)
         | ViewShape::CheckedLinkedMapEntry => 58,
-        ViewShape::ListInterface | ViewShape::ReferenceArray | ViewShape::CheckedTreeCollection | ViewShape::CheckedTreeIterator => 60,
+        ViewShape::ListInterface | ViewShape::CollectionInterface | ViewShape::ReferenceArray
+        | ViewShape::CheckedTreeCollection | ViewShape::CheckedTreeIterator => 60,
         ViewShape::ErasedObjectView => 40,
         ViewShape::EnumView | ViewShape::DynTraitView => 30,
         ViewShape::Slice | ViewShape::Str => 10,

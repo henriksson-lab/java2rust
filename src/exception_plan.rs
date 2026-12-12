@@ -108,6 +108,7 @@ pub enum FallibilityReason {
     /// Native array/text-copy factories have checked size/range/null failures.
     NativeArrayCopyThrow,
     NativeReferenceArraySortThrow,
+    NativeCollectionsAddAllThrow,
     /// Shared native collections can reject mutation or checked list indices.
     RetainedNativeCollectionThrow,
     /// A retained functional value has an open runtime callback body.
@@ -824,6 +825,32 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         }
         for declaration in crate::original_java_authority::source_declaration_sites(program) {
             let owner = declaration.owner();
+            if let Some(callback) = signatures.and_then(|signatures| signatures.abstract_collection_callback(owner)) {
+                for member in &owner.members {
+                    if let Member::Method(method) = member
+                        && let Some(crate::original_java_authority::OriginalExecutableContext::NamedCallable(id)) =
+                            crate::original_string_type_binding::named_executable_context(member)
+                        && id == callback.method
+                    {
+                        let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                        entry.returns_result = true;
+                        entry.reasons.push(FallibilityReason::OpenCallbackParameterThrow);
+                    }
+                }
+            }
+            if let Some(factory) = facts.native_hash_map_parent_layouts.erased_factory_interface(owner, facts) {
+                for member in &owner.members {
+                    if let Member::Method(method) = member
+                        && let Some(crate::original_java_authority::OriginalExecutableContext::NamedCallable(id)) =
+                            crate::original_string_type_binding::named_executable_context(member)
+                        && id == factory.method
+                    {
+                        let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                        entry.returns_result = true;
+                        entry.reasons.push(FallibilityReason::OpenCallbackParameterThrow);
+                    }
+                }
+            }
             let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else { continue; };
             for member in &owner.members {
                 let Member::Constructor(ctor) = member else { continue; };
@@ -1307,6 +1334,23 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
             let entry = callables.entry(key).or_default();
             entry.returns_result = true;
             entry.reasons.push(FallibilityReason::NativeReferenceArraySortThrow);
+        }
+    }
+    if !representations.is_some_and(|plan| plan.world_plan().is_jvm())
+        && let Some(prepared) = prepared
+        && let Ok(Some(scope)) = prepared.constructor_body_scope(program)
+    {
+        for declaration in crate::original_java_authority::source_declaration_sites(program) {
+            let owner = declaration.owner();
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                if crate::native_collections_add_all::factory_storage(owner, method, &scope, facts).is_none() {
+                    continue;
+                }
+                let entry = callables.entry(CallableKey::source_method_for_type(owner, method)).or_default();
+                entry.returns_result = true;
+                entry.reasons.push(FallibilityReason::NativeCollectionsAddAllThrow);
+            }
         }
     }
     if signatures.is_some() {

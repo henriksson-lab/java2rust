@@ -194,7 +194,7 @@ impl FunctionalTypeSource {
                 if input {
                     crate::types::generic_input_type(ty)
                 } else {
-                    crate::types::generic_read_type(ty)
+                    crate::types::generic_read_type_preserving_optional(ty)
                 }
             })
         };
@@ -21259,11 +21259,21 @@ fn source_object_protocol_storage_type(
     facts: &FactSet,
     representations: Option<&RepresentationPlan>,
 ) -> RustType {
-    let shape = crate::shape_projection::storage_arg_shape_with_effective_facts(
+    let mut shape = crate::shape_projection::storage_arg_shape_with_effective_facts(
         java_ty.clone(),
         &crate::effective_facts::EffectiveFacts::new(facts),
     );
     if let Some(representations) = representations {
+        if let JavaType::Named { name, .. } = java_ty
+            && let Some(representation) = representations.type_representation(name)
+            && representation.java_name() == name
+            && matches!(representation.representation(), ObjectRepresentation::ConcreteStruct)
+        {
+            // The registry visits the emitted class. A trait with the same
+            // leaf name in a foreign nest cannot change its allocation type.
+            shape.dispatch = crate::slot_shape::DispatchShape::Concrete;
+            shape.view = crate::slot_shape::ViewShape::Native;
+        }
         crate::slot_render::rust_type_for_slot_with_facts_and_representations(
             &shape,
             facts,
@@ -24359,6 +24369,20 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
         support.add_emitted_source_method_signatures_with_representations(
             program, &BTreeSet::new(), Some(representations),
         );
+    }
+    let display_program = if _context_sources_are_emitted { local_type_program } else { program };
+    if crate::native_operation_backend::default_member("java.util.AbstractMap", "toString", 0, &[], facts) {
+        for site in crate::original_java_authority::source_declaration_sites(display_program) {
+            let owner = site.owner();
+            if facts.native_hash_map_parent_layouts.lookup(owner, facts)
+                .and_then(|layout| layout.checked_display_value()).is_some()
+                && source_emission.contains_declaration(owner)
+            {
+                support.emitted_source_methods.insert((
+                    rust_name_for_java_named_type(&owner.name), "to_string".into(), 0,
+                ));
+            }
+        }
     }
     support.add_nested_type_aliases_from_fields(facts, &local_types);
     support.add_declared_external_types(program, &declared_external_type_exclusions);

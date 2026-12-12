@@ -308,6 +308,41 @@ pub struct JavaCheckedHashMap<K, V>(
     Option<std::rc::Rc<JavaCheckedMapSourceView<K, V>>>,
 );
 
+/// Stock HashSet entries share the checked HashMap key, bucket, and mutation
+/// rules. Copying a Set reference keeps the original allocation.
+pub struct JavaCheckedHashSet<T>(JavaCheckedHashMap<T, ()>);
+
+impl<T> Clone for JavaCheckedHashSet<T> {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+
+impl<T> JavaReferenceIdentity for JavaCheckedHashSet<T> {
+    fn java_reference_identity(&self) -> *const () {
+        self.0.java_reference_identity()
+    }
+}
+
+impl<T> JavaCheckedHashSet<T> {
+    pub fn new() -> Self { Self(JavaCheckedHashMap::new()) }
+    pub fn len(&self) -> usize { self.0.len() }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+    pub fn clear(&self) { self.0.clear(); }
+}
+
+impl<T: JavaCheckedHashMapKey> JavaCheckedHashSet<T> {
+    pub fn add_result(&self, value: T) -> Result<bool, JavaException> {
+        self.0.put_result(value, ()).map(|previous| previous.is_none())
+    }
+
+    pub fn contains_result(&self, value: &T) -> Result<bool, JavaException> {
+        self.0.contains_key_result(value)
+    }
+
+    pub fn remove_result(&self, value: &T) -> Result<bool, JavaException> {
+        self.0.remove_result(value).map(|previous| previous.is_some())
+    }
+}
+
 type JavaCheckedMapEviction<K, V> =
     dyn Fn(&dyn std::any::Any, &JavaCheckedHashMap<K, V>, JavaCheckedLinkedEntry<K, V>)
         -> Result<bool, JavaException>;
@@ -532,6 +567,30 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         V: Clone,
     {
         self.entry_results(|entry| (entry.key.clone(), entry.value.read()))
+    }
+
+    pub fn to_string_result_with(
+        &self,
+        mut display: impl FnMut(V) -> Result<JavaLogicalString, JavaException>,
+    ) -> Result<JavaLogicalString, JavaException>
+    where V: Clone {
+        let mut parts = vec!["{".to_string().into()];
+        let mut first = true;
+        for entry in self.entry_results(|entry| (entry.header.clone(), entry.value.read())) {
+            let (key, value) = entry?;
+            if !first { parts.push(", ".to_string().into()); }
+            first = false;
+            parts.push(match key {
+                Some(key) if JavaReferenceIdentity::java_reference_identity(&key) == self.java_reference_identity() =>
+                    "(this Map)".to_string().into(),
+                Some(key) => java_erased_any_to_string_result(key.as_ref())?,
+                None => "null".to_string().into(),
+            });
+            parts.push("=".to_string().into());
+            parts.push(display(value)?);
+        }
+        parts.push("}".to_string().into());
+        Ok(java_erased_text_join(&parts, ""))
     }
 
     pub fn linked_entries(&self) -> impl Iterator<Item = Result<JavaCheckedLinkedEntry<K, V>, JavaException>> + use<K, V>

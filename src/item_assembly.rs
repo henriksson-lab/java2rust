@@ -5573,6 +5573,12 @@ fn function_type_params_with_clone_cache(
             (SourceCallableCapability::JavaHashCode, "JavaHashCode"),
             (SourceCallableCapability::JavaMapKey, "JavaMapKey"),
         ] {
+            if capability == SourceCallableCapability::JavaMapKey
+                && let (Some(owner), Some(method), Some(context)) = (owner, method, cache.storage_context)
+                && context.signatures.is_checked_set_factory_key(owner, method, name)
+            {
+                continue;
+            }
             let required = {
                 let mut memo = cache.search.borrow_mut();
                 let mut search = cache.search_with_memo(&mut memo);
@@ -14533,7 +14539,14 @@ pub(crate) fn source_method_callback_param_type(
         let checked = plan
             .callable_key_for_method(&owner.name, &name, index)
             .is_some_and(|key| analysis.callable_returns_result(&key));
-        borrowed_source_callback_type(ty, checked)
+        let borrowed = borrowed_source_callback_type(ty, checked);
+        if parent.optional_element_type().is_some()
+            && signatures.checked_source_map_return(owner, method).is_some()
+        {
+            RustType::Option(Box::new(borrowed))
+        } else {
+            borrowed
+        }
     } else {
         ty
     })

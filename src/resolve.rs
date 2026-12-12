@@ -4903,7 +4903,7 @@ impl ProgramSymbols {
         constructor.params.iter().enumerate().map(|(index,param)|{
             let atoms=constructor.formal_receipt.as_ref().and_then(|receipt|receipt.atoms_for(constructor,index,self));
             let mut param=param.clone();
-            param.ty=self.member_type_in_owner_with_classes(&param.ty,&constructor.declaring_type,&constructor.type_params,atoms);
+            param.ty=self.member_type_in_owner_with_formal_atoms(&param.ty,&constructor.declaring_type,&constructor.type_params,atoms);
             param
         }).collect()
     }
@@ -5095,10 +5095,10 @@ impl ProgramSymbols {
         owner: &str,
         member_type_params: &[String],
     ) -> JavaType {
-        self.member_type_in_owner_with_classes(ty,owner,member_type_params,None)
+        self.member_type_in_owner_with_formal_atoms(ty,owner,member_type_params,None)
     }
 
-    fn member_type_in_owner_with_classes(&self,ty:&JavaType,owner:&str,member_type_params:&[String],atoms:Option<&unit_imports::ClassAtoms>)->JavaType {
+    fn member_type_in_owner_with_formal_atoms(&self,ty:&JavaType,owner:&str,member_type_params:&[String],atoms:Option<&unit_imports::FormalTypeAtoms>)->JavaType {
         use crate::original_string_type_binding::TypeTransportStep as Step;
         match ty {
             JavaType::Named { name, args } => {
@@ -5106,7 +5106,7 @@ impl ProgramSymbols {
                     || self
                         .type_params_for(owner)
                         .is_some_and(|params| params.contains(name));
-                let preserved=!is_parameter&&atoms.is_some_and(|a|a.preserves(ty));
+                let preserved=!is_parameter&&atoms.is_some_and(|a|a.preserves(ty,self));
                 if !is_parameter && !preserved && self.lexical_source_type_binding(name.split('.').next().unwrap_or(name),owner)==Some(None){
                     return JavaType::Unknown(format!("unproved or ambiguous inherited TYPE in {owner}: {name}"));
                 }
@@ -5120,17 +5120,17 @@ impl ProgramSymbols {
                     name,
                     args: args
                         .iter()
-                        .enumerate().map(|(i,arg)| self.member_type_in_owner_with_classes(arg, owner, member_type_params,atoms.and_then(|a|a.child(Step::Argument(i)))))
+                        .enumerate().map(|(i,arg)| self.member_type_in_owner_with_formal_atoms(arg, owner, member_type_params,atoms.and_then(|a|a.child(Step::Argument(i)))))
                         .collect(),
                 }
             }
-            JavaType::Nullable(element) => crate::types::nullable_java_type(self.member_type_in_owner_with_classes(
+            JavaType::Nullable(element) => crate::types::nullable_java_type(self.member_type_in_owner_with_formal_atoms(
                 element,
                 owner,
                 member_type_params,
                 atoms.and_then(|a|a.child(Step::Nullable)),
             )),
-            JavaType::Array(element) => JavaType::Array(Box::new(self.member_type_in_owner_with_classes(
+            JavaType::Array(element) => JavaType::Array(Box::new(self.member_type_in_owner_with_formal_atoms(
                 element,
                 owner,
                 member_type_params,
@@ -5138,18 +5138,18 @@ impl ProgramSymbols {
             ))),
             JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound))) => {
                 JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
-                    self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardExtends))),
+                    self.member_type_in_owner_with_formal_atoms(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardExtends))),
                 ))))
             }
             JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound))) => {
                 JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(
-                    self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardSuper))),
+                    self.member_type_in_owner_with_formal_atoms(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::WildcardSuper))),
                 ))))
             }
             JavaType::Intersection(bounds) => JavaType::Intersection(
                 bounds
                     .iter()
-                    .enumerate().map(|(i,bound)| self.member_type_in_owner_with_classes(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::Intersection(i)))))
+                    .enumerate().map(|(i,bound)| self.member_type_in_owner_with_formal_atoms(bound, owner, member_type_params,atoms.and_then(|a|a.child(Step::Intersection(i)))))
                     .collect(),
             ),
             _ => ty.clone(),
