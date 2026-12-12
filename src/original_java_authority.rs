@@ -819,6 +819,12 @@ impl VerifiedAnonymousClass {
     pub fn equals_dispatch(&self)->Option<&VerifiedObjectEqualsDispatch>{self.equals_dispatch.as_ref()}
     pub fn hash_dispatch(&self)->Option<&VerifiedObjectHashDispatch>{self.hash_dispatch.as_ref()}
 
+    pub(crate) fn matches_linked_map_binders(&self, binary: &str, key: &str, value: &str) -> bool {
+        self.base_descriptor == format!(
+            "DECLARED[java.util.LinkedHashMap;module=java.base;origin=CLASS;args=[TYPEVAR[{binary}:{key}],TYPEVAR[{binary}:{value}]]]"
+        )
+    }
+
     /// The anonymous allocation's observed interface must carry the actual
     /// named enclosing declaration's type parameter.
     pub(crate) fn matches_retained_iterator_binder(&self, binary: &str, binder: &str) -> bool {
@@ -836,6 +842,26 @@ pub struct VerifiedAnonymousClassContext {
 }
 impl VerifiedAnonymousClassContext {
     pub fn classes(&self)->&[VerifiedAnonymousClass]{&self.classes}
+    pub(crate) fn direct_method_parameter(
+        &self, anonymous: &VerifiedAnonymousClass, method: &crate::java_ir::MethodDecl, index: usize,
+    ) -> Option<VerifiedDeclaredTypeSelection> {
+        if !self.classes.contains(anonymous) { return None; }
+        let syntax = method.original_type_context.as_ref()?;
+        let declaration = syntax.named_declaration_at(method.span, "method_declaration")?;
+        if !anonymous.original.has_direct_method(declaration) { return None; }
+        let mut sources = self.environment.sources.iter().filter(|(_, source)| {
+            source.as_str() == anonymous.original.unit.as_ref()
+        });
+        let (source, _) = sources.next()?;
+        if sources.next().is_some() { return None; }
+        let parameters = syntax.formals.iter().filter(|formal| {
+            formal.callable == (method.span.start(), method.span.end())
+        }).map(|formal| formal.parameter.clone()).collect::<Vec<_>>();
+        let lookup = SourceTypeObservationIndex::new(
+            source, syntax, self.environment.type_bindings.iter(), self.environment.formal_bindings.iter(),
+        );
+        lookup.selected_formals(method.span, &parameters).into_iter().nth(index)?
+    }
     pub(crate) fn reserved_rust_names(&self)->&std::collections::BTreeSet<String>{&self.reserved_rust_names}
     pub(crate) fn compatible_named(&self,other:&VerifiedObjectEqualsContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     pub(crate) fn compatible_hash(&self,other:&VerifiedObjectHashContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}

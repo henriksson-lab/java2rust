@@ -309,7 +309,8 @@ pub struct JavaCheckedHashMap<K, V>(
 );
 
 type JavaCheckedMapEviction<K, V> =
-    dyn Fn(&dyn std::any::Any, JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException>;
+    dyn Fn(&dyn std::any::Any, &JavaCheckedHashMap<K, V>, JavaCheckedLinkedEntry<K, V>)
+        -> Result<bool, JavaException>;
 
 struct JavaCheckedMapSourceView<K, V> {
     identity: *const (),
@@ -364,11 +365,24 @@ impl<K, V> JavaCheckedHashMap<K, V> {
         self.1 = Some(std::rc::Rc::new(JavaCheckedMapSourceView {
             identity,
             owner: Box::new(owner),
-            remove_eldest: Some(Box::new(move |owner, entry| {
+            remove_eldest: Some(Box::new(move |owner, _, entry| {
                 let owner = owner.downcast_ref::<std::rc::Rc<O>>()
                     .expect("checked map source view retains the eviction owner's header");
                 remove_eldest(owner, entry)
             })),
+        }));
+        self
+    }
+
+    pub fn with_linked_eviction(
+        mut self,
+        remove_eldest: impl Fn(&Self, JavaCheckedLinkedEntry<K, V>) -> Result<bool, JavaException> + 'static,
+    ) -> Self {
+        assert!(self.0.borrow().linked.is_some(), "eviction requires a linked map allocation");
+        self.1 = Some(std::rc::Rc::new(JavaCheckedMapSourceView {
+            identity: std::rc::Rc::as_ptr(&self.0).cast(),
+            owner: Box::new(()),
+            remove_eldest: Some(Box::new(move |_, map, entry| remove_eldest(map, entry))),
         }));
         self
     }
@@ -406,6 +420,25 @@ impl<K, V> JavaCheckedHashMap<K, V> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn clear(&self) {
+        let removed = {
+            let mut state = self.0.borrow_mut();
+            let removed = std::mem::take(&mut state.entries);
+            state.vacant_entries.clear();
+            for bin in &mut state.bins {
+                *bin = JavaCheckedMapBin::default();
+            }
+            if let Some(linked) = &mut state.linked {
+                *linked = JavaCheckedMapLinkedOrder::new(linked.access_order);
+            }
+            state.size = 0;
+            state.revision = state.revision.wrapping_add(1);
+            state.structural_mod_count = state.structural_mod_count.wrapping_add(1);
+            removed
+        };
+        drop(removed);
     }
 
     pub fn key_array_headers_result(&self) -> Result<Vec<Option<JavaErasedValue>>, JavaException> {
@@ -1121,7 +1154,7 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
             view.remove_eldest.as_ref().map(|hook| (view, hook))
         });
         if let Some((view, hook)) = eviction {
-            return self.put_linked_with_eldest_result(key, value, |entry| hook(view.owner.as_ref(), entry));
+            return self.put_linked_with_eldest_result(key, value, |entry| hook(view.owner.as_ref(), self, entry));
         }
         self.put(key, value, true)
     }

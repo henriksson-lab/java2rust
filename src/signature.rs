@@ -92,6 +92,7 @@ pub struct SignaturePlan {
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     generic_list_queries: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     generic_checked_map_keys: HashMap<MethodKey, std::collections::BTreeSet<String>>,
+    generic_checked_map_value_copies: HashMap<MethodKey, std::collections::BTreeSet<String>>,
     checked_source_map_aliases: Arc<HashMap<(MethodKey, BindingId), (BindingId, RustSlotShape)>>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
@@ -3018,6 +3019,7 @@ fn solve_signature_round_with_protocol_items(
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
+        seed_anonymous_linked_map_fields(support_program, facts, prepared, &mut constraints);
         seed_checked_tree_map_fields(support_program, facts, &mut constraints);
         seed_inherited_hash_map_list_locals(support_program, facts, &mut constraints);
         seed_checked_source_map_aliases(support_program, usage, facts, prepared, &mut constraints);
@@ -4194,6 +4196,56 @@ fn seed_checked_hash_map_fields(
                     }
                 });
             }
+        }
+    }
+}
+
+fn seed_anonymous_linked_map_fields(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::native_linked_map_field::{binder, select, selects_field};
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+    for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
+        let Some(plan) = select(owner, prepared, &scope, facts) else { continue; };
+        if let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, plan.field)) {
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::RequiredView(ViewShape::CheckedHashMap),
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                SignatureConstraint::NullableMapKey,
+                SignatureConstraint::NullableValueAtPath(vec![1]),
+            ]);
+        }
+        for method in plan.callback_methods() {
+            let key = MethodKey::source_method(plan.callback_owner, method);
+            for (index, _) in method.params.iter().enumerate() {
+                add_method_param_index_constraint(constraints, &key, index, nullable.clone());
+                add_method_param_index_constraint(constraints, &key, index,
+                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned));
+            }
+            if method.return_type != JavaType::Void {
+                add_method_return_constraint(constraints, &key, nullable.clone());
+            }
+        }
+        let [key_ty, _] = plan.map_children() else { continue; };
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let key = MethodKey::source_method(owner, method);
+            crate::semantic_analysis::walk_block_exprs(body, &mut |expression| {
+                let Expr::Call { receiver: Some(receiver), args, .. } = expression else { return; };
+                let Some(Expr::Var(name, _)) = args.first() else { return; };
+                if !selects_field(owner, plan.field, receiver, &scope) { return; }
+                if let Some(param) = method.params.iter().find(|param| &param.name == name && param.ty == *key_ty
+                    && binder(owner, &param.ty).is_some())
+                {
+                    add_method_param_constraint(constraints, &key, &param.name, nullable.clone());
+                }
+            });
         }
     }
 }
@@ -16424,6 +16476,13 @@ impl SignaturePlan {
             .is_some_and(|binders| binders.contains(binder))
     }
 
+    pub(crate) fn requires_generic_checked_map_value_copy(
+        &self, owner: &TypeDecl, method: &MethodDecl, binder: &str,
+    ) -> bool {
+        self.generic_checked_map_value_copies.get(&MethodKey::source_method(owner, method))
+            .is_some_and(|binders| binders.contains(binder))
+    }
+
     pub(crate) fn uses_checked_map_key_contract(&self) -> bool {
         !self.generic_checked_map_keys.is_empty()
     }
@@ -16465,16 +16524,17 @@ fn checked_map_query_binders(
     plan: &SignaturePlan,
     context: crate::expr_shape::ExprShapeContext<'_>,
     lexical_outer: Option<&TypeDecl>,
-) -> std::collections::BTreeSet<String> {
+) -> (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
     use crate::call_plan::{CallTargetPlan, NativeCollectionMethod};
     use crate::expr_shape::ShapeEnv;
 
     let keys = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let values = std::cell::RefCell::new(std::collections::BTreeSet::new());
     if owner.type_params.is_empty() && method.type_params.is_empty() {
-        return keys.into_inner();
+        return (keys.into_inner(), values.into_inner());
     }
     let (Some(body), Some(signature)) = (&method.body, plan.method_signature(owner, method))
-    else { return keys.into_inner(); };
+    else { return (keys.into_inner(), values.into_inner()); };
     let mut env = crate::expr_shape::shape_env_for_method(owner, method, signature, plan);
     if let Some(outer) = lexical_outer {
         env.seed_lexical_outer_instance_fields(&crate::expr_shape::shape_env_for_type(outer, plan));
@@ -16516,12 +16576,15 @@ fn checked_map_query_binders(
             | NativeCollectionMethod::MapGetOrDefault | NativeCollectionMethod::MapContainsKey
             | NativeCollectionMethod::MapInsert | NativeCollectionMethod::MapRemove);
         }
-        if uses_keys
-            && let Some(key) = RustSlotShape::native_child_type_at_path(&shape.java_ty, &[0])
-            && let JavaType::Named { name, args } = crate::types::without_nullable(&key)
-            && args.is_empty() && (owner.type_params.contains(name) || method.type_params.contains(name))
-        {
-            keys.borrow_mut().insert(name.clone());
+        if uses_keys {
+            for (index, binders) in [&keys, &values].into_iter().enumerate() {
+                if let Some(child) = RustSlotShape::native_child_type_at_path(&shape.java_ty, &[index])
+                    && let JavaType::Named { name, args } = crate::types::without_nullable(&child)
+                    && args.is_empty() && (owner.type_params.contains(name) || method.type_params.contains(name))
+                {
+                    binders.borrow_mut().insert(name.clone());
+                }
+            }
         }
         Some(())
     };
@@ -16536,7 +16599,7 @@ fn checked_map_query_binders(
             expression: &expression, handles: &|_| false, learn: Some(&learn),
         },
     );
-    keys.into_inner()
+    (keys.into_inner(), values.into_inner())
 }
 
 fn publish_generic_query_requirements(
@@ -16568,15 +16631,17 @@ fn publish_generic_query_requirements(
         .with_external_index(&external_index);
     let owners: HashMap<_, _> = program.types.iter().flat_map(signature_constant_owner_tree)
         .map(|owner| (owner.name.as_str(), owner)).collect();
-    let checked_keys = declarations.iter().filter_map(|(key, &(owner, method))| {
-        let mut binders = if has_checked_fields {
+    let mut checked_keys = HashMap::new();
+    let mut checked_values = HashMap::new();
+    for (key, &(owner, method)) in &declarations {
+        let (mut binders, values) = if has_checked_fields {
             let lexical_outer = owner.compiler_anonymous_origin.as_ref().and_then(|origin| {
                 let outer = *owners.get(facts.captures.outer_this_type_for_type(&owner.name)?)?;
                 origin.matches_retained_enclosing_type(outer).then_some(outer)
             });
             checked_map_query_binders(owner, method, plan, context, lexical_outer)
         } else {
-            std::collections::BTreeSet::new()
+            Default::default()
         };
         binders.extend(owner.members.iter().filter_map(|member| {
             let Member::Type(child) = member else { return None; };
@@ -16585,10 +16650,14 @@ fn publish_generic_query_requirements(
             retained_checked_map_key_binder(child, owner, plan, facts).map(str::to_owned)
         }));
         binders.extend(constraints.checked_map_collector_keys.get(key).cloned());
-        (!binders.is_empty()).then(|| (key.clone(), binders))
-    }).collect();
+        if !binders.is_empty() { checked_keys.insert(key.clone(), binders); }
+        if !values.is_empty() { checked_values.insert(key.clone(), values); }
+    }
     plan.generic_checked_map_keys = checked_keys;
-    if plan.generic_list_queries.is_empty() && plan.generic_checked_map_keys.is_empty() {
+    plan.generic_checked_map_value_copies = checked_values;
+    if plan.generic_list_queries.is_empty() && plan.generic_checked_map_keys.is_empty()
+        && plan.generic_checked_map_value_copies.is_empty()
+    {
         return;
     }
     let mut edges = Vec::new();
@@ -16620,7 +16689,9 @@ fn publish_generic_query_requirements(
     }
     // Close only over selected callable edges. Constructors, getters and
     // unrelated methods can still form the same physical generic owner.
-    for requirements in [&mut plan.generic_list_queries, &mut plan.generic_checked_map_keys] {
+    for requirements in [&mut plan.generic_list_queries, &mut plan.generic_checked_map_keys,
+        &mut plan.generic_checked_map_value_copies]
+    {
         loop {
             let mut pending = Vec::new();
             for (caller, body, callee, substitutions) in &edges {

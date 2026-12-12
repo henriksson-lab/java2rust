@@ -272,6 +272,102 @@ fn selected_named_sorted_keys(
     }))
 }
 
+pub(super) fn linked_field_plan<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<crate::native_linked_map_field::Plan<'a>> {
+    if !crate::native_linked_map_field::candidate(owner) {
+        return None;
+    }
+    let prepared = ctx.prepared_original_types?;
+    [ctx.support_local_type_program, ctx.program].into_iter().find_map(|program| {
+        let scope = prepared.constructor_body_scope(program).ok().flatten()?;
+        crate::native_linked_map_field::select(owner, prepared, &scope, ctx.facts)
+    })
+}
+
+pub(super) fn lower_anonymous_linked_field_birth(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx<'_>, refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    if target.view != ViewShape::CheckedHashMap || target.native_allocation.sync() {
+        return None;
+    }
+    let Expr::New { args, body: Some(_), .. } = expr else { return None; };
+    let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+    let plan = linked_field_plan(owner, ctx)?;
+    if !plan.birth(expr) {
+        return None;
+    }
+    let mut statements = Vec::new();
+    let mut operands = Vec::new();
+    for (index, (argument, primitive)) in args.iter().zip([PrimitiveType::Int, PrimitiveType::Float, PrimitiveType::Boolean]).enumerate() {
+        let slot = Slot::Argument(RustSlotShape::for_storage(JavaType::Primitive(primitive)));
+        let value = lower_expr_for_slot_with_refinements(argument, env, slot, ctx, refinements);
+        let name = env.fresh_local_name(&format!("__java_linked_map_argument_{index}"));
+        statements.push(ordered_assignment_let_stmt(&name, value));
+        operands.push(RustExpr::Var(name));
+    }
+    let allocation = env.fresh_local_name("__java_linked_map");
+    let new = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "with_linked_order_result"]), operands);
+    statements.push(ordered_assignment_let_stmt(&allocation, apply_result_value_policy_from_ctx(new, ctx)));
+    let limit = env.fresh_local_name("__java_eviction_limit");
+    let callback = env.fresh_local_name("__java_eviction_callback");
+    let read = |field: &FieldDecl| field_projection(
+        RustExpr::Var("self".into()), &crate::java_naming::source_instance_field_rust_name(owner, &field.name),
+    );
+    statements.push(ordered_assignment_let_stmt(&limit, read(plan.limit)));
+    statements.push(ordered_assignment_let_stmt(&callback, apply_clone_projection(force_shared_borrow_projection(read(plan.callback)))));
+
+    let map = env.fresh_local_name("__java_eviction_map");
+    let entry = env.fresh_local_name("__java_eviction_entry");
+    let key = env.fresh_local_name("__java_eviction_key");
+    let value = env.fresh_local_name("__java_eviction_value");
+    let call_name = context_method_effective_rust_name(&plan.callback_owner.name, plan.callback_method, ctx);
+    let checked_ctx = LowerCtx { result_propagation_mode: ResultPropagationMode::Propagate, ..ctx };
+    let receiver = unwrap_required_java_value(
+        apply_clone_projection(force_shared_borrow_projection(RustExpr::Var(callback))),
+        checked_ctx,
+    );
+    let invoke = receiver_method_call_projection_exact(receiver, &call_name,
+        vec![RustExpr::Var(key.clone()), RustExpr::Var(value.clone())]);
+    let branch = RustExpr::Block {
+        stmts: vec![
+            ordered_assignment_let_stmt(&key, receiver_method_call_projection_exact(RustExpr::Var(entry.clone()), "key", vec![])),
+            ordered_assignment_let_stmt(&value, receiver_method_call_projection_exact(RustExpr::Var(entry.clone()), "value", vec![])),
+            RustStmt::Expr(propagate_result_projection(invoke)),
+        ],
+        tail: Some(Box::new(RustExpr::Literal("true".into()))),
+    };
+    let op = match plan.comparison {
+        BinaryOp::Lt => "<", BinaryOp::Le => "<=", BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=", BinaryOp::Eq => "==", BinaryOp::Ne => "!=",
+        _ => unreachable!("authenticated eviction comparison"),
+    };
+    let condition = RustExpr::Binary {
+        op: op.into(),
+        left: Box::new(RustExpr::Cast {
+            expr: Box::new(receiver_method_call_projection_exact(RustExpr::Var(map.clone()), "len", vec![])),
+            ty: "i32".into(),
+        }),
+        right: Box::new(RustExpr::Var(limit)),
+    };
+    let test = RustExpr::If {
+        condition: Box::new(condition),
+        then_expr: Box::new(branch),
+        else_expr: Box::new(RustExpr::Block { stmts: vec![], tail: Some(Box::new(RustExpr::Literal("false".into()))) }),
+    };
+    let hook = RustExpr::Closure {
+        is_move: true,
+        params: [map, entry].into_iter().map(|pattern| RustClosureParam { pattern, ty: None }).collect(),
+        return_type: None,
+        body: RustClosureBody::Expr(Box::new(function_call_projection(RustExpr::path(["Ok"]), vec![test]))),
+    };
+    let value = receiver_method_call_projection_exact(RustExpr::Var(allocation), "with_linked_eviction", vec![hook]);
+    let value = if target.optional_element_type().is_some() { option_some_projection(value) } else { value };
+    let needs = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeCheckedHashMap);
+    Some(needs.preserve(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), RustExpr::Block {
+        stmts: statements, tail: Some(Box::new(value)),
+    })))
+}
+
 pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> Option<RustExpr> {
     let target = slot_target_shape(slot)?;
     if target.view != ViewShape::CheckedHashMap || !matches!(expr, Expr::New { .. }) {
@@ -1121,6 +1217,7 @@ fn lower_operation(
         }
         NativeCollectionMethod::Len => ("len", false),
         NativeCollectionMethod::IsEmpty => ("is_empty", false),
+        NativeCollectionMethod::Clear if parent.view == ViewShape::CheckedHashMap => ("clear", false),
         _ => return refuse("selected native Map operation lacks a checked HashMap adapter"),
     };
     let handle = env.fresh_local_name("__java_checked_map");
@@ -1278,6 +1375,7 @@ fn lower_operation(
             },
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)),
         ),
+        NativeCollectionMethod::Clear => (call, RustSlotShape::for_storage(JavaType::Void)),
         _ => (
             call,
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean)),

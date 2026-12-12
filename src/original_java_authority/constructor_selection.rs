@@ -399,6 +399,11 @@ impl PreparedOriginalConstructorSelections {
         Ok(selected.map(|row| &row.context))
     }
     pub(crate) fn validate_environment(&self) -> Result<(), String> { self.environment.validate_unchanged() }
+    pub(crate) fn anonymous_allocation_descriptor_snapshot(
+        &self, context: &OriginalExecutableContext, site: Span, anonymous: &VerifiedAnonymousClass,
+    ) -> Result<Option<&str>, String> {
+        self.environment.anonymous_allocation_descriptor_snapshot(context, site, anonymous)
+    }
     // Used only after a checked replay scope has authenticated the current
     // complete program. Unit path/role are retained, never supplied by a caller.
     pub(crate) fn selection_in_context_snapshot(&self, context: &OriginalExecutableContext,

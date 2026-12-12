@@ -5537,6 +5537,11 @@ fn function_type_params_with_clone_cache(
         {
             bounds.push("JavaCheckedHashMapKey".to_owned());
         }
+        if let (Some(owner), Some(method), Some(context)) = (owner, method, cache.storage_context)
+            && context.signatures.requires_generic_checked_map_value_copy(owner, method, name)
+        {
+            bounds.push("Clone".to_owned());
+        }
         let needs_any = {
             let mut memo = cache.search.borrow_mut();
             let mut search = cache.search_with_memo(&mut memo);
@@ -10242,7 +10247,9 @@ pub(crate) fn source_method_class_type_param_capabilities_with_cache(
                     bounds.push(bound);
                 }
             }
-            if source_method_class_type_param_needs_clone_bound(
+            if cache.storage_context.is_some_and(|context| {
+                context.signatures.requires_generic_checked_map_value_copy(ty, method, type_param)
+            }) || source_method_class_type_param_needs_clone_bound(
                 ty,
                 method,
                 type_param,

@@ -92,6 +92,7 @@ mod native_generic_field_comparable;
 mod native_output_stream_call;
 mod native_map_object_query;
 mod native_checked_hash_map_field;
+mod native_linked_map_field;
 mod native_checked_map_key_tree;
 mod native_reference_array_sort;
 mod native_throwable_constructor_operation;
@@ -1980,6 +1981,9 @@ fn build_batch_translation_context_with_world(
     timings.global_signature_ms = signature_start.elapsed().as_millis();
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
     if !world.is_jvm() {
+        representations.record_native_linked_map_births(
+            &support_program, &semantic.facts, &signature_plan, source_symbols.prepared_original_type_replay(),
+        );
         representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
         representations.install_hierarchy_products(&support_program, &signature_plan);
         representations.complete_construction_headers_with_original_types(
@@ -2597,6 +2601,9 @@ fn translate_parsed_source_with_context(
         &mut semantic.facts, support_program, summary_program, &source_emission, None,
         source_symbols.prepared_original_type_replay(),
     ).into_parts().0;
+    representations.record_native_linked_map_births(
+        &semantic_program, &semantic.facts, &signatures, source_symbols.prepared_original_type_replay(),
+    );
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.complete_construction_headers_with_original_types(

@@ -438,7 +438,7 @@ pub(super) fn parse_observation(
         .original_syntax
         .executable_context_at(&f[1], context_span, &f[5])
         .cloned();
-    let context = original_context.clone().filter(|context| {
+    let mut context = original_context.clone().filter(|context| {
             caller_owner.as_ref().is_some_and(|owner| match context {
                 OriginalExecutableContext::NamedCallable(id) => {
                     if f[1] == "CONSTRUCTOR" {
@@ -453,6 +453,18 @@ pub(super) fn parse_observation(
                 OriginalExecutableContext::InitializerBlock { owner: id, .. } => id == owner,
             })
         });
+    if context.is_none() && caller_owner.is_none() && f[10] == "METHOD"
+        && let Some(candidate @ OriginalExecutableContext::NamedCallable(method)) = original_context.as_ref()
+        && f[1] == "METHOD"
+        && unit.original_syntax.call_site_at(site).is_some_and(|call| {
+            call.executable_context() == candidate && call.original_name() == f[14]
+        })
+        && unit.original_syntax.anonymous_classes.iter().any(|owner| {
+            owner.body_byte_range() == (owner_span.start()..owner_span.end()) && owner.has_direct_method(method)
+        })
+    {
+        context = Some(candidate.clone());
+    }
     let anonymous_constructor_context = if context.is_none()
         && caller_owner.is_none()
         && f[10] == "NEW"
@@ -582,6 +594,35 @@ pub(super) fn parse_observation(
     })
 }
 impl VerifiedOriginalEnvironment {
+    pub(super) fn anonymous_allocation_descriptor_snapshot(
+        &self, context: &OriginalExecutableContext, site: Span, anonymous: &VerifiedAnonymousClass,
+    ) -> Result<Option<&str>, String> {
+        let id = anonymous.original();
+        if site.start() != id.construction_start || site.end() != id.construction_end
+            || context.original_source() != id.unit.as_ref()
+        {
+            return Ok(None);
+        }
+        let mut rows = self.executable_edges.iter().filter(|row| {
+            row.edge == "NEW" && row.site == site && row.context.as_ref() == Some(context)
+                && row.target_origin == "SOURCE_UNPOSITIONED" && row.target_nesting == "ANONYMOUS"
+                && row.target_binary == anonymous.binary_owner() && row.declaration.is_none() && row.owner.is_none()
+                && row.mode == InvocationMode::Constructor && row.receiver_role == ReceiverRole::None
+                && self.sources.get(&row.source).is_some_and(|source| source.as_str() == id.unit.as_ref()
+                    && self.anonymous_classes.iter().any(|class| {
+                        class.source == row.source && class.binary_owner == row.target_binary
+                            && class.base_descriptor == anonymous.base_descriptor()
+                            && utf16_to_original_utf8(source, class.new_start_utf16) == Some(id.construction_start)
+                            && utf16_to_original_utf8(source, class.new_end_utf16) == Some(id.construction_end)
+                            && utf16_to_original_utf8(source, class.body_start_utf16) == Some(id.body_start)
+                            && utf16_to_original_utf8(source, class.body_end_utf16) == Some(id.body_end)
+                    }))
+        });
+        let selected = rows.next();
+        if rows.next().is_some() { return Err("ambiguous original anonymous allocation".into()); }
+        Ok(selected.map(|row| row.descriptor.as_str()))
+    }
+
     pub(super) fn anonymous_stock_sorted_key_initializer(
         &self,
         anonymous: &VerifiedAnonymousClass,

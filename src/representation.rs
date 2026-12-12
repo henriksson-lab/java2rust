@@ -39,6 +39,7 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RepresentationPlan {
     world_plan: crate::execution_world::WorldPlan,
+    native_linked_map_births: Vec<Expr>,
     /// Native primitive array classes exposed through erased Object values.
     /// This is a typed-header policy, independent of Object's own carrier.
     canonical_primitive_arrays: crate::native_primitive_array_policy::NativePrimitiveArrayPolicy,
@@ -3647,6 +3648,20 @@ impl RepresentationPlan {
         self.diagnostics_for_program_with_anonymous_context(program, program)
     }
 
+    pub(crate) fn record_native_linked_map_births(
+        &mut self, program: &Program, facts: &FactSet, signatures: &crate::signature::SignaturePlan,
+        prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    ) {
+        let Some(prepared) = prepared else { return; };
+        let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+        self.native_linked_map_births = all_types(program).into_iter().filter_map(|owner| {
+            let plan = crate::native_linked_map_field::select(owner, prepared, &scope, facts)?;
+            let slot = signatures.field_shape(&owner.name, &plan.field.name)?;
+            (slot.view == crate::slot_shape::ViewShape::CheckedHashMap && !slot.native_allocation.sync())
+                .then(|| plan.creation.clone())
+        }).collect();
+    }
+
     pub fn diagnostics_for_program_with_anonymous_context(
         &self,
         program: &Program,
@@ -4417,7 +4432,9 @@ fn collect_anonymous_class_diagnostics_for_expr(
             }
         }
         Expr::New { ty, args, body, .. } => {
-            if anonymous_priority_queue_comparator_constructor_is_supported(ty, args)
+            if plan.is_some_and(|plan| plan.native_linked_map_births.iter().any(|birth| {
+                crate::original_java_authority::exact_expr_image(birth, expr)
+            })) || anonymous_priority_queue_comparator_constructor_is_supported(ty, args)
                 || anonymous_functional_interface_is_supported(
                     ty,
                     args,

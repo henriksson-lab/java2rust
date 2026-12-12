@@ -298,6 +298,26 @@ impl<'a> PreparedConstructorBodyScope<'a> {
         self.new_selection(context, current)
     }
 
+    pub(crate) fn anonymous_allocation_descriptor(
+        &self, owner: &TypeDecl, context: &OriginalExecutableContext, current: &Expr,
+        anonymous: &crate::original_java_authority::VerifiedAnonymousClass,
+    ) -> Result<Option<&str>, String> {
+        let Expr::New { origin, body: Some(_), .. } = current else { return Ok(None); };
+        let Some(site) = origin.source_span() else { return Ok(None); };
+        if !self.contains_current_type(owner) || origin.anonymous_class() != Some(anonymous.original())
+            || !owner.members.iter().any(|member| named_executable_context(member).as_ref() == Some(context))
+        {
+            return Ok(None);
+        }
+        let mut exact = 0;
+        let roots = visit_context(self.current, context, &mut |expression| {
+            exact += usize::from(exact_expr_image(expression, current));
+        });
+        if roots != 1 || exact != 1 { return Ok(None); }
+        self.replay.constructor_selections().expect("scope has catalogue")
+            .anonymous_allocation_descriptor_snapshot(context, site, anonymous)
+    }
+
     /// Replay from a direct anonymous method in the complete registered
     /// program. The emitted base payload is a representation detail and
     /// cannot vouch for the lexical owner of this constructor expression.

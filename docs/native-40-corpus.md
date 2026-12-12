@@ -1461,3 +1461,61 @@ operand retains the original DD allocation.
 The frozen normal CLI and regular library have SHA-256 digests
 `07df4b3022bc9ca82cfce2b27fe7c28995777d1fedace3258bd23da3d6945b18` and
 `a188d2c7c15bef9255b5c57533a7b0e7865475e160136c839ae4d6b3b918997c`.
+
+## HTSJDK ResourceLimitedMap
+
+The packet contains 15 explicit declarations across two files and one
+javac-derived anonymous constructor. The frozen predecessor emitted an
+unordered hash-map carrier, rejected the anonymous allocation assignment, and
+generated two invalid entry traversals. Both functor methods also lacked their
+checked result ABI. The guarded copied-output diagnostic matched all 20 Java 17
+observations before translator changes began.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ResourceLimitedMap` | Compiled source owner retaining a checked access-order map. |
+| `hashTableLoadFactor` | Original float constant, used in both capacity computation and construction. |
+| `map` | Private final field storing the checked linked map with nullable key and value slots. |
+| `cacheSize` | Final signed integer and eviction threshold. |
+| `functor` | Final nullable reference to the original callable provider. The eviction closure retains that provider's reference header. |
+| `ResourceLimitedMap(int, ResourceLimitedMapFunctor)` | Evaluates the original prefix, capacity calculation, and three ordered constructor operands, then validates and builds the linked allocation before publishing the field. |
+| Anonymous `LinkedHashMap<Key, Value>` | Checked linked allocation with its own map identity and a retaining eviction hook. |
+| Derived anonymous constructor | Its exact original allocation receipt binds the unpositioned javac owner, the written bootstrap base with its lexical binders, and the `(IFZ)V` constructor shape. |
+| `removeEldestEntry(Map.Entry)` | Uses current size and the owning entry node after insertion. A true result removes the oldest entry. If the callback throws, the just-inserted mapping stays in the map. |
+| `get(Key)` | Tests presence, calls the functor on a miss, inserts through the hook, and then performs the access-order lookup. A present null value bypasses the factory. |
+| `remove(Key)` | Performs a checked key lookup and removes the selected entry while retaining its nullable return value. |
+| `containsKey(Key)` | Performs a checked presence query without touching access order. |
+| `finalizeAll()` | Walks live entries in access order and invokes the functor with the original nullable operands. Clears the map only after traversal succeeds. |
+| `ResourceLimitedMapFunctor` | Emits the source interface and its Native reference dispatch wrappers. |
+| `makeValue(Key)` | Checked callable accepting a nullable key and returning a nullable value. |
+| `finalizeValue(Key, Value)` | Checked callable accepting nullable key and value references. |
+
+The allocation proof confirms the override's original bootstrap entry
+parameter and inherited size call, the direct final enclosing-field reads,
+and the exact source functor method before replacing the anonymous
+allocation with a retained hook. This scope covers the packet's original
+override. Caller-supplied Java providers need a translated implementation in
+the executable source closure. A Native embedding can provide the emitted
+functor trait with owning reference semantics and checked exceptions.
+
+The normal CLI and regular library have SHA-256 digests
+`037e6a71590a4da4974dafe209f326d18ca7fa505f8b0189851d85bb67b231d1` and
+`1947ed022612da9f207bb0c1bf4eddea58c97a1ebcb94807b03e96b3d8075323`. The isolated Native executable matched all 20 rows from two
+independently compiled Java 17 runs with empty stderr. Stdout SHA-256
+is `e4b4d6cb3cac7c62fa0061f8927c81c4c9d2e0f85dd67c1a8dea2162975ade73`.
+
+A separately compiled three-file observation translates a Java functor
+implementation as well. Rust and Java both produced `211`. The two
+callback methods forward nullable String arguments through the original
+provider identity. The fact-aware bridge recognizes that both String
+spellings select the same default Java owner and preserves the settled
+checked result and owned or borrowed argument slots.
+
+The checked-map runtime revision matched all 26 JTS ObjectCounter rows across five
+observations, plus five HTSJDK ListMap rows and seven Picard GraphComponents
+rows. The retained linked-map controls added nine Java 17 observations and
+verified that clearing through an alias invalidates an active cursor while a
+detached entry retains its original identity. The named LinkedHashMap
+override fixture also matched its three Java 17 observations. No earlier
+packet uses the specialized source-interface String parameter pattern
+changed in the final producer.

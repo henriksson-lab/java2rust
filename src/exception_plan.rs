@@ -806,6 +806,22 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.reasons.push(FallibilityReason::NativeCharsetConstructorValidationThrow);
     }
     if !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        if let Some(prepared) = prepared
+            && let Ok(Some(scope)) = prepared.constructor_body_scope(program)
+        {
+            for declaration in crate::original_java_authority::source_declaration_sites(program) {
+                let owner = declaration.owner();
+                let Some(plan) = crate::native_linked_map_field::select(owner, prepared, &scope, facts) else { continue; };
+                let entry = callables.entry(CallableKey::source_constructor_for_type(owner, plan.constructor)).or_default();
+                entry.returns_result = true;
+                entry.reasons.push(FallibilityReason::NativeLinkedHashMapConstructorValidationThrow);
+                for method in plan.callback_methods() {
+                    let entry = callables.entry(CallableKey::source_method_for_type(plan.callback_owner, method)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::OpenCallbackParameterThrow);
+                }
+            }
+        }
         for declaration in crate::original_java_authority::source_declaration_sites(program) {
             let owner = declaration.owner();
             let Some(layout) = facts.native_hash_map_parent_layouts.lookup(owner, facts) else { continue; };

@@ -13329,6 +13329,16 @@ fn apply_representation_aware_constructor_signature(
     ctor: &ConstructorDecl,
     ctx: LowerCtx,
 ) -> RustFunction {
+    if let Some(plan) = checked_hash_map::linked_field_plan(ty, ctx)
+        && plan.constructor.span == ctor.span
+    {
+        for binder in plan.map_children().iter().filter_map(|ty_arg| crate::native_linked_map_field::binder(ty, ty_arg)) {
+            let bound = format!("{binder}: Clone");
+            if !function.where_bounds.contains(&bound) {
+                function.where_bounds.push(bound);
+            }
+        }
+    }
     prepend_assigned_constructor_parameter_shadows(ctor, &mut function.body);
     let coder_base = ctx.facts.native_charset_base_layouts.lookup_coder(ty, ctx.facts).is_some();
     if !coder_base {
@@ -39595,7 +39605,7 @@ fn lower_iterable_for_each_stmt(
     ))
 }
 
-fn map_entry_loop_uses_read_only_tuple(body: &Block, env: &ShapeEnv, source_name: &str, name: &str) -> bool {
+fn map_entry_loop_uses_read_only_tuple(body: &Block, env: &ShapeEnv, source_name: &str, name: &str, ctx: LowerCtx<'_>) -> bool {
     let entry = |expr: &Expr| matches!(expr, Expr::Var(current, _) if current == source_name || current == name);
     let getter = |expr: &Expr| match expr {
         Expr::Call { receiver: Some(receiver), name, args, .. } => {
@@ -39619,7 +39629,10 @@ fn map_entry_loop_uses_read_only_tuple(body: &Block, env: &ShapeEnv, source_name
             other_leaf(left) && copied_operand(right)
         }
         [Stmt::Expr(Expr::Call { receiver, args, .. })] => {
-            receiver.as_deref().is_none_or(other_leaf) && args.iter().all(copied_operand)
+            receiver.as_deref().is_none_or(|receiver| {
+                other_leaf(receiver) || (!entry(receiver)
+                    && current_instance_field_shape_with_env(receiver, env, ctx).is_some())
+            }) && args.iter().all(copied_operand)
         }
         _ => {
             let mut used = false;
@@ -39640,7 +39653,7 @@ fn retained_semantic_map_shape(
     } else {
         preferred_planned_or_external_call_result_shape(receiver, env, ctx).unwrap_or(inferred)
     };
-    (shape.native_allocation.shared()
+    ((shape.native_allocation.shared() || shape.view == ViewShape::CheckedHashMap)
         && crate::effective_facts::EffectiveFacts::new(ctx.facts)
             .retained_native_map_kind(&shape.java_ty)
             .is_some()
@@ -39654,8 +39667,17 @@ fn capture_retained_map_reference(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
+    let value = lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default());
+    if shape.view == ViewShape::CheckedHashMap && !shape.native_allocation.shared() {
+        let value = apply_clone_projection(force_shared_borrow_projection(value));
+        return if shape.optional_element_type().is_some() {
+            unwrap_required_java_value(value, ctx)
+        } else {
+            value
+        };
+    }
     let value = clone_native_allocation_reference_for_evaluation(
-        lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default()),
+        value,
         shape,
     );
     if shape.optional_element_type().is_some() {
@@ -40538,7 +40560,7 @@ fn lower_enhanced_for_stmt(
             ).is_some_and(|abi| matches!(abi.provenance,
                 crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
             && !var_is_assigned && !mutates_entry_value
-            && map_entry_loop_uses_read_only_tuple(body, env, source_var_name, var_name)
+            && map_entry_loop_uses_read_only_tuple(body, env, source_var_name, var_name, ctx)
         {
             retained_semantic_map_shape(map, env, ctx)
         } else {
@@ -100605,6 +100627,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value) = checked_hash_map::lower_anonymous_linked_field_birth(expr, env, &slot, ctx, refinements) {
+        return value;
+    }
     if let Some(value) = checked_hash_map::lower_field_birth(expr, &slot, ctx) {
         return value;
     }

@@ -693,7 +693,15 @@ pub(super) fn parse_observation(
         .executable_context_at(&f[1], cs, &f[5])
         .cloned()
         .filter(|context| {
-            caller.as_ref().is_some_and(|owner| match context {
+            (caller.is_none() && f[1] == "METHOD"
+                && unit.original_syntax.field_site_at(at, kind).is_some_and(|field| {
+                    field.executable_context() == context && field.original_name() == f[14]
+                })
+                && matches!(context, OriginalExecutableContext::NamedCallable(method)
+                    if unit.original_syntax.anonymous_classes.iter().any(|owner| {
+                        owner.body_byte_range() == (os.start()..os.end()) && owner.has_direct_method(method)
+                    })))
+            || caller.as_ref().is_some_and(|owner| match context {
                 OriginalExecutableContext::NamedCallable(id) => {
                     if f[1] == "CONSTRUCTOR" {
                         id.is_direct_constructor_of(owner)

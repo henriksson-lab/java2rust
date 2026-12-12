@@ -10856,52 +10856,45 @@ fn external_template_method_trait_impl_body(
 }
 
 /// Qualified platform String and the intrinsic language String can describe
-/// the same native return ABI. This is an exact owner equivalence, not Java
-/// covariance: parameter slots and all other return types remain strict.
+/// the same Java declaration after generic specialization. Only the default
+/// backend's exact owner equivalence participates in this comparison.
 fn trait_impl_method_compatibility_error_with_facts(
     interface_method: &MethodDecl,
     implementing_method: &MethodDecl,
     facts: Option<&FactSet>,
 ) -> Option<TraitImplMethodCompatibilityError> {
-    let error = trait_impl_method_compatibility_error(interface_method, implementing_method);
-    if error == Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch)
-        && facts.is_some_and(|facts| {
-            crate::native_jdk_string::same_default_backend_owner(
-                &implementing_method.return_type,
-                &interface_method.return_type,
-                &crate::effective_facts::EffectiveFacts::new(facts),
-            )
-        })
-    {
-        None
-    } else {
-        error
-    }
-}
-
-fn trait_impl_method_compatibility_error(
-    interface_method: &MethodDecl,
-    implementing_method: &MethodDecl,
-) -> Option<TraitImplMethodCompatibilityError> {
     if implementing_method.params.len() != interface_method.params.len() {
         return Some(TraitImplMethodCompatibilityError::ParameterCountMismatch);
     }
+    let effective = facts.map(crate::effective_facts::EffectiveFacts::new);
+    let same_type = |actual: &JavaType, expected: &JavaType| {
+        actual == expected || effective.as_ref().is_some_and(|facts| {
+            crate::native_jdk_string::same_default_backend_owner(actual, expected, facts)
+        })
+    };
     if implementing_method
         .params
         .iter()
         .zip(interface_method.params.iter())
         .any(|(actual, expected)| {
-            actual.ty != expected.ty || actual.is_varargs != expected.is_varargs
+            !same_type(&actual.ty, &expected.ty) || actual.is_varargs != expected.is_varargs
         })
     {
         return Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch);
     }
     // Only the same Java parameter slot can refine a covariant return. Checking
     // returns first lets an unrelated overload look like a covariant override.
-    if implementing_method.return_type != interface_method.return_type {
+    if !same_type(&implementing_method.return_type, &interface_method.return_type) {
         return Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch);
     }
     None
+}
+
+fn trait_impl_method_compatibility_error(
+    interface_method: &MethodDecl,
+    implementing_method: &MethodDecl,
+) -> Option<TraitImplMethodCompatibilityError> {
+    trait_impl_method_compatibility_error_with_facts(interface_method, implementing_method, None)
 }
 
 pub(crate) fn trait_impl_method_message_policy(
@@ -12507,6 +12500,16 @@ class Roots { static DoubleConsumer callback; static Plain plain; }
         parameter_contract.params[0].ty = wrong_arity.params[0].ty.clone();
         parameter_contract.params[0].is_varargs = !wrong_arity.params[0].is_varargs;
         assert_eq!(check(&parameter_contract, &wrong_arity, &facts), Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
+        let mut string_implementation = wrong_arity.clone();
+        string_implementation.params[0].ty = JavaType::String;
+        parameter_contract.params[0].ty = contract.return_type.clone();
+        parameter_contract.params[0].is_varargs = false;
+        assert_eq!(check(&parameter_contract, &string_implementation, &facts), None);
+        assert_eq!(check(&parameter_contract, &string_implementation, &disabled), Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
+        assert_eq!(super::trait_impl_method_compatibility_error(&parameter_contract, &string_implementation),
+            Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
+        parameter_contract.params[0].ty = JavaType::Named { name: "source.String".into(), args: vec![] };
+        assert_eq!(check(&parameter_contract, &string_implementation, &facts), Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
         let mut unrelated = implementation.clone();
         unrelated.return_type = JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
         assert_eq!(check(&contract, &unrelated, &facts), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));

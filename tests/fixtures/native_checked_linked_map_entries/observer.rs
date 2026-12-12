@@ -194,9 +194,41 @@ mod probe {
         println!("split={}|{}|{}|{}|{}", same(&old_lower, &new_lower), !same(&old_higher, &new_higher),
             new_lower.value().unwrap(), new_higher.value().unwrap(), split.len());
     }
+    pub fn bound_eviction_and_clear() {
+        let allocation = Map::with_linked_order_result(4, 0.75, true).unwrap();
+        let identity = allocation.java_reference_identity();
+        let failure = JavaException::new("IllegalStateException", "eviction");
+        let hook_failure = failure.clone();
+        let seen = Rc::new(Cell::new(0));
+        let called = seen.clone();
+        let map = allocation.with_linked_eviction(move |receiver, eldest| {
+            assert_eq!(receiver.java_reference_identity(), identity);
+            assert_eq!(eldest.key().id(), 1);
+            called.set(called.get() + 1);
+            if receiver.len() > 1 { Err(hook_failure.clone()) } else { Ok(false) }
+        });
+        let one = Key::new(1, 1);
+        let two = Key::new(2, 2);
+        let other_view = map.clone();
+        map.put_result(one.clone(), None).unwrap();
+        let detached = find(&map, &one);
+        assert_eq!(other_view.put_result(one.clone(), Some(10)).unwrap(), Some(None));
+        let error = other_view.put_result(two, None).unwrap_err();
+        assert_eq!(error.reference_identity(), failure.reference_identity());
+        assert_eq!(seen.get(), 2);
+        assert_eq!(keys(&map), [1, 2]);
+        let mut entries = map.linked_entries();
+        other_view.clear();
+        assert!(entries.next().unwrap().err().unwrap().is_instance(&["ConcurrentModificationException"]));
+        assert!(map.is_empty());
+        map.put_result(one.clone(), Some(20)).unwrap();
+        assert_eq!(detached.value(), Some(10));
+        assert!(!same(&detached, &find(&map, &one)));
+    }
 }
 
 fn main() {
     probe::eviction();
     probe::generations();
+    probe::bound_eviction_and_clear();
 }
