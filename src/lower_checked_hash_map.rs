@@ -298,6 +298,11 @@ pub(super) fn lower_field_birth(expr: &Expr, slot: &Slot, ctx: LowerCtx<'_>) -> 
         ));
     }
     let value = function_call_projection(RustExpr::path(["JavaCheckedHashMap", "new"]), Vec::new());
+    let value = if target.optional_element_type().is_some() {
+        option_some_projection(value)
+    } else {
+        value
+    };
     let need = crate::runtime_support::RuntimeNeeds::one(
         crate::runtime_support::RuntimeNeed::NativeCheckedHashMap,
     );
@@ -1127,6 +1132,23 @@ fn lower_operation(
         let argument_name = env.fresh_local_name(&format!("__java_checked_map_arg_{index}"));
         if index == 0 {
             let actual = physical_call_value_shape(argument, env, ctx);
+            if parent.view == ViewShape::CheckedHashMap
+                && stored.optional_element_type().is_some()
+                && !stored.native_allocation.sync()
+                && crate::erased_reference_storage::canonical_header_slot(&stored, ctx.facts)
+            {
+                let value = object_query_header(argument, &actual, env, ctx).unwrap_or_else(|| {
+                    lower_argument_for_explicit_slot(argument, env, Slot::Argument(stored), ctx)
+                });
+                statements.push(ordered_assignment_let_stmt(&argument_name, value));
+                let argument = RustExpr::Var(argument_name);
+                lowered.push(if method == NativeCollectionMethod::MapInsert {
+                    argument
+                } else {
+                    force_shared_borrow_projection(argument)
+                });
+                continue;
+            }
             let snapshot_removal = parent.view == ViewShape::CheckedTreeMap
                 && method == NativeCollectionMethod::MapRemove
                 && ctx.current_type.and_then(|name| find_context_type_decl_by_erased_name(ctx, name))

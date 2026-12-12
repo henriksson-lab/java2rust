@@ -7338,11 +7338,29 @@ fn record_native_call_input_domains(
     if args.len() == 2 {
         let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
         let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+        let raw_map = matches!(crate::types::without_nullable(&receiver_ty), JavaType::Named { name, args }
+            if matches!(name.as_str(), "Map" | "java.util.Map") && args.is_empty())
+            && !effective.parsed_source_controls_native_carrier(&receiver_ty);
         if matches!(native_storage_method_for_type(receiver, name, args, &receiver_ty, &storage_types, context),
             Some(crate::call_plan::NativeCollectionMethod::MapInsert | crate::call_plan::NativeCollectionMethod::MapPutIfAbsent))
-            && let Some(read) = crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 1, &crate::effective_facts::EffectiveFacts::new(context.facts))
-            && crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(&read)
-            && let Some(mut target) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context).and_then(|slot| slot.child(&[1]))
+            && let Some(read) = crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 1, &effective)
+                .or_else(|| raw_map.then(|| JavaType::Named { name: "java.lang.Object".into(), args: vec![] }))
+            && effective.native_erased_object_carrier(&read)
+            && let Some(mut target) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context).and_then(|slot| {
+                slot.child(&[1]).or_else(|| {
+                    // This is a potential use. The signature planner grants a
+                    // physical child only for an authenticated raw Map field.
+                    let mut slot = slot;
+                    if !raw_map || !slot.path.is_empty()
+                        || !matches!(slot.root, NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::Field { .. }))
+                    {
+                        return None;
+                    }
+                    slot.path.push(1);
+                    Some(slot)
+                })
+            })
         {
             target.ty = read;
             record_erased_source_header_retention(&args[1], target, facts, owner, &storage_types, context);

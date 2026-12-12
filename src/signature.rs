@@ -669,6 +669,8 @@ pub enum SignatureConstraint {
     /// real RequiredOwnership/StorageSlot obligations remain authoritative.
     ApiOwnedFallback,
     RequiredRawCollectionSchema { receipt:crate::erased_reference_storage::VerifiedRawCollectionDeclaration, nominal:JavaType },
+    /// A declaration-local raw Map with an authenticated checked storage domain.
+    CheckedRawMapStorage(crate::original_java_authority::OriginalTypeUseId),
     RequiredCanonicalErasedHeaderAt(Vec<usize>),
     RequiredNativeAllocation(crate::storage_strategy::StoragePlacement),
     RequiredNestedNativeAllocation {
@@ -3987,14 +3989,19 @@ fn seed_checked_hash_map_fields(
     prepared: Option<&PreparedOriginalTypeReplay>,
     constraints: &mut SignatureConstraintState,
 ) {
+    use crate::native_checked_hash_map_field::{self, CheckedHashMapFieldKind};
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use crate::original_string_type_binding::{MemberTypePosition, named_executable_context};
+
     let Some(prepared) = prepared else { return; };
     let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let namespace = prepared.namespace();
+    let original_owners = crate::original_java_authority::source_declaration_sites(namespace);
+    let member_types = prepared.member_type_transport_scope(namespace);
     for owner in program.types.iter().flat_map(signature_constant_owner_tree) {
         for member in &owner.members {
             let Member::Field(field) = member else { continue; };
-            if crate::native_checked_hash_map_field::selected(owner, field, prepared, &scope, facts).is_none() {
-                continue;
-            }
+            let Some(kind) = native_checked_hash_map_field::selected(owner, field, prepared, &scope, facts) else { continue; };
             let Some(slot) = constraints.fields.get_mut(&FieldKey::source_field(owner, field))
             else { continue; };
             push_unique_signature_constraints(slot, &[
@@ -4003,6 +4010,54 @@ fn seed_checked_hash_map_fields(
                 SignatureConstraint::NullableMapKey,
                 SignatureConstraint::NullableValueAtPath(vec![1]),
             ]);
+            if kind != CheckedHashMapFieldKind::Erased { continue; }
+            let Some(origin) = field.original_type_use.as_ref() else { continue; };
+            push_unique_signature_constraints(slot, &[
+                SignatureConstraint::CheckedRawMapStorage(origin.clone()),
+                SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![0]),
+                SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![1]),
+            ]);
+            let Some(member_types) = &member_types else { continue; };
+            let mut owners = original_owners.iter().map(|site| site.owner()).filter(|original| {
+                original.source_names == owner.source_names
+            });
+            let Some(original_owner) = owners.next() else { continue; };
+            if owners.next().is_some() { continue; }
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                let Some(body) = &method.body else { continue; };
+                let Some(context) = named_executable_context(member) else { continue; };
+                let Some(original_member) = original_owner.members.iter().find(|original| {
+                    named_executable_context(original).as_ref() == Some(&context)
+                }) else { continue; };
+                let Member::Method(original) = original_member else { continue; };
+                let key = MethodKey::source_method(owner, method);
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expression| {
+                    let Some(Expr::Var(name, _)) = native_checked_hash_map_field::erased_call_key(
+                        owner, field, &context, &scope, facts, expression,
+                    ) else { return; };
+                    let Some(ordinal) = method.params.iter().position(|param| param.name == *name)
+                    else { return; };
+                    let Some(original_param) = original.params.get(ordinal) else { return; };
+                    if original_param.source_name == method.params[ordinal].source_name
+                        && matches!(member_types.member_declaration_graph(
+                            original_owner, original_member, MemberTypePosition::MethodParameter(ordinal),
+                            &original_param.ty,
+                        ), Some(OriginalJavaTypeSelection::Declared {
+                            binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                            enclosing: None, arguments,
+                        }) if binary_name == "java.lang.Object" && module == "java.base" && arguments.is_empty())
+                    {
+                        for requirement in [
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![]),
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                        ] {
+                            add_method_param_constraint(constraints, &key, name, requirement);
+                        }
+                    }
+                });
+            }
         }
     }
 }
@@ -22592,7 +22647,8 @@ impl MergedSignatureConstraints {
                 self.storage_slot =
                     merge_signature_flag_requirement_policy(self.storage_slot, true).kept();
             }
-            SignatureConstraint::NullableSequenceElement
+            SignatureConstraint::CheckedRawMapStorage(_)
+            | SignatureConstraint::NullableSequenceElement
             | SignatureConstraint::NullableSequenceElementAtDepth(_)
             | SignatureConstraint::NullableValueAtPath(_)
             | SignatureConstraint::NullableMapKey => {}
@@ -22653,7 +22709,8 @@ pub fn signature_constraint_provenance(
 ) -> SignatureConstraintProvenance {
     match constraint {
         SignatureConstraint::RequiredDispatch(DispatchShape::JvmReference)=>SignatureConstraintProvenance::JvmReferenceRequirement,
-        SignatureConstraint::RequiredRawCollectionSchema{..}=>SignatureConstraintProvenance::VerifiedRawCollectionSchema,
+        SignatureConstraint::RequiredRawCollectionSchema{..}
+        | SignatureConstraint::CheckedRawMapStorage(_) => SignatureConstraintProvenance::VerifiedRawCollectionSchema,
         SignatureConstraint::RequiredCanonicalErasedHeaderAt(_)=>SignatureConstraintProvenance::CanonicalErasedHeaderRequirement,
         SignatureConstraint::ApiOwnedFallback => {
             SignatureConstraintProvenance::ApiOwnershipFallback
@@ -23838,8 +23895,10 @@ fn constrained_field_shape(
         && !facts
             .type_capability_overrides_for(java_ty)
             .any(|fact| fact.provenance == FactProvenance::ParsedSource);
+    let physical = constraints.iter().any(|constraint| matches!(constraint, SignatureConstraint::CheckedRawMapStorage(_)))
+        .then(|| raw_checked_map_type(java_ty)).flatten();
     let mut constrained_java_ty = local_java_type_with_signature_constraints_and_nominal(
-        java_ty, java_ty, &constraints,
+        physical.as_ref().unwrap_or(java_ty), java_ty, &constraints,
     );
     if builtin_boxed_primitive
         && constraints_require_nullable_storage(&constraints)
@@ -47238,6 +47297,16 @@ mod intrinsic_generic_storage_contracts {
     }
 }
 
+fn raw_checked_map_type(declared: &JavaType) -> Option<JavaType> {
+    let JavaType::Named { name, args } = crate::types::without_nullable(declared) else { return None; };
+    if !args.is_empty() || !matches!(name.as_str(), "Map" | "java.util.Map") { return None; }
+    let object = crate::types::nullable_java_type(JavaType::Named { name: "java.lang.Object".into(), args: vec![] });
+    let physical = JavaType::Named { name: "java.util.Map".into(), args: vec![object.clone(), object] };
+    Some(if crate::types::nullable_element_type(declared).is_some() {
+        crate::types::nullable_java_type(physical)
+    } else { physical })
+}
+
 /// Physical native storage is declaration-local authority. Never borrow a
 /// different node's raw receipt, nor replace the original nominal Java IR.
 fn effective_native_storage_type(
@@ -47245,6 +47314,14 @@ fn effective_native_storage_type(
 ) -> JavaType {
     let mut selected = None;
     for requirement in collection_storage_node_constraints(state, node).unwrap_or_default() {
+        if let SignatureConstraint::CheckedRawMapStorage(origin) = requirement {
+            if matches!(node, SignatureDependencyNode::Field { .. })
+                && state.original_storage_origins.get(node) == Some(origin)
+            {
+                return raw_checked_map_type(declared).unwrap_or_else(|| declared.clone());
+            }
+            continue;
+        }
         let SignatureConstraint::RequiredRawCollectionSchema { receipt, nominal } = requirement else { continue; };
         if state.original_storage_origins.get(node) != Some(receipt.type_use_origin()) { return declared.clone(); }
         let mut shape = RustSlotShape::for_storage(declared.clone());

@@ -262,6 +262,43 @@ pub(crate) fn original_source_may_rebind_field(source: &str, field: &str) -> Opt
     Some(false)
 }
 
+/// Count raw spelling candidates even in source that ordinary lowering skips.
+/// A same-named local or member is intentionally counted as a possible use.
+pub(crate) fn original_source_identifier_count(source: &str, name: &str) -> Option<usize> {
+    let decode = |text| String::from_utf16(&crate::java_literal::unicode_units(text).ok()?).ok();
+    let name = decode(name)?;
+    let decoded;
+    let source = if source.contains("\\u") {
+        decoded = decode(source)?;
+        &decoded
+    } else {
+        source
+    };
+    if !source.contains(&name) {
+        return Some(0);
+    }
+
+    let mut diagnostics = DiagnosticBag::new();
+    let tree = parse_tree(source, &mut diagnostics)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+
+    let mut count = 0;
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), "identifier" | "type_identifier")
+            && source.get(node.byte_range())? == name
+        {
+            count += 1;
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor).filter(|child| !child.is_extra()));
+    }
+    Some(count)
+}
+
 fn parse_package(root: tree_sitter::Node, source: &str) -> Option<String> {
     named_children(root)
         .into_iter()

@@ -14,6 +14,12 @@ impl<T: JavaCheckedHashMapKey> JavaCheckedHashMapKey for Option<T> {
     }
 }
 
+impl JavaCheckedHashMapKey for JavaErasedValue {
+    fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
+        java_hash_map_compare_headers(self, other)
+    }
+}
+
 impl JavaCheckedHashMapKey for JavaString {
     fn java_map_comparable_result(&self, other: &Self) -> Result<Option<i32>, JavaException> {
         Ok(Some(self.java_compare(other)))
@@ -1021,12 +1027,14 @@ impl<K: JavaCheckedHashMapKey, V: Clone> JavaCheckedHashMap<K, V> {
     }
 
     fn put(&self, key: K, value: V, replace_present: bool) -> Result<Option<V>, JavaException> {
-        let revision = self.0.borrow().revision;
-        let query = self.query(key, revision)?;
-        let bucket = {
+        // Stock put hashes before putVal sees the table. A hash callback can
+        // finish a nested write before this insertion starts its traversal.
+        let query = JavaCheckedMapQuery::new(key)?;
+        let (bucket, revision) = {
             let mut state = self.0.borrow_mut();
             state.allocate_initial_bins()?;
-            Self::bin_index(query.spread, state.bins.len())
+            let bucket = Self::bin_index(query.spread, state.bins.len());
+            (bucket, state.revision)
         };
         let action = self.find_put(bucket, &query, revision)?;
         let (treeify, revision) = {

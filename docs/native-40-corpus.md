@@ -802,3 +802,62 @@ observation matched two independent Java 17 runs with empty stderr.
 All three affected Jahmm ExponentialDistribution observations also
 matched their previous Java 17 outputs, including the 40 raw seeded
 uniform rows.
+
+## JTS ObjectCounter
+
+The exact packet contains 11 explicit declarations and no javac-derived
+members. The authenticated predecessor compiled the pinned Java source but
+emitted a String-keyed raw map with an unavailable constructor adapter. The
+first lookup also lost the owning Counter identity and the external method
+signature dropped support for null keys.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ObjectCounter` | Compiled source owner with one retained checked HashMap per instance. |
+| `counts` | Original private raw Map declaration. Its physical key and value each store nullable canonical Object references. The authenticated initializer chooses stock `HashMap()`, and each field use selects a direct stock `Map.get` or `Map.put`. |
+| `ObjectCounter()` | Executes the declaration initializer once for the new owner. |
+| `add(Object)` | Looks up the incoming key. A missing count allocates and inserts a Counter. An existing count increments through the stored reference. A key callback can throw before a write. |
+| `count(Object)` | Looks up the incoming key, casts the result through its original Object reference, and returns zero for an absent count. |
+| `Counter` | Compiled private nested source type with one owning reference per retained counter. |
+| `Counter.count` | Original signed integer field. |
+| `Counter()`, `Counter(int)` | Execute both original initialization paths. |
+| `Counter.count()` | Reads the retained accumulator. |
+| `Counter.increment()` | Updates the stored accumulator with Java integer wrapping semantics. |
+
+The checked map retains the key's runtime identity and invokes the incoming
+key's `hashCode` and `equals` in stock order. A lookup copies a live optional
+Object header when the same Java reference is needed for insertion. A cast
+recovers the owning Counter reference, so increments remain visible through
+later lookups. The authenticated formal type graph distinguishes bootstrap
+Object from source classes and enclosing type variables.
+
+The checked runtime hashes before it captures the table for insertion.
+A compiled key can insert into the same counter during `hashCode`, and
+the outer insertion then observes the updated table. Lookups and equality
+scans still guard against structural changes while they traverse an active
+table. Matching Java in those cases requires retaining the original table
+and node references for the duration of a reentrant callback.
+
+New Java key classes need executable `hashCode` and `equals` bodies in the
+translated closure or equivalent Native implementations on an original
+reference header. The map has no execution path for arbitrary new bytecode
+supplied after deployment.
+
+The authenticated Native CLI and regular library have SHA-256 digests
+`4c4b3bb499cdbdb109a6bdc4e16bff37a642f2a2db8f883185bcd37481a5ff2c`
+and `69d1f23863151fe01acb501d9cf6d148d95a4ab0a1aec788078314a573a83342`.
+The standalone exact Java source compiled as Rust. Each Native observation
+matched two independent Java 17 runs with empty stderr.
+
+| Observation | Matching rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| Standalone exact packet | 11 | `0f0c7c0cc07fc78302d0782d421c96d3e67f9dacdcd9b0566b8f93104b8451ab` |
+| Co-translated Java caller | 11 | `0f0c7c0cc07fc78302d0782d421c96d3e67f9dacdcd9b0566b8f93104b8451ab` |
+| Throwing hash callback | 1 | `c54f087c354ac5ecc5fe0fd445114d554a687c3691bb447609b591718140b83b` |
+| Throwing equality and exception identity | 1 | `d78b470cff54fbe8c405f4c814caba2175a6b12e93fa3ef9ab537cfeef3e76d1` |
+| Reentrant hash callback | 2 | `44903c635406ffde9b9db5ec2d2e57b2720b960713c687f3295c6618dba6d1ac` |
+
+GATK CompressedDataList, HTSJDK ListMap, Picard Graph components, and
+JTS Assert also matched their previous Java 17 results across 31 rows.
+The focused toolchain checks covered stock key dispatch, generic Object
+reference identity, and nullable equals arguments.

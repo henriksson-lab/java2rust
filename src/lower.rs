@@ -79587,6 +79587,14 @@ fn adapt_reused_owned_argument(
             || reused_erased_object_value_argument_needs_clone(source, env, ctx)
         {
             let actual_shape = actual_shape.expect("optional actual shape checked above");
+            if actual_shape.ownership == OwnershipShape::Owned
+                && target_shape.ownership == OwnershipShape::Owned
+                && actual_shape.native_allocation.sync() == target_shape.native_allocation.sync()
+                && crate::erased_reference_storage::canonical_header_slot(actual_shape, ctx.facts)
+                && crate::erased_reference_storage::canonical_header_slot(target_shape, ctx.facts)
+            {
+                return apply_clone_projection(lowered);
+            }
             let source_carrier =
                 lower_expr_with_refinements(source, env, ctx, &ExprRefinements::default());
             let recovered = optional_clone_recovery_preserved_carrier_projection(
