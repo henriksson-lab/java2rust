@@ -20655,6 +20655,28 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
     constraints
 }
 
+fn exported_static_method_requires_nullable_object_ingress(
+    owner: &TypeDecl,
+    method: &MethodDecl,
+    param: &Param,
+    facts: &FactSet,
+) -> bool {
+    let Some(name) = java_type_name(&param.ty) else {
+        return false;
+    };
+    owner.source_names.is_some()
+        && method.modifiers.contains(&Modifier::Public)
+        && method.modifiers.contains(&Modifier::Static)
+        && matches!(name, "Object" | "java.lang.Object")
+        && !owner
+            .type_params
+            .iter()
+            .chain(&method.type_params)
+            .any(|binder| name == binder.as_str())
+        && EffectiveFacts::new(facts).native_erased_object_carrier(&param.ty)
+        && crate::native_operation_backend::default_owner("java.lang.Object", facts)
+}
+
 // Closed source entry points can receive Java null even without translated
 // callers. These carriers have checked dereference lowering.
 fn final_source_method_requires_nullable_ingress(
@@ -24289,7 +24311,11 @@ fn collect_type_signature_constraints(
                         }
                         if let Some(representations) = representations {
                             if !representations.world_plan().is_jvm()
-                                && final_source_method_requires_nullable_ingress(ty, method, param, &param_body_facts, facts)
+                                && (exported_static_method_requires_nullable_object_ingress(
+                                    ty, method, param, facts,
+                                ) || final_source_method_requires_nullable_ingress(
+                                    ty, method, param, &param_body_facts, facts,
+                                ))
                             {
                                 push_unique_signature_constraints(&mut constraints, &[
                                     SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
@@ -49353,6 +49379,40 @@ mod erased_override_allocation_contracts {
         assert!(source_override_native_paths(
             &crate::parser::parse_hierarchy_type("java.lang.Object"), &semantic.facts, &[],
         ).contains(&[]), "explicit original JDK owner remains distinct");
+    }
+
+    #[test]
+    fn exported_static_object_ingress_respects_declared_type_identity() {
+        let parsed = crate::parser::parse_java_source(r#"
+class Object {}
+class Consumer {
+    public static boolean stock(java.lang.Object value) { return true; }
+    public static boolean shadow(Object value) { return true; }
+    public static <Object> boolean binder(Object value) { return true; }
+    static boolean internal(java.lang.Object value) { return true; }
+}
+"#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        let owner = resolved.program.types.iter().find(|ty| ty.name == "Consumer").unwrap();
+        for (name, nullable) in [("stock", true), ("shadow", false), ("binder", false), ("internal", false)] {
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == name => Some(method),
+                _ => None,
+            }).unwrap();
+            assert_eq!(
+                exported_static_method_requires_nullable_object_ingress(
+                    owner, method, &method.params[0], &semantic.facts,
+                ),
+                nullable,
+                "{name}",
+            );
+        }
     }
 
     #[test]

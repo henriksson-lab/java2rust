@@ -644,3 +644,58 @@ check verified the default selection and configured provider overrides under
 both stock owner spellings. The authenticated normal CLI SHA-256 was
 `8f1606acbd4259e3dcb47398290799f6f5ad6602e45d35b3e15ddbd1b8604595` and the regular library SHA-256 was
 `eb2f2539675d66c63dfd25d11fe255c4a35905eb78700267383dd64538663b70`.
+
+## JTS Assert and AssertionFailedException
+
+The packet contains two registered production files with ten explicit
+original declarations. The Java 17 census also found Assert's compiler-derived
+default constructor. The first normal Native source-only build compiled and
+matched nine rows covering present Object arguments and assertion details.
+Its two equals overloads required boxed Object arguments, so their public
+Native signatures could not carry Java null. The normal authored-caller build
+accepted both null positions after caller literals supplied nullable argument
+constraints. The standalone source ingress now carries nullability independently
+of the callers present during translation.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `Assert` | Compiled source type exposing the original static methods |
+| `isTrue(boolean)` | Forwards with an absent message |
+| `isTrue(boolean,String)` | Selects the original exception constructor and preserves absent and empty messages |
+| `equals(Object,Object)` | Forwards both nullable Object references with an absent message |
+| `equals(Object,Object,String)` | Checks the actual receiver, dispatches its original equals operation with the nullable expected argument, and on false converts expected then actual to Java text before adding the optional detail |
+| `shouldNeverReachHere()` | Forwards with an absent message |
+| `shouldNeverReachHere(String)` | Raises the original exception with conditional detail |
+| `AssertionFailedException` | Compiled source exception retaining its qualified class name and RuntimeException ancestry |
+| `AssertionFailedException()` | Constructs the source exception with an absent message |
+| `AssertionFailedException(String)` | Constructs the source exception with the supplied optional message |
+
+The Native signature planner gives stock Object parameters of public static
+source methods nullable slots. It preserves the selected Object owner and
+payload representation, including configured replacements and source shadows.
+The checked equality and text operations consume the existing nullable slot.
+The null-receiver rows compare exception class and callback order. The
+assertion failure rows also compare the source-computed exception message.
+
+The equality entry points dispatch to implementations compiled into the
+Native program or supplied through an executable Native object adapter.
+An Object implementation supplied as arbitrary untranslated Java after
+translation would require compiling its equals and toString behavior ahead
+of time or providing a Native adapter that implements those operations.
+
+The normal Native standalone, authored dispatch and authored checked-callback
+observers matched 11, 11 and 5 independent Java 17 rows with empty standard
+error. The policy test covered the stock owner, a source shadow, a type binder
+and a package-private declaration. A fresh digest check found no stock Object
+formal candidates in the 26 registered blobs of the preceding 18 packets.
+The normal CLI SHA-256 was `7e8253a6367d60790c92a854b0471964cfb1cbe6e92e54763ac3c31990d1f14e` and the regular library
+SHA-256 was `ccf362df29f1be076843b51856efe9e563fd6fd1ae60c59990d07ba8b7174804`.
+
+
+Object preservation covered erased field identity and nullable arguments. The
+JTS caller separately covered throwing overrides. The preceding and current
+authenticated producers emitted byte-identical Rust for two failing repository
+fixtures. The CSV observer exposed missing runtime class metadata in the shared
+generic array copy after adapting its stale primitive transport. The generic
+Object fixture has existing erased dispatch and trait ABI errors. Both failures
+were retained independently of the JTS acceptance.
