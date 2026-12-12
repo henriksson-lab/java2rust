@@ -1031,3 +1031,32 @@ Comparable implementations with a checked erased entry. A new Java
 class supplied after translation needs its comparison body compiled into
 the Native deployment or implemented through a registered Native
 comparison operation.
+
+## HTSJDK RuntimeScriptException
+
+The authenticated baseline compiled the one-file original closure.
+The independent census identified five original declarations, with no
+javac-derived member.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `RuntimeScriptException` | Compiled source owner with the original HTSJDK binary name and RuntimeException ancestry. The exported checked exception retains the owning source reference. |
+| `RuntimeScriptException()` | Initializes the stock base with an absent message and a cause slot open to its first assignment. |
+| `RuntimeScriptException(String)` | Retains the nullable message reference and leaves cause initialization open. |
+| `RuntimeScriptException(String,Throwable)` | Retains the nullable message and cause references. The cause slot is initialized even when its value is null. |
+| `RuntimeScriptException(Throwable)` | Initializes the nullable cause slot and derives the message by one checked virtual `toString()` call on a present cause. |
+
+The observations cover all four constructors, null inputs, one-shot
+cause initialization, and preservation of the original wrapper and cause
+references. The co-translated caller observes the virtual text call
+through a compiled Throwable subclass and the same exception object
+after a superclass catch.
+
+The CLI and regular library are the same authenticated pair used for
+JTS PriorityQueue. Both Native observers matched independently compiled
+Java 17 output byte for byte with empty stderr.
+
+| Observation | Matching rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| Direct | 16 | `61d8261ee07cf3a0b92ca85a635c2ac6dd3755bb300426c83e469df25cf643b7` |
+| Co-translated caller | 20 | `4c090f294285d7424cd29c2244bc0578cae581a16b8fae92e60b5f3c8ceb65cc` |
