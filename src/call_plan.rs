@@ -8704,6 +8704,16 @@ fn constructor_rust_name(
     {
         return format!("new_{arg_count}_result");
     }
+    if let Some(owner @ ("java.io.ByteArrayOutputStream" | "ByteArrayOutputStream")) = declared_owner
+        && arg_count == 1
+        && !EffectiveFacts::new(facts).has_parsed_source_type_capability_for_name(owner)
+        && crate::native_print_writer_original_provider::current(owner, facts)
+        && facts.external_constructor_rust_result_for(owner, 1).is_some_and(|fact| {
+            fact.returns_result && fact.provenance == crate::facts::FactProvenance::BuiltinExternalModel
+        })
+    {
+        return "new_1".into();
+    }
     if let Some(resolved) = resolved {
         let resolved_name = constructor_member_rust_name(&resolved.rust_name);
         // A selected emitted SOURCE declaration owns its member ABI. External

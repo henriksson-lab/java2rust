@@ -3337,6 +3337,14 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             .external_constructor_rust_result_facts
             .push(jdk_constructor_result_fact(owner, 1));
     }
+    for owner in ["ByteArrayOutputStream", "java.io.ByteArrayOutputStream"] {
+        facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+            type_name: owner.into(),
+            arg_types: vec![JavaType::Primitive(PrimitiveType::Int)],
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
+        facts.external_constructor_rust_result_facts.push(jdk_constructor_result_fact(owner, 1));
+    }
     for owner in ["Class", "JavaClass", "java.lang.Class"] {
         for method in ["isInstance", "is_instance"] {
             facts.facade_abi_facts.push(rust_stdlib_method_abi(
@@ -15498,6 +15506,34 @@ impl JavaIntoInputStream for FileInputStream {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct JavaIoInputStream {
+    stream: InputStream,
+}
+
+impl From<InputStream> for JavaIoInputStream {
+    fn from(stream: InputStream) -> Self { Self { stream } }
+}
+
+impl From<JavaIoInputStream> for InputStream {
+    fn from(value: JavaIoInputStream) -> Self { value.stream }
+}
+
+impl JavaIntoInputStream for JavaIoInputStream {
+    fn into_input_stream(self) -> InputStream { self.into() }
+}
+
+impl std::ops::Deref for JavaIoInputStream {
+    type Target = InputStream;
+    fn deref(&self) -> &InputStream { &self.stream }
+}
+
+impl std::fmt::Display for JavaIoInputStream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.stream, formatter)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct BufferedInputStream {
     stream: InputStream,
 }
@@ -16300,15 +16336,7 @@ pub trait JavaOutputStreamDispatch: Send + Sync {
     fn write_range(&self, bytes: Option<JavaOutputByteArray>, offset: i32, length: i32)
         -> Result<(), JavaException>
     {
-        let size = java_output_array_length(&bytes)?;
-        let end = offset.checked_add(length).filter(|end| offset >= 0 && length >= 0 && *end <= size)
-            .ok_or_else(|| JavaException::from_constructor("IndexOutOfBoundsException", None, None))?;
-        let bytes = bytes.expect("array length checked nonnull");
-        for index in offset..end {
-            let byte = bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[index as usize];
-            self.write_int(i32::from(byte))?;
-        }
-        Ok(())
+        java_output_stream_write_range(bytes, offset, length, |byte| self.write_int(byte))
     }
     fn flush(&self) -> Result<(), JavaException> { Ok(()) }
     fn close(&self) -> Result<(), JavaException> { Ok(()) }
@@ -16317,6 +16345,23 @@ pub trait JavaOutputStreamDispatch: Send + Sync {
 fn java_output_array_length(bytes: &Option<JavaOutputByteArray>) -> Result<i32, JavaException> {
     let bytes = bytes.as_ref().ok_or_else(|| JavaException::from_constructor("NullPointerException", None, None))?;
     Ok(bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len() as i32)
+}
+
+fn java_output_stream_write_range(
+    bytes: Option<JavaOutputByteArray>,
+    offset: i32,
+    length: i32,
+    mut write: impl FnMut(i32) -> Result<(), JavaException>,
+) -> Result<(), JavaException> {
+    let size = java_output_array_length(&bytes)?;
+    let end = offset.checked_add(length).filter(|end| offset >= 0 && length >= 0 && *end <= size)
+        .ok_or_else(|| JavaException::from_constructor("IndexOutOfBoundsException", None, None))?;
+    let bytes = bytes.expect("array length checked nonnull");
+    for index in offset..end {
+        let byte = bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[index as usize];
+        write(i32::from(byte))?;
+    }
+    Ok(())
 }
 
 enum JavaOutputTarget {
@@ -16334,6 +16379,56 @@ enum JavaOutputTarget {
 struct JavaOutputState {
     target: JavaOutputTarget,
     closed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct JavaFilterOutputCloseState(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl PartialEq for JavaFilterOutputCloseState {
+    fn eq(&self, _other: &Self) -> bool { true }
+}
+
+impl Eq for JavaFilterOutputCloseState {}
+
+impl std::hash::Hash for JavaFilterOutputCloseState {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
+
+impl JavaFilterOutputCloseState {
+    pub fn begin(&self) -> bool {
+        !self.0.swap(true, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn close(
+        &self,
+        flush: impl FnOnce() -> Result<(), JavaException>,
+        close_delegate: impl FnOnce() -> Result<(), JavaException>,
+    ) -> Result<(), JavaException> {
+        if !self.begin() {
+            return Ok(());
+        }
+        let flushed = flush();
+        let closed = close_delegate();
+        Self::finish(flushed, closed)
+    }
+
+    pub fn finish(
+        flushed: Result<(), JavaException>,
+        closed: Result<(), JavaException>,
+    ) -> Result<(), JavaException> {
+        match (flushed, closed) {
+            (Ok(()), result) | (result, Ok(())) => result,
+            (Err(flush), Err(close)) if flush.reference_identity() == close.reference_identity() => Err(close),
+            (Err(flush), Err(close)) if flush.is_instance(&["ThreadDeath"]) && !close.is_instance(&["ThreadDeath"]) => {
+                flush.add_suppressed_result(close)?;
+                Err(flush)
+            }
+            (Err(flush), Err(close)) => {
+                close.add_suppressed_result(flush)?;
+                Err(close)
+            }
+        }
+    }
 }
 
 /// Shared carrier for the stateful `java.io.OutputStream` family.
@@ -16391,9 +16486,13 @@ impl OutputStream {
     }
 
     fn memory() -> OutputStream {
+        Self::memory_with_buffer(Vec::new())
+    }
+
+    fn memory_with_buffer(buffer: Vec<u8>) -> OutputStream {
         OutputStream {
             state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
-                target: JavaOutputTarget::Memory(Vec::new()),
+                target: JavaOutputTarget::Memory(buffer),
                 closed: false,
             })),
         }
@@ -16700,6 +16799,11 @@ impl From<OutputStream> for JavaIoOutputStream {
 
 impl From<JavaIoOutputStream> for OutputStream {
     fn from(value: JavaIoOutputStream) -> OutputStream { value.stream }
+}
+
+impl std::ops::Deref for JavaIoOutputStream {
+    type Target = OutputStream;
+    fn deref(&self) -> &OutputStream { &self.stream }
 }
 
 impl JavaReferenceIdentity for JavaIoOutputStream {
@@ -17074,13 +17178,30 @@ impl JavaIntoOutputStream for PrintStream {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ByteArrayOutputStream {
     stream: OutputStream,
 }
 
+impl Default for ByteArrayOutputStream {
+    fn default() -> Self {
+        Self { stream: OutputStream::memory_with_buffer(Vec::with_capacity(32)) }
+    }
+}
+
 impl ByteArrayOutputStream {
     pub fn new() -> ByteArrayOutputStream { Self::default() }
+    pub fn new_0() -> Self { Self::new() }
+    pub fn new_1(initial_capacity: i32) -> Result<Self, JavaException> {
+        let capacity = usize::try_from(initial_capacity).map_err(|_| {
+            JavaException::new("IllegalArgumentException", format!("Negative initial size: {initial_capacity}"))
+        })?;
+        let mut buffer = Vec::new();
+        buffer.try_reserve_exact(capacity).map_err(|_| {
+            JavaException::from_open_cause_constructor("OutOfMemoryError", None)
+        })?;
+        Ok(Self { stream: OutputStream::memory_with_buffer(buffer) })
+    }
     pub fn write(&self, value: i32) -> Result<(), JavaException> { self.stream.write(value) }
     pub fn write_int(&self, value: i32) -> Result<(), JavaException> { self.stream.write_int(value) }
     pub fn write_1(&self, bytes: &[i8]) -> Result<(), JavaException> { self.stream.write_1(bytes) }
@@ -27707,6 +27828,20 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             rust_name_for_java_named_type(&canonical_external_receiver_type_key(surface_type))
         };
         let source_context_types = local_type_keys_for_program(source_context_program);
+        let native_filter_owns_method = |declaring_type: &str, method: &str, arity| {
+            let declaring = canonical_external_receiver_type_key(declaring_type);
+            (representations.has_native_source_filter_output_stream(&ty.name)
+                && matches!(declaring.as_str(),
+                    "OutputStream" | "FilterOutputStream" | "JavaIoOutputStream" | "JavaIoFilterOutputStream"
+                    | "java.io.OutputStream" | "java.io.FilterOutputStream")
+                && matches!((method, arity), ("write", 1 | 3) | ("flush" | "close", 0)))
+                || (representations.has_native_source_filter_input_stream(&ty.name)
+                    && matches!(declaring.as_str(),
+                        "InputStream" | "FilterInputStream" | "JavaIoInputStream" | "JavaIoFilterInputStream"
+                        | "java.io.InputStream" | "java.io.FilterInputStream")
+                    && matches!((method, arity),
+                        ("read", 0 | 1 | 3) | ("read_0" | "close", 0) | ("read_3", 3)))
+        };
         if valid_external_facade_type_ident(&owner) {
             if !uses_embedded_super_carrier {
                 self.source_extension_impl_owners
@@ -27719,6 +27854,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 let method_name = inherited.method_name();
                 let rust_name = inherited.rust_name();
                 let arg_count = inherited.arg_count();
+                if native_filter_owns_method(declaring_type, method_name, arg_count) {
+                    continue;
+                }
                 if native_functional_method_has_invalid_arity(
                     facts,
                     declaring_type,
@@ -27820,6 +27958,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 let method_name = inherited.method_name();
                 let rust_name = inherited.rust_name();
                 let arg_count = inherited.arg_count();
+                if native_filter_owns_method(declaring_type, method_name, arg_count) {
+                    continue;
+                }
                 if native_functional_method_has_invalid_arity(
                     facts,
                     declaring_type,
@@ -32458,6 +32599,11 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             .map(|(from, _)| from.clone())
             .collect::<BTreeSet<_>>();
         for (from, to) in self.from_impls {
+            if self.native_definition_universe.is_some_and(|(_, plan)|
+                plan.owns_native_filter_stream_conversion(&from, &to))
+            {
+                continue;
+            }
             let endpoints = self.native_conversion_endpoints.get(&(from.clone(), to.clone()));
             if let Some(endpoints) = endpoints {
                 let available = endpoints.source.as_ref().is_none_or(|endpoint|
@@ -36011,14 +36157,13 @@ class ErasedAliasCaller {
                 && platform_runtime.contains("value.stream"),
             "the runtime platform surface must provide the state-preserving conversion:\n{platform_runtime}"
         );
-        assert!(
-            rendered.contains("impl From<InputStream> for JavaIoInputStream"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("impl From<JavaIoInputStream> for InputStream"),
-            "{rendered}"
-        );
+        for conversion in [
+            "impl From<InputStream> for JavaIoInputStream",
+            "impl From<JavaIoInputStream> for InputStream",
+        ] {
+            assert!(!rendered.contains(conversion), "{rendered}");
+            assert!(platform_runtime.contains(conversion), "{platform_runtime}");
+        }
         assert!(
             rendered.contains("impl From<SeekablePathStream> for InputStream"),
             "{rendered}"
@@ -36060,8 +36205,9 @@ class Base64 {
             "an unrelated nested source InputStream must not receive the java.io.InputStream conversion:\n{local_rendered}"
         );
         assert!(
-            local_rendered.contains("pub struct JavaIoInputStream"),
-            "the exact java.io.InputStream facade must remain available:\n{local_rendered}"
+            !local_rendered.contains("pub struct JavaIoInputStream")
+                && platform_runtime.contains("pub struct JavaIoInputStream {"),
+            "the exact java.io.InputStream facade uses the live runtime carrier:\n{local_rendered}"
         );
 
         let exact_byte_array_program = crate::parser::parse_java_source(
@@ -43178,6 +43324,7 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "Graphics2D"
             | "Shape"
             | "InputStream"
+            | "JavaIoInputStream"
             | "FileInputStream"
             | "BufferedInputStream"
             | "InputStreamReader"
@@ -43306,6 +43453,8 @@ fn builtin_external_from_impl_is_runtime_modeled(from: &str, to: &str) -> bool {
         (from, to),
         ("FileInputStream", "InputStream")
             | ("BufferedInputStream", "InputStream")
+            | ("InputStream", "JavaIoInputStream")
+            | ("JavaIoInputStream", "InputStream")
             | ("OutputStream", "JavaIoOutputStream")
             | ("JavaIoOutputStream", "OutputStream")
             | ("FileOutputStream", "OutputStream")

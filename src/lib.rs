@@ -90,6 +90,7 @@ mod native_checked_tree_map_field;
 mod native_generic_field_object;
 mod native_generic_field_comparable;
 mod native_output_stream_call;
+mod native_filter_stream;
 mod native_map_object_query;
 mod native_checked_hash_map_field;
 mod native_linked_map_field;
@@ -1895,6 +1896,10 @@ fn build_batch_translation_context_with_world(
             &support_program, source_symbols.prepared_original_type_replay(),
             &semantic.facts, &mut native_storage_requirements,
         );
+        native_filter_stream::extend_input_storage_requirements(
+            &support_program, source_symbols.prepared_original_type_replay(),
+            &semantic.facts, &mut native_storage_requirements,
+        );
         native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
             &support_program, &semantic.facts, &mut native_storage_requirements,
         );
@@ -1934,6 +1939,10 @@ fn build_batch_translation_context_with_world(
         &semantic.facts, &mut representations,
     );
     native_output_stream_call::plan_source_representations(
+        &support_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations, &source_emission,
+    );
+    native_filter_stream::plan_input_representations(
         &support_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations, &source_emission,
     );
@@ -2567,6 +2576,10 @@ fn translate_parsed_source_with_context(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut native_header_requirements,
     );
+    native_filter_stream::extend_input_storage_requirements(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut native_header_requirements,
+    );
     native_hash_map_parent_layout::extend_linked_hook_storage_requirements(
         &semantic_program, &semantic.facts, &mut native_header_requirements,
     );
@@ -2586,6 +2599,10 @@ fn translate_parsed_source_with_context(
         &semantic.facts, &mut representations,
     );
     native_output_stream_call::plan_source_representations(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &semantic.facts, &mut representations, &source_emission,
+    );
+    native_filter_stream::plan_input_representations(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &semantic.facts, &mut representations, &source_emission,
     );

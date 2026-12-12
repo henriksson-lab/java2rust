@@ -1,6 +1,6 @@
 //! Lexical operations on the original stateless JDK OutputStream base.
 use super::*;
-use crate::native_output_stream_call::{OutputOperation, OWNER, byte_array};
+use crate::native_output_stream_call::{FILTER_OWNER, OutputOperation, OWNER, byte_array};
 use crate::original_java_authority::{
     ConstructorEdgeKind, ConstructorTargetOrigin, InvocationMode, OriginalHierarchySelectedOwner,
     ReceiverRole,
@@ -73,9 +73,11 @@ pub(super) fn source_adapter_items(
     array_slot.ownership = OwnershipShape::Owned;
     array_slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
     let array_rust_type = rust_type_for_slot_with_facts_and_representations(&array_slot, ctx.facts, ctx.representations);
+    let mut declared_operations = Vec::new();
     for member in &owner.members {
         let Member::Method(method) = member else { continue; };
         let Some(operation) = OutputOperation::for_method(method) else { continue; };
+        declared_operations.push((operation, crate::java_signature::source_method_rust_name(method)));
         let (header, names, expected_types): (&str, &[&str], Vec<RustType>) = match operation {
             OutputOperation::Scalar => ("write_int(&self, value: i32)", &["value"], vec![RustType::I32]),
             OutputOperation::Whole => ("write_array(&self, bytes: Option<JavaOutputByteArray>)",
@@ -104,12 +106,72 @@ pub(super) fn source_adapter_items(
         let checked = emit::emit_expr(&selected.checked_call);
         methods.push(format!("fn {header} -> Result<(), JavaException> {{ {checked} }}"));
     }
+    let filter = ctx.representations.has_native_source_filter_output_stream(&owner.name)
+        .then(|| add_filter_parent_operations(&rust_owner, &handle, &declared_operations, &mut methods));
     let mut source = vec![format!("impl JavaOutputStreamDispatch for {handle} {{\n{}\n}}", methods.join("\n"))];
+    source.extend(filter);
     for (from, value) in [(&rust_owner, "std::sync::Arc::new(std::sync::Mutex::new(value))"), (&handle, "value")] {
         source.push(format!("impl From<{from}> for OutputStream {{\n    fn from(value: {from}) -> Self {{ OutputStream::from_source({value}) }}\n}}"));
         source.push(format!("impl From<{from}> for JavaIoOutputStream {{\n    fn from(value: {from}) -> Self {{ OutputStream::from(value).into() }}\n}}"));
     }
     Ok(source)
+}
+
+fn add_filter_parent_operations(
+    owner: &str,
+    handle: &str,
+    declared: &[(OutputOperation, String)],
+    dispatch: &mut Vec<String>,
+) -> String {
+    let declared_name = |operation| declared.iter()
+        .find_map(|(candidate, name)| (*candidate == operation).then_some(name.as_str()));
+    let mut methods = vec![r#"fn __java_filter_output_delegate(&self) -> Result<OutputStream, JavaException> {
+    self.out.as_ref().map(|delegate| delegate.clone().into())
+        .ok_or_else(|| JavaException::from_open_cause_constructor("NullPointerException", None))
+}"#.to_owned()];
+    if declared_name(OutputOperation::Scalar).is_none() {
+        methods.push(r#"pub fn write_int(&self, value: i32) -> Result<(), JavaException> {
+    self.__java_filter_output_delegate()?.write_int(value)
+}"#.into());
+        dispatch.push(r#"fn write_int(&self, value: i32) -> Result<(), JavaException> {
+    let delegate = self.lock().expect("Java shared object mutex poisoned").__java_filter_output_delegate()?;
+    delegate.write_int(value)
+}"#.into());
+    }
+    if declared_name(OutputOperation::Whole).is_none() {
+        methods.push(format!(r#"pub fn write_byte_array_with_outer(__java_self: {handle}, data: Option<JavaOutputByteArray>) -> Result<(), JavaException> {{
+    JavaOutputStreamDispatch::write_array(&__java_self, data)
+}}"#));
+    }
+    let flush = declared_name(OutputOperation::Flush).unwrap_or("flush");
+    if declared_name(OutputOperation::Flush).is_none() {
+        methods.push(r#"pub fn flush(&self) -> Result<(), JavaException> {
+    self.__java_filter_output_delegate()?.flush()
+}"#.into());
+        dispatch.push(r#"fn flush(&self) -> Result<(), JavaException> {
+    let delegate = self.lock().expect("Java shared object mutex poisoned").__java_filter_output_delegate()?;
+    delegate.flush()
+}"#.into());
+    }
+    if declared_name(OutputOperation::Close).is_none() {
+        methods.push(format!(r#"pub fn close(&mut self) -> Result<(), JavaException> {{
+    if !self.__java_filter_output_close.begin() {{ return Ok(()); }}
+    let flushed = self.{flush}();
+    let closed = self.__java_filter_output_delegate().and_then(|delegate| delegate.close());
+    JavaFilterOutputCloseState::finish(flushed, closed)
+}}"#));
+        dispatch.push(r#"fn close(&self) -> Result<(), JavaException> {
+    let state = self.lock().expect("Java shared object mutex poisoned").__java_filter_output_close.clone();
+    state.close(
+        || JavaOutputStreamDispatch::flush(self),
+        || {
+            let delegate = self.lock().expect("Java shared object mutex poisoned").__java_filter_output_delegate()?;
+            delegate.close()
+        },
+    )
+}"#.into());
+    }
+    format!("impl {owner} {{\n{}\n}}", methods.join("\n"))
 }
 
 /// Stage receiver and operands in Java order, releasing any loan of a field
@@ -147,7 +209,9 @@ pub(super) fn lower_virtual(
         let current = scope.method_selection(owner, expression).ok().flatten()?;
         let selection = current.original_selection();
         let descriptor = selection.declared_erasure_descriptor();
-        if selection.context() != &context || selection.target_binary_owner() != OWNER
+        let selected_owner = selection.target_binary_owner();
+        let stock_owner = selected_owner == OWNER || (compiled_receiver && selected_owner == FILTER_OWNER);
+        if selection.context() != &context || !stock_owner
             || selection.target_module() != "java.base" || selection.target_origin() != "CLASS"
             || selection.java_name() != name || selection.instantiated_descriptor() != descriptor
             || selection.invocation_mode() != InvocationMode::Virtual
@@ -159,18 +223,18 @@ pub(super) fn lower_virtual(
     })?;
 
     let value = lower_expr_with_refinements(receiver, env, ctx, refinements);
-    let value = ctx.render_runtime_expr(&value);
     let receiver_value = if receiver_shape.optional_element_type().is_some() {
-        format!("({}).as_ref().cloned()", value.text())
+        receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(value, "as_ref", vec![]),
+            "cloned", vec![],
+        )
     } else {
-        format!("Some(({}).clone())", value.text())
+        function_call_projection(RustExpr::path(["Some"]), vec![apply_clone_projection(value)])
     };
     let lexical = source_parameter_null_diagnostic(expression, env, ctx);
     let failure = source_invocation_null_failure(expression, env, ctx, lexical.as_ref())
         .unwrap_or_else(|| RustExpr::raw_leaf("JavaException::from_constructor(\"NullPointerException\", None, None)"));
-    let failure = ctx.render_runtime_expr(&failure);
-    let mut operands = vec![value, failure.clone()];
-    let mut bindings = format!("let __java_output_receiver = {receiver_value};");
+    let mut bindings = vec![ordered_assignment_let_stmt("__java_output_receiver", receiver_value)];
     let mut call_args = Vec::new();
     for (index, argument) in args.iter().enumerate() {
         let input = if index == 0 && operation.takes_array() {
@@ -183,11 +247,9 @@ pub(super) fn lower_virtual(
             RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int))
         };
         let value = lower_expr_for_slot_with_refinements(argument, env, Slot::Argument(input), ctx, refinements);
-        let value = ctx.render_runtime_expr(&value);
         let binding = format!("__java_output_arg_{index}");
-        bindings.push_str(&format!(" let {binding} = {};", value.text()));
-        call_args.push(binding);
-        operands.push(value);
+        bindings.push(ordered_assignment_let_stmt(&binding, value));
+        call_args.push(RustExpr::Var(binding));
     }
     let rust_method = match operation {
         OutputOperation::Scalar => "write_int",
@@ -196,13 +258,30 @@ pub(super) fn lower_virtual(
         OutputOperation::Flush => "flush",
         OutputOperation::Close => "close",
     };
-    let checked = crate::runtime_support::RenderedFragment::combine(format!(
-        "(|| -> Result<(), JavaException> {{ {bindings} \
-         let __java_output = __java_output_receiver.ok_or_else(|| {})?; \
-         std::convert::Into::<OutputStream>::into(__java_output).{rust_method}({}) }})()",
-        failure.text(),
-        call_args.join(", "),
-    ), &operands.iter().collect::<Vec<_>>()).into_expr();
+    let failure = RustExpr::Closure {
+        is_move: false, params: vec![], return_type: None,
+        body: RustClosureBody::Expr(Box::new(failure)),
+    };
+    let checked_receiver = propagate_result_projection(receiver_method_call_projection_exact(
+        RustExpr::Var("__java_output_receiver".into()), "ok_or_else", vec![failure],
+    ));
+    let output = function_call_projection(
+        RustExpr::GenericPath {
+            base: ["std", "convert", "Into"].into_iter().map(str::to_owned).collect(),
+            args: vec![RustType::Named("OutputStream".into())],
+            member: Some("into".into()),
+        },
+        vec![checked_receiver],
+    );
+    let block = RustExpr::Block {
+        stmts: bindings,
+        tail: Some(Box::new(receiver_method_call_projection_exact(output, rust_method, call_args))),
+    };
+    let checked = function_call_projection(RustExpr::Closure {
+        is_move: false, params: vec![],
+        return_type: Some(exception_result_type(RustType::Unit)),
+        body: RustClosureBody::Expr(Box::new(block)),
+    }, vec![]);
     Some(apply_result_value_policy_from_ctx(checked, ctx))
 }
 

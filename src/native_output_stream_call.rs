@@ -10,6 +10,13 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub(crate) const OWNER: &str = "java.io.OutputStream";
+pub(crate) const FILTER_OWNER: &str = "java.io.FilterOutputStream";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputStreamParent {
+    OutputStream,
+    FilterOutputStream,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputOperation {
@@ -65,17 +72,33 @@ pub(crate) fn source_owner(
     prepared: Option<&PreparedOriginalTypeReplay>,
     facts: &FactSet,
 ) -> bool {
+    source_parent(owner, prepared, facts).is_some()
+}
+
+fn source_parent(
+    owner: &TypeDecl,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    facts: &FactSet,
+) -> Option<OutputStreamParent> {
     if owner.kind != TypeKind::Class || !owner.type_params.is_empty()
         || !owner.modifiers.contains(&Modifier::Final)
         || !crate::class_initialization::native_stock_output_stream_base(facts)
     {
-        return false;
+        return None;
     }
-    prepared.zip(owner.source_names.as_ref()).is_some_and(|(prepared, names)| {
-        matches!(prepared.original_selected_superclass_owner(names, 1 + owner.implements.len()),
-            Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module })
-            if canonical == OWNER && binary == OWNER && module == "java.base")
-    })
+    let names = owner.source_names.as_ref()?;
+    let OriginalHierarchySelectedOwner::Class { canonical, binary, module } =
+        prepared?.original_selected_superclass_owner(names, 1 + owner.implements.len())?
+    else { return None; };
+    if canonical != binary || module != "java.base" { return None; }
+    match binary.as_str() {
+        OWNER => Some(OutputStreamParent::OutputStream),
+        FILTER_OWNER if crate::class_initialization::native_prerequisite_has_empty_initializer_with_facts(FILTER_OWNER, facts)
+            && !owner.members.iter().any(|member| matches!(member,
+                crate::java_ir::Member::Field(field) if field.name == "out")) =>
+            Some(OutputStreamParent::FilterOutputStream),
+        _ => None,
+    }
 }
 
 pub(crate) fn extend_storage_requirements(
@@ -112,10 +135,11 @@ pub(crate) fn plan_source_representations(
     }
     for site in crate::original_java_authority::source_declaration_sites(program) {
         let owner = site.owner();
-        if !emission.contains_exact_named_declaration(owner) || !source_owner(owner, prepared, facts) {
+        if !emission.contains_exact_named_declaration(owner) {
             continue;
         }
-        representations.select_native_source_output_stream(owner.name.clone());
+        let Some(parent) = source_parent(owner, prepared, facts) else { continue; };
+        representations.select_native_source_output_stream(owner.name.clone(), parent);
         representations.require_canonical_native_primitive_array(&byte_array());
     }
 }

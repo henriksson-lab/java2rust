@@ -11968,6 +11968,14 @@ fn struct_fields_for_type(
             is_pub_crate: false,
         });
     }
+    if representations.is_some_and(|plan| plan.has_native_source_filter_output_stream(&ty.name)) {
+        fields.push(RustField {
+            name: "__java_filter_output_close".into(),
+            ty: RustType::Named("JavaFilterOutputCloseState".into()),
+            is_pub: false,
+            is_pub_crate: false,
+        });
+    }
     if let Some(outer_type) = facts.captures.outer_this_type_for_type(&ty.name) {
         let outer_rust_name = rust_name_for_java_named_type(outer_type);
         let outer_decl = find_type_decl_by_rust_name(support_program, &outer_rust_name);

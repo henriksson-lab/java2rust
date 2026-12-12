@@ -81,7 +81,8 @@ pub struct RepresentationPlan {
     /// Stateful abstract owners retaining only statically bound construction
     /// support on the raw root; full instance bodies live on descendants.
     construction_only_abstract_owners: HashSet<String>,
-    native_source_output_streams: HashSet<String>,
+    native_source_output_streams: HashMap<String, crate::native_output_stream_call::OutputStreamParent>,
+    native_source_filter_input_streams: HashSet<String>,
     abstract_source_types: BTreeSet<String>,
     types: HashMap<String, TypeRepresentation>,
     /// Finite carriers for source-interface existentials such as
@@ -2481,14 +2482,48 @@ impl RepresentationPlan {
         }
     }
 
-    pub(crate) fn select_native_source_output_stream(&mut self, name: String) {
+    pub(crate) fn select_native_source_output_stream(
+        &mut self,
+        name: String,
+        parent: crate::native_output_stream_call::OutputStreamParent,
+    ) {
         if !self.world_plan.is_jvm() {
-            self.native_source_output_streams.insert(name);
+            self.native_source_output_streams.insert(name, parent);
         }
     }
 
     pub(crate) fn has_native_source_output_stream(&self, name: &str) -> bool {
-        !self.world_plan.is_jvm() && self.native_source_output_streams.contains(name)
+        !self.world_plan.is_jvm() && self.native_source_output_streams.contains_key(name)
+    }
+
+    pub(crate) fn has_native_source_filter_output_stream(&self, name: &str) -> bool {
+        !self.world_plan.is_jvm()
+            && self.native_source_output_streams.get(name)
+                == Some(&crate::native_output_stream_call::OutputStreamParent::FilterOutputStream)
+    }
+
+    pub(crate) fn select_native_source_filter_input_stream(&mut self, name: String) {
+        if !self.world_plan.is_jvm() {
+            self.native_source_filter_input_streams.insert(name);
+        }
+    }
+
+    pub(crate) fn has_native_source_filter_input_stream(&self, name: &str) -> bool {
+        !self.world_plan.is_jvm() && self.native_source_filter_input_streams.contains(name)
+    }
+
+    pub(crate) fn owns_native_filter_stream_conversion(&self, from: &str, to: &str) -> bool {
+        if self.world_plan.is_jvm() {
+            return false;
+        }
+        let rust_name_matches = |name: &String| crate::java_naming::rust_name_for_java_named_type(name) == from;
+        match to {
+            "InputStream" | "JavaIoInputStream" =>
+                self.native_source_filter_input_streams.iter().any(rust_name_matches),
+            "OutputStream" | "JavaIoOutputStream" =>
+                self.native_source_output_streams.keys().any(rust_name_matches),
+            _ => false,
+        }
     }
 
     pub(crate) fn canonical_native_primitive_array_descriptor(&self, descriptor: &str) -> bool {

@@ -113,7 +113,9 @@ pub(crate) fn java_exception_support_item_with_facts(facts: &FactSet) -> RustIte
             )
         })
         .collect::<String>();
-    let mut item = r#"pub trait JavaInputStreamDispatch {
+    let mut item = r#"pub type JavaInputByteArray = std::sync::Arc<std::sync::Mutex<Vec<i8>>>;
+
+pub trait JavaInputStreamDispatch {
     fn identity(&self) -> *const ();
     fn native_original_any(&self) -> Option<&dyn std::any::Any> { None }
     fn available(&self) -> i32 { 0 }
@@ -150,7 +152,25 @@ pub(crate) fn java_exception_support_item_with_facts(facts: &FactSet) -> RustIte
         }
         Ok(count)
     }
+    fn read_java_array(&self, buffer: Option<JavaInputByteArray>) -> Result<i32, JavaException> {
+        let length = java_input_array_length(&buffer)?;
+        self.read_java_range(buffer, 0, length)
+    }
+    fn read_java_range(&self, buffer: Option<JavaInputByteArray>, offset: i32, length: i32) -> Result<i32, JavaException> {
+        let buffer = buffer.ok_or_else(java_input_array_null)?;
+        let mut bytes = buffer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.read_3(&mut bytes, offset, length)
+    }
     fn close(&self) -> Result<(), JavaException> { Ok(()) }
+}
+
+fn java_input_array_null() -> JavaException {
+    JavaException::from_open_cause_constructor("NullPointerException", None)
+}
+
+fn java_input_array_length(buffer: &Option<JavaInputByteArray>) -> Result<i32, JavaException> {
+    let buffer = buffer.as_ref().ok_or_else(java_input_array_null)?;
+    Ok(buffer.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len() as i32)
 }
 
 #[derive(Clone, Default)]
@@ -441,6 +461,19 @@ impl InputStream {
     pub fn read(&self, buffer: &mut [i8]) -> Result<i32, JavaException> {
         if let Some(source) = self.source.as_ref() { return source.read(buffer); }
         self.read_3(buffer, 0, buffer.len() as i32)
+    }
+
+    pub fn read_java_array(&self, buffer: Option<JavaInputByteArray>) -> Result<i32, JavaException> {
+        if let Some(source) = self.source.as_ref() { return source.read_java_array(buffer); }
+        let length = java_input_array_length(&buffer)?;
+        self.read_java_range(buffer, 0, length)
+    }
+
+    pub fn read_java_range(&self, buffer: Option<JavaInputByteArray>, offset: i32, length: i32) -> Result<i32, JavaException> {
+        if let Some(source) = self.source.as_ref() { return source.read_java_range(buffer, offset, length); }
+        let buffer = buffer.ok_or_else(java_input_array_null)?;
+        let mut bytes = buffer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.read_3(&mut bytes, offset, length)
     }
 
     pub fn read_3(&self, buffer: &mut [i8], offset: i32, length: i32) -> Result<i32, JavaException> {

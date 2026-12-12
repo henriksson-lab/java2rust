@@ -125,7 +125,7 @@ pub(super) fn lower_super(
             }
         }
         let defaults =
-            with_java_monitor_field(ty, with_outer_this_capture_field(ty, defaults, ctx));
+            with_java_monitor_field(ty, with_runtime_constructor_fields(ty, defaults, ctx));
         let mut result = vec![
             ordered_assignment_let_stmt(
                 &base,

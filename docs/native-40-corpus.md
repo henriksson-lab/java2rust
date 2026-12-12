@@ -1628,3 +1628,52 @@ The earlier packet replays also matched their Java 17 oracles.
 - `htsjdk-resource-limited-map` matched 20 rows.
 - `htsjdk-list-map` matched 5 rows.
 - `picard-graph-components` matched 7 rows.
+
+## HTSJDK LittleEndianInputStream and LittleEndianOutputStream
+
+The two exact files retain all 28 original declarations. There are no
+derived Java declarations in this packet.
+
+| Class | Original declarations | Native disposition |
+| --- | --- | --- |
+| `LittleEndianInputStream` | Type, `buffer`, and constructor | Retains the nullable original input delegate and the shared eight-byte array allocated by the source constructor. |
+| | `readByte`, `readShort`, `readInt` | Reads through the original delegate and preserves byte widths and the ordered EOF checks. |
+| | `readLong`, `readDouble`, `readFloat`, `readFully` | Keeps the selected buffer across short-read callbacks, dispatches range reads on the current compiled class, and retains Java bit conversions. |
+| | `readString` | Uses the sized Native byte sink and the original signed-byte and decoded-string paths. The Java 17 and Native test runs use UTF-8 as the default charset. |
+| `LittleEndianOutputStream` | Type, `written`, and constructor | Retains the nullable original output delegate and the original count. |
+| | `write(int)`, `write(byte[], int, int)`, `writeBoolean`, `writeByte`, `writeShort`, `writeChar`, `writeInt`, `writeLong`, `writeFloat`, `writeDouble` | Preserves little-endian writes and the original count updates after successful delegate operations. Range writes share the original array header. |
+| | `writeBytes`, `writeString`, `getWrittenCount`, `setWrittenCount` | Preserves Java UTF-16 code-unit truncation, the terminator, checked String dereference and the signed count. |
+
+The Native stock filter paths implement checked delegation. The output
+filter also implements inherited whole-array writing and close-once behavior
+with Java throwable identity and suppression. An InputStream or OutputStream
+supplied at deployment needs an already compiled Native provider. Translate
+its Java class into the same deployment or supply the corresponding checked
+Rust stream adapter.
+Java classpath bytecode supplied after translation has no Native body to
+dispatch.
+
+Both Java 17 runs matched the normal Native output byte for byte with
+empty stderr. The exact observer produced 17 rows, SHA-256
+`93690dc5d9c360a04d05c36ae30d31849130c39f12f77cc28ddb47e05f759f55`. The regular CLI and library have SHA-256 digests
+`0318bdb1d37fbe50aecd74078451ad4c3e8b473215936fe507c9d15f11389938` and
+`390485c613ea2063282994857971a510fdab9d0e6c5ff9821d0e7232b472e74c`.
+
+The co-translated Java provider observer matched 8 rows,
+SHA-256 `897e884734d4da71e83323e9457610b590caa9d8e59b410fa60895fef161e457`. It checks four virtual short reads
+on a compiled subclass, retention of the exact array on both stream paths,
+and close exception identity, suppression and idempotence. It also checks
+that a null input buffer fails at the original length access and that both a
+null String literal and a nullable producer leave the output and count intact.
+
+The earlier packet replays also matched their Java 17 oracles.
+
+- HTSJDK PositionalOutputStream replay matched 4 rows.
+- HTSJDK PositionalOutputStream replay-providers matched 8 rows.
+
+The two stream runtime tests passed with `RUST_MIN_STACK=8388608`.
+Those tests used the preceding authenticated build. The final build adds the
+zero-argument ByteArrayOutputStream spelling exercised by the compiled-delegate replay.
+The separate FileInputStream fixture reproduced the same compile error on the
+predecessor and the focused build. Its `DEFAULTS = createDefaults()` initializer
+loses the selected factory call and fails to retain the factory map.

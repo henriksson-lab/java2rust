@@ -213,7 +213,22 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
         || native_map_initialization_is_empty(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || owner == "java.io.OutputStream" && native_stock_output_stream_base(facts)
+        || native_filter_stream_initialization_is_empty(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
+}
+
+/// OpenJDK 17's stock filter streams and InputStream have no class
+/// initializer. The protected delegates and output close state are instance
+/// fields and are initialized by their respective constructors.
+fn native_filter_stream_initialization_is_empty(owner: &str, facts: &crate::facts::FactSet) -> bool {
+    let prerequisites: &[&str] = match owner {
+        "java.io.InputStream" => &[owner, "java.lang.Object"],
+        "java.io.FilterInputStream" => &[owner, "java.io.InputStream", "java.lang.Object"],
+        "java.io.FilterOutputStream" => &[owner, "java.io.OutputStream", "java.lang.Object"],
+        _ => return false,
+    };
+    prerequisites.iter().all(|owner|
+        crate::native_print_writer_original_provider::current(owner, facts))
 }
 
 /// OpenJDK 17 OutputStream defines no fields or class initializer. Closeable,

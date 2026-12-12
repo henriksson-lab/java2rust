@@ -5049,9 +5049,14 @@ fn seed_retained_primitive_array_presence(
 ) {
     let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
     else { return; };
+    let filter_input_owners = crate::native_filter_stream::input_owners(program, Some(prepared), facts)
+        .into_iter().map(|owner| owner.name.as_str()).collect::<HashSet<_>>();
     for declaration in crate::original_java_authority::source_declaration_sites(program) {
         let owner = declaration.owner();
         let output_stream = crate::native_output_stream_call::source_owner(owner, Some(prepared), facts);
+        if let Some(kind) = crate::native_filter_stream::direct_parent(owner, prepared, facts) {
+            seed_filter_stream_constructor_presence(owner, program, kind, prepared, constraints);
+        }
         if output_stream {
             seed_output_stream_constructor_presence(owner, program, prepared, constraints);
         }
@@ -5060,7 +5065,10 @@ fn seed_retained_primitive_array_presence(
             let virtual_output_array = output_stream
                 && crate::native_output_stream_call::OutputOperation::for_method(method)
                     .is_some_and(|operation| operation.takes_array());
+            let virtual_input_array = filter_input_owners.contains(owner.name.as_str())
+                && crate::native_filter_stream::read_array_arity(method).is_some();
             if !virtual_output_array
+                && !virtual_input_array
                 && !crate::native_monitor_call::method_waits(method, Some(prepared), facts)
             {
                 continue;
@@ -5072,6 +5080,33 @@ fn seed_retained_primitive_array_presence(
                         SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
                 }
             }
+        }
+    }
+}
+
+fn seed_filter_stream_constructor_presence(
+    owner: &TypeDecl,
+    program: &Program,
+    kind: crate::native_filter_stream::FilterStreamKind,
+    prepared: &PreparedOriginalTypeReplay,
+    constraints: &mut SignatureConstraintState,
+) {
+    for member in &owner.members {
+        let Member::Constructor(ctor) = member else { continue; };
+        let Some(Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super, args, .. }) =
+            ctor.body.as_ref().and_then(|body| body.statements.first())
+        else {
+            continue;
+        };
+        let [Expr::Var(argument, _)] = args.as_slice() else { continue; };
+        let Some(parameter) = ctor.params.iter().find(|parameter| parameter.name == *argument) else { continue; };
+        if crate::native_filter_stream::selected_super_constructor(program, owner, ctor, kind, prepared) {
+            add_constructor_param_constraint(
+                constraints,
+                &ConstructorKey::source_constructor(owner, ctor),
+                &parameter.name,
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+            );
         }
     }
 }
@@ -25183,8 +25218,13 @@ fn collect_type_signature_constraints(
                             );
                         }
                         if let Some(representations) = representations {
+                            let nullable_filter_output_text = representations.has_native_source_filter_output_stream(&ty.name)
+                                && ty.modifiers.contains(&Modifier::Final)
+                                && method.modifiers.contains(&Modifier::Public)
+                                && !method.modifiers.contains(&Modifier::Static)
+                                && EffectiveFacts::new(facts).native_jdk_string_owner(&param.ty).is_some();
                             if !representations.world_plan().is_jvm()
-                                && (exported_static_method_requires_nullable_object_ingress(
+                                && (nullable_filter_output_text || exported_static_method_requires_nullable_object_ingress(
                                     ty, method, param, facts,
                                 ) || final_source_method_requires_nullable_ingress(
                                     ty, method, param, &param_body_facts, facts,

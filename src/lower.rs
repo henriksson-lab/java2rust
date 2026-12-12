@@ -5027,6 +5027,9 @@ fn lower_type_with_emission(
         Ok(items) => file.items.extend(items.into_iter().map(RustItem::Raw)),
         Err(reason) => file.items.push(RustItem::Raw(compile_error_item_text(&reason))),
     }
+    if let Some(item) = stock_filter_input_stream::inherited_methods(ty, ctx) {
+        file.items.push(RustItem::Raw(item));
+    }
     match checked_hash_map::linked_source_adapter(ty, protocol_callables.as_ref(), ctx) {
         Ok(Some(item)) => file.items.push(RustItem::Raw(item)),
         Ok(None) => {},
@@ -9761,7 +9764,8 @@ fn source_external_supertype_conversion_impls_for_type(
     if let Some(adapter) = array_list_base::query_impl(ty, ctx) {
         impls.insert(adapter);
     }
-    let source_input_stream = source_type_extends_jdk_input_stream_facade(ty, ctx);
+    let source_input_stream = ctx.representations.has_native_source_filter_input_stream(&ty.name)
+        || source_type_extends_jdk_input_stream_facade(ty, ctx);
     let source_output_stream = stock_output_stream::compiled_source(ty, ctx);
     if source_input_stream {
         impls.extend(source_input_stream_dispatch_impls(ty, placement, ctx, runtime_fragments));
@@ -9914,7 +9918,9 @@ fn source_external_supertype_conversion_impls_for_type(
         if sub_name == to_name {
             return Vec::new();
         }
-        if source_input_stream && to_name == "InputStream" {
+        if source_input_stream && (to_name == "InputStream"
+            || (to_name == "JavaIoInputStream" && ctx.representations.has_native_source_filter_input_stream(&ty.name)))
+        {
             // The virtual carrier conversion was emitted above.  A panicking
             // external-adapter placeholder for the same Rust pair would both
             // overlap it and discard the source object's dynamic behavior.
@@ -10021,6 +10027,10 @@ fn source_input_stream_dispatch_impls(
     let mut methods = vec![format!(
         "    fn identity(&self) -> *const () {{ {identity} }}"
     )];
+    let filter = ctx.representations.has_native_source_filter_input_stream(&ty.name);
+    let retained = filter || ctx.representations.canonical_native_primitive_array_allocation(
+        &crate::native_output_stream_call::byte_array(),
+    ).is_some();
     for spec in [
         InputStreamDispatchMethod::new("available", 0, "available", &[], false, false),
         InputStreamDispatchMethod::new("mark", 1, "mark", &["read_limit: i32"], false, true),
@@ -10039,10 +10049,27 @@ fn source_input_stream_dispatch_impls(
         ),
         InputStreamDispatchMethod::new("close", 0, "close", &[], true, true),
     ] {
+        if retained && spec.java_name == "read" && matches!(spec.arity, 1 | 3) {
+            continue;
+        }
         if let Some(rendered) =
             render_source_input_stream_dispatch_method(ty, adapter_placement, spec, ctx)
         {
             methods.push(rendered);
+        } else if filter && matches!(spec.trait_name, "read_0" | "close") {
+            methods.push(stock_filter_input_stream::inherited_adapter_method(adapter_placement, spec.trait_name));
+        }
+    }
+    if retained {
+        for spec in [
+            InputStreamDispatchMethod::new("read", 1, "read_java_array", &["buffer: Option<JavaInputByteArray>"], true, false),
+            InputStreamDispatchMethod::new("read", 3, "read_java_range", &["buffer: Option<JavaInputByteArray>", "offset: i32", "length: i32"], true, false),
+        ] {
+            if let Some(rendered) = render_source_input_stream_dispatch_method(ty, adapter_placement, spec, ctx) {
+                methods.push(rendered);
+            } else if filter && spec.arity == 3 {
+                methods.push(stock_filter_input_stream::inherited_adapter_method(adapter_placement, spec.trait_name));
+            }
         }
     }
     let trait_impl = format!(
@@ -10058,7 +10085,14 @@ fn source_input_stream_dispatch_impls(
         runtime_fragments.render_expr(&wrapped_value)
     );
     let mut impls = vec![trait_impl, value_conversion];
-    if placement.shared() && placement.is_implemented() {
+    if filter {
+        for owner in [&source_name, &adapter_name] {
+            impls.push(format!(
+                "impl From<{owner}> for JavaIoInputStream {{\n    fn from(value: {owner}) -> Self {{ InputStream::from(value).into() }}\n}}"
+            ));
+        }
+    }
+    if filter || (placement.shared() && placement.is_implemented()) {
         impls.push(format!(
             "impl From<{adapter_name}> for InputStream {{\n    fn from(value: {adapter_name}) -> Self {{ InputStream::from_source(value) }}\n}}"
         ));
@@ -10104,17 +10138,25 @@ fn render_source_input_stream_dispatch_method(
     spec: InputStreamDispatchMethod<'_>,
     ctx: LowerCtx,
 ) -> Option<String> {
-    let method = ty.members.iter().find_map(|member| match member {
+    let filter = ctx.representations.has_native_source_filter_input_stream(&ty.name);
+    let (declaring, method) = if filter {
+        stock_filter_input_stream::method(ty, spec.java_name, spec.arity, ctx)?
+    } else {
+        let method = ty.members.iter().find_map(|member| match member {
         Member::Method(method)
             if !method.modifiers.contains(&Modifier::Static)
                 && method.name == spec.java_name
-                && method.params.len() == spec.arity =>
+                && method.params.len() == spec.arity
+                && (!matches!(spec.trait_name, "read_java_array" | "read_java_range")
+                    || crate::native_filter_stream::read_array_arity(method) == Some(spec.arity)) =>
         {
             Some(method)
         }
         _ => None,
-    })?;
-    let signature = ctx.signatures.required_method_signature(ty, method);
+        })?;
+        (ty, method)
+    };
+    let signature = ctx.signatures.required_method_signature(declaring, method);
     let receiver = match (
         placement.sync(),
         placement.interior_mutable(),
@@ -10128,12 +10170,24 @@ fn render_source_input_stream_dispatch_method(
     let args = spec
         .params
         .iter()
-        .map(|param| {
-            param
+        .enumerate()
+        .map(|(index, param)| {
+            let name = param
                 .split(':')
                 .next()
                 .expect("dispatch parameter name")
-                .trim()
+                .trim();
+            if index == 0 && matches!(spec.trait_name, "read_java_array" | "read_java_range") {
+                let shape = signature.params()[0].shape();
+                return match (shape.optional_element_type().is_some(), shape.ownership) {
+                    (true, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) => "buffer.as_ref()".to_owned(),
+                    (true, _) => name.to_owned(),
+                    (false, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) =>
+                        "buffer.as_ref().ok_or_else(java_input_array_null)?".to_owned(),
+                    (false, _) => "buffer.ok_or_else(java_input_array_null)?".to_owned(),
+                };
+            }
+            name.to_owned()
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -10152,7 +10206,7 @@ fn render_source_input_stream_dispatch_method(
     };
     let source_fallible = ctx
         .callable_analysis
-        .method_exception_plan(ty, method)
+        .method_exception_plan(declaring, method)
         .wrap_returns_in_result();
     let body = match (spec.trait_fallible, source_fallible, spec.returns_unit) {
         (true, true, _) => call,
@@ -10165,7 +10219,7 @@ fn render_source_input_stream_dispatch_method(
         (false, false, false) => call,
     };
     let return_type = match spec.trait_name {
-        "available" | "read_0" | "read" | "read_3" => "i32",
+        "available" | "read_0" | "read" | "read_3" | "read_java_array" | "read_java_range" => "i32",
         "mark_supported" => "bool",
         "skip" => "i64",
         "mark" | "reset" | "close" => "()",
@@ -12787,7 +12841,7 @@ fn lower_implicit_default_constructor(
     } else {
         let fields = with_java_monitor_field(
             ty,
-            with_outer_this_capture_field(
+            with_runtime_constructor_fields(
                 ty,
                 field_plans
                     .into_iter()
@@ -12863,7 +12917,7 @@ fn canonical_root_constructor_body(
             ctx.facts,
         ))
     }).collect();
-    let fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, fields, ctx));
+    let fields = with_java_monitor_field(ty, with_runtime_constructor_fields(ty, fields, ctx));
     let mut body = vec![RustStmt::Let {
         mutable: true,
         name: "__java_self".into(),
@@ -12904,11 +12958,17 @@ fn wrap_canonical_constructor_self(function: &mut RustFunction, ty: &TypeDecl, c
     }
 }
 
-fn with_outer_this_capture_field(
+fn with_runtime_constructor_fields(
     ty: &TypeDecl,
     mut fields: Vec<(String, RustExpr)>,
     ctx: LowerCtx,
 ) -> Vec<(String, RustExpr)> {
+    if ctx.representations.has_native_source_filter_output_stream(&ty.name) {
+        fields.push((
+            "__java_filter_output_close".into(),
+            function_call_projection(RustExpr::path(["Default", "default"]), vec![]),
+        ));
+    }
     let Some(outer_type) = ctx.facts.captures.outer_this_type_for_type(&ty.name) else {
         return fields;
     };
@@ -12973,6 +13033,23 @@ fn lower_constructor(
     if stock_base == Some(false) {
         let body = vec![expr_stmt(crate::unsupported::compile_error_expr(
             "stock OutputStream base requires its authenticated zero-argument constructor",
+        ))];
+        return constructor_function_shell_with_facts_and_support_contexts(
+            ty, ctor, ctx.signatures, body, ctx.facts, &source_bound_support_programs(ctx),
+            Some(ctx.clone_requirement_cache),
+        );
+    }
+    if let Some(prepared) = ctx.prepared_original_types
+        && let Some(kind) = crate::native_filter_stream::direct_parent(ty, prepared, ctx.facts)
+        && (ctx.representations.has_native_source_filter_input_stream(&ty.name)
+            || ctx.representations.has_native_source_filter_output_stream(&ty.name))
+        && matches!(ctor.body.as_ref().and_then(|body| body.statements.first()),
+            Some(Stmt::ConstructorInvocation { kind: ConstructorInvocationKind::Super, .. }))
+        && ![ctx.program, ctx.support_local_type_program].into_iter().any(|program|
+            crate::native_filter_stream::selected_super_constructor(program, ty, ctor, kind, prepared))
+    {
+        let body = vec![expr_stmt(crate::unsupported::compile_error_expr(
+            "stock filter stream requires its authenticated delegate constructor",
         ))];
         return constructor_function_shell_with_facts_and_support_contexts(
             ty, ctor, ctx.signatures, body, ctx.facts, &source_bound_support_programs(ctx),
@@ -13066,7 +13143,7 @@ fn lower_constructor(
             ctx.signatures,
             super_no_arg_constructor_with_trailing_body(
                 ty,
-                with_outer_this_capture_field(ty, fields, constructor_ctx),
+                with_runtime_constructor_fields(ty, fields, constructor_ctx),
                 prefix,
                 &trailing,
                 &render_env,
@@ -13180,7 +13257,7 @@ fn lower_constructor(
             ty,
             with_java_monitor_field(
                 ty,
-                with_outer_this_capture_field(
+                with_runtime_constructor_fields(
                     ty,
                     field_plans
                         .into_iter()
@@ -13326,7 +13403,7 @@ fn canonical_selected_construction_body(
             fields.push(constructor_default_field_value_with_facts(name,shape,ctx.facts));
         }
     }
-    let fields=with_java_monitor_field(ty,with_outer_this_capture_field(ty,fields,ctx));
+    let fields=with_java_monitor_field(ty,with_runtime_constructor_fields(ty,fields,ctx));
     let mut result=vec![RustStmt::Let{mutable:true,name:"__java_self".into(),ty:None,
         value:Some(RustExpr::StructLit{name:crate::java_naming::rust_name_for_java_named_type(&ty.name),fields:with_type_param_marker_field_values(ty,fields)})}];
     for parent in parents.iter().rev() {
@@ -14928,7 +15005,7 @@ fn constructor_compound_declaration_phase_body(
         };
         initial_fields.push((name, value));
     }
-    let initial_fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, initial_fields, ctx));
+    let initial_fields = with_java_monitor_field(ty, with_runtime_constructor_fields(ty, initial_fields, ctx));
     prefix.push(RustStmt::Let {
         mutable: true, name: "__java_self".into(), ty: None,
         value: Some(RustExpr::StructLit {
@@ -15048,7 +15125,7 @@ fn constructor_return_body_with_ordered_body_statements(
         }
     }
 
-    fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, fields, ctx));
+    fields = with_java_monitor_field(ty, with_runtime_constructor_fields(ty, fields, ctx));
     let mut body = vec![RustStmt::Let {
         mutable: true,
         name: "__java_self".to_string(),
@@ -15176,7 +15253,7 @@ fn constructor_field_plans_with_body_local_decls(
         }
     }
 
-    fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, fields, ctx));
+    fields = with_java_monitor_field(ty, with_runtime_constructor_fields(ty, fields, ctx));
     let mut lowered_body = vec![RustStmt::Let {
         mutable: true,
         name: "__java_self".to_string(),
@@ -15321,7 +15398,7 @@ fn constructor_field_plans_with_native_base(
         }
     }
 
-    fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, fields, ctx));
+    fields = with_java_monitor_field(ty, with_runtime_constructor_fields(ty, fields, ctx));
     let mut body = prefix;
     body.push(RustStmt::Let {
         mutable: true,
@@ -16954,6 +17031,33 @@ fn source_super_constructor_fields_and_trailing_in_phase<'a>(
             prefix.push(ordered_assignment_let_stmt(&name, value));
             RustExpr::Var(name)
         });
+    let inherited_filter_input = if ctx.representations.has_native_source_filter_input_stream(&ty.name) {
+        let field = crate::parser::to_snake_case("in");
+        let mut value = nested_explicit_values.get(&field).cloned();
+        if value.is_none()
+            && let Some(prepared) = ctx.prepared_original_types
+            && crate::native_filter_stream::direct_parent(super_ty, prepared, ctx.facts)
+                == Some(crate::native_filter_stream::FilterStreamKind::Input)
+            && original_source_super_edge_matches(ty, body, super_ty, super_ctor, ctx)
+            && [ctx.program, ctx.support_local_type_program].into_iter().any(|program|
+                crate::native_filter_stream::selected_super_constructor(
+                    program, super_ty, super_execution_ctor,
+                    crate::native_filter_stream::FilterStreamKind::Input, prepared,
+                ))
+            && let Some(Stmt::ConstructorInvocation { args, .. }) = super_body.statements.first()
+            && let [argument] = args.as_slice()
+            && let Some(shape) = ctx.signatures.field_shape(&ty.name, &field)
+        {
+            let argument = substitute_source_constructor_param_expr_vars_by_name_compat(argument, &super_bindings);
+            let delegate = lower_self_dependent_constructor_field_value(&argument, shape, &super_env, nested_ctx);
+            let local = child_env.fresh_local_name("__java_inherited_input_delegate");
+            prefix.push(ordered_assignment_let_stmt(&local, delegate));
+            value = Some(RustExpr::Var(local));
+        }
+        value.zip(ctx.signatures.field_shape(&ty.name, &field).cloned()).map(|pair| (field, pair))
+    } else {
+        None
+    };
     prefix.extend(super_prefix);
     prefix.extend(child_prefix);
 
@@ -17063,6 +17167,9 @@ fn source_super_constructor_fields_and_trailing_in_phase<'a>(
     let mut fields = Vec::new();
     let mut inherited_fields = Vec::new();
     let mut super_field_values = std::collections::HashMap::new();
+    if let Some((field, value)) = inherited_filter_input {
+        super_field_values.insert(field, value);
+    }
     if let Some(base) =
         inherited_exception_state.or_else(|| nested_explicit_values.get("__java_super").cloned())
     {
@@ -43255,6 +43362,9 @@ fn lower_expr_with_refinements(
     if let Some(value) = stock_output_stream::lower_virtual(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some(value) = stock_filter_input_stream::lower(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some((value, _)) = retained_iterator_field::lower(expr, env, ctx) {
         return value;
     }
@@ -43416,6 +43526,8 @@ mod source_comparable;
 mod retained_iterator_field;
 #[path = "lower_stock_output_stream.rs"]
 mod stock_output_stream;
+#[path = "lower_stock_filter_input_stream.rs"]
+mod stock_filter_input_stream;
 
 #[path = "lower_properties.rs"]
 mod properties;
@@ -99296,6 +99408,11 @@ fn lower_expr_for_slot_with_refinements(
     if let Some((value, actual)) = retained_iterator_field::lower_bulk(expr, env, ctx, refinements) {
         let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some(value) = stock_filter_input_stream::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(
+            value, RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)), &slot, ctx.facts,
+        );
     }
     if let Some(value) = native_boolean_value::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value,
