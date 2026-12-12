@@ -105,7 +105,7 @@ pub(crate) fn bind_raw_units_implementation(
         pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
-            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL"]
+            for canonical in ["java.util.HashSet", "java.util.Properties", "java.util.Date", "java.net.URL", "java.util.Random"]
                 .into_iter().chain(qualified_only_throwable_nominal_families()).chain(coder_value_nominal_families()) {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical, literal_rows);
             }

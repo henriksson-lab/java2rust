@@ -1,6 +1,6 @@
 /// The 48-bit state used by java.util.Random.
 pub struct JavaRandomState {
-    seed: u64,
+    seed: std::sync::atomic::AtomicU64,
 }
 
 impl JavaRandomState {
@@ -10,40 +10,66 @@ impl JavaRandomState {
 
     pub fn from_seed(seed: i64) -> Self {
         Self {
-            seed: ((seed as u64) ^ Self::MULTIPLIER) & Self::MASK,
+            seed: std::sync::atomic::AtomicU64::new(Self::initial_scramble(seed)),
         }
     }
 
-    fn next_bits(&mut self, bits: u32) -> u64 {
-        self.seed = self
-            .seed
-            .wrapping_mul(Self::MULTIPLIER)
-            .wrapping_add(Self::ADDEND)
-            & Self::MASK;
-        self.seed >> (48 - bits)
+    fn initial_scramble(seed: i64) -> u64 {
+        ((seed as u64) ^ Self::MULTIPLIER) & Self::MASK
     }
 
-    pub fn next_double(&mut self) -> f64 {
+    fn advance(seed: u64) -> u64 {
+        seed.wrapping_mul(Self::MULTIPLIER)
+            .wrapping_add(Self::ADDEND)
+            & Self::MASK
+    }
+
+    fn set_seed(&self, seed: i64) {
+        self.seed.store(
+            Self::initial_scramble(seed),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    fn next_bits(&self, bits: u32) -> u64 {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let previous = self
+            .seed
+            .fetch_update(SeqCst, SeqCst, |seed| Some(Self::advance(seed)))
+            .expect("Random state update never rejects");
+        Self::advance(previous) >> (48 - bits)
+    }
+
+    pub fn next_double(&self) -> f64 {
         let hi = self.next_bits(26);
         let lo = self.next_bits(27);
         ((hi << 27) | lo) as f64 * (1.0 / ((1u64 << 53) as f64))
     }
 
-    pub fn math_random() -> f64 {
+    fn default_seed() -> i64 {
         use std::{
-            collections::hash_map::RandomState,
-            hash::BuildHasher,
-            sync::{Mutex, OnceLock},
+            sync::{
+                OnceLock,
+                atomic::{AtomicU64, Ordering::SeqCst},
+            },
+            time::Instant,
         };
 
-        static STATE: OnceLock<Mutex<JavaRandomState>> = OnceLock::new();
-        let state = STATE.get_or_init(|| {
-            let seed = RandomState::new().hash_one(0_u8);
-            Mutex::new(JavaRandomState::from_seed(seed as i64))
-        });
-        state
-            .lock()
-            .expect("Java random state poisoned")
+        static SEED_UNIQUIFIER: AtomicU64 = AtomicU64::new(8_682_522_807_148_012);
+        static START: OnceLock<Instant> = OnceLock::new();
+        let advance = |seed: u64| seed.wrapping_mul(1_181_783_497_276_652_981);
+        let previous = SEED_UNIQUIFIER
+            .fetch_update(SeqCst, SeqCst, |seed| Some(advance(seed)))
+            .expect("Random seed uniquifier update never rejects");
+        let timer = START.get_or_init(Instant::now).elapsed().as_nanos() as u64;
+        (advance(previous) ^ timer) as i64
+    }
+
+    pub fn math_random() -> f64 {
+        static STATE: std::sync::OnceLock<JavaRandomState> = std::sync::OnceLock::new();
+        STATE
+            .get_or_init(|| Self::from_seed(Self::default_seed()))
             .next_double()
     }
 }

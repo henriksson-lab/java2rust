@@ -2123,7 +2123,7 @@ impl<'a> OriginalTypeNameScopes<'a> {
             // This is name authority only: native storage/calls separately
             // require the canonical owner and their own backend/header proof.
             Err(BindError::UnresolvedQualifiedTypeScope(_))
-                if matches!(written, "java.util.HashSet" | "java.util.Properties" | "java.util.Date")
+                if matches!(written, "java.util.HashSet" | "java.util.Properties" | "java.util.Date" | "java.util.Random")
                     && matches!(jdk_package_type_names::public_top_level_name("java.util", written.rsplit('.').next().expect("fixed platform owner")), Some(jdk_package_type_names::PackageTypeName::Present(owner)) if owner == written)
                     && original_unshadowed_java_prefix(&scope, &visible_sources, &self.package_types) => BoundOwner::External(written.into()),
             Err(error)=>return Err(error),

@@ -8084,7 +8084,8 @@ class RandomNextIntFactUse {
             .facts
             .external_api_effect_for_receiver_with_arity(Some(receiver), "nextInt", Some(1))
             .unwrap();
-        assert_eq!(effect.role, ExternalApiRole::Getter);
+        assert_eq!(effect.role, ExternalApiRole::Mutator);
+        assert_eq!(effect.receiver_mutability, ReceiverMutabilityFact::MutatesReceiver);
         assert_eq!(
             effect.thrown,
             vec![JavaType::Named {

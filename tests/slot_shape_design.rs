@@ -2215,10 +2215,8 @@ fn slot_render_uses_type_capability_facts_for_sequence_views_and_storage() {
             .with_mutation_provably_absent(true)
             .with_surface_forwardable(true),
     );
-    let shared_facts = FactSet {
-        storage_strategies: storage_plan,
-        ..FactSet::default()
-    };
+    let mut shared_facts = FactSet::default();
+    shared_facts.storage_strategies = storage_plan;
     let shared_default =
         default_expr_for_slot_with_facts(&RustSlotShape::conservative(shared_node), &shared_facts);
     assert_eq!(
@@ -13883,35 +13881,46 @@ class ErasedRandomDisplay {
     assert!(
         translation
             .rust
-            .contains("java_erased_object_to_string(&value)"),
+            .contains("java_erased_object_to_string_result(&value)"),
         "{}",
         translation.rust
     );
     assert!(
         translation
             .rust
-            .contains("if let Some(value) = value.downcast_ref::<Random>()")
+            .contains("if let Some(value) = value.downcast_ref::<JavaUtilRandom>()")
             && translation
                 .rust
-                .contains("write!(f, \"java.util.Random@0\")"),
+                .contains("java.util.Random@{:x}"),
         "{}",
         translation.rust
     );
     assert!(
         translation
             .rust
-            .contains("pub fn to_string(&self) -> String { format!(\"{}\", self) }")
+            .contains("impl std::fmt::Display for JavaUtilRandom")
             && !translation.rust.contains("Random.toString is not modelled"),
         "{}",
         translation.rust
     );
 
-    cargo_check_generated_modules(
+    common::cargo_test_generated_modules(
         "erased_random_object_display",
         vec![GeneratedCrateModule {
             name: "fixture",
             rust: translation.rust.clone(),
-            tests: "",
+            tests: r#"
+mod stock_random_display_probe {
+    #[test]
+    fn erased_stock_random_uses_the_same_identity_for_both_receivers() {
+        let output = super::ErasedRandomDisplay::new().label().unwrap().scalar_string().unwrap();
+        let (boxed, direct) = output.strip_prefix("value=").unwrap().split_once(",direct=").unwrap();
+        assert_eq!(boxed, direct);
+        let hash = boxed.strip_prefix("java.util.Random@").unwrap();
+        assert!(u32::from_str_radix(hash, 16).is_ok());
+    }
+}
+"#,
         }],
     );
 }

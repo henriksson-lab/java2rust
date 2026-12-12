@@ -4054,32 +4054,42 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     add_jdk_checked_appendable_text_facts(facts);
     add_jdk_native_text_boundary_facts(facts);
     for owner in ["Random", "java.util.Random"] {
-        for method in ["nextInt", "next_int"] {
-            let mut effect =
-                jdk_instance_api_fact(owner, method, 1, JavaType::Primitive(PrimitiveType::Int));
-            effect.thrown = vec![JavaType::Named {
-                name: "IllegalArgumentException".to_string(),
-                args: Vec::new(),
-            }];
-            facts.external_api_effect_facts.push(effect);
-            facts.facade_abi_facts.push(jdk_result_method_abi(
-                owner,
-                method,
-                1,
-                "Random::next_int_result",
-                vec![FacadeSlot::Owned],
-                FacadeSlot::Owned,
-            ));
-            facts
-                .facade_abi_facts
-                .push(jdk_result_method_abi_with_params(
-                    owner,
-                    method,
-                    "Random::next_int_result",
-                    vec![TypePattern::exact("int")],
-                    vec![FacadeSlot::Owned],
-                    FacadeSlot::Owned,
-                ));
+        for arg_types in [vec![], vec![JavaType::Primitive(PrimitiveType::Long)]] {
+            facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+                type_name: owner.into(),
+                arg_types,
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        }
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: owner.into(),
+            rust_type_name: "JavaUtilRandom".into(),
+            reference_identity_method: Some("java_identity_eq".into()),
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
+        for (java_method, arity) in [("nextGaussian", 0), ("nextDouble", 0), ("nextInt", 1), ("setSeed", 1)] {
+            let (rust_method, result, parameter, throws) = java_util_random_method(java_method, arity).unwrap();
+            let target = format!("JavaUtilRandom::{rust_method}");
+            for method in [java_method.to_owned(), crate::parser::to_snake_case(java_method)] {
+                let mut effect = jdk_instance_api_fact(owner, &method, arity, result.clone());
+                effect.role = ExternalApiRole::Mutator;
+                effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+                if throws {
+                    effect.thrown.push(JavaType::Named { name: "IllegalArgumentException".into(), args: vec![] });
+                }
+                facts.external_api_effect_facts.push(effect);
+                let mut abi = rust_stdlib_method_abi(
+                    owner, &method, arity, &target, vec![FacadeSlot::Owned; arity], FacadeSlot::Owned,
+                );
+                if throws { abi.result = ResultAbi::ResultWrapped; }
+                facts.facade_abi_facts.push(abi.clone());
+                if let Some((_, parameter_name)) = parameter {
+                    abi.key = CallableKey::method_with_params(
+                        owner, method, Staticness::Unknown, vec![TypePattern::exact(parameter_name)],
+                    );
+                    facts.facade_abi_facts.push(abi);
+                }
+            }
         }
     }
     for owner in ["SplittableRandom", "java.util.SplittableRandom"] {
@@ -5465,6 +5475,21 @@ fn jdk_instance_api_fact(
         thrown: Vec::new(),
         provenance: FactProvenance::BuiltinExternalModel,
     }
+}
+
+pub(crate) fn java_util_random_method(
+    method: &str,
+    arity: usize,
+) -> Option<(&'static str, JavaType, Option<(PrimitiveType, &'static str)>, bool)> {
+    use PrimitiveType::{Double, Int, Long};
+
+    Some(match (method, arity) {
+        ("nextGaussian" | "next_gaussian", 0) => ("next_gaussian", JavaType::Primitive(Double), None, false),
+        ("nextDouble" | "next_double", 0) => ("next_double", JavaType::Primitive(Double), None, false),
+        ("nextInt" | "next_int", 1) => ("next_int_result", JavaType::Primitive(Int), Some((Int, "int")), true),
+        ("setSeed" | "set_seed", 1) => ("set_seed", JavaType::Void, Some((Long, "long")), false),
+        _ => return None,
+    })
 }
 
 pub(crate) fn splittable_random_method(
@@ -8890,6 +8915,7 @@ pub(crate) const NATIVE_SHARED_REFERENCE_TYPES: &[&str] = &[
     "Writer",
     "PrintStream",
     "Appendable",
+    "Random",
     "SplittableRandom",
     "ByteBuffer",
     "Matcher",
@@ -8904,6 +8930,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
     }
     match name {
         "java.lang.AutoCloseable" | "JavaLangAutoCloseable" => "AutoCloseable",
+        "java.util.Random" | "JavaUtilRandom" | "java_util_random" => "Random",
         "java.util.SplittableRandom"
         | "JavaUtilSplittableRandom"
         | "java_util_splittable_random" => "SplittableRandom",
@@ -21095,7 +21122,12 @@ fn platform_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
     let provider_owners = crate::external_original_reference_runtime::inventory_for_emission(facts, true)
         .into_iter().map(|recipe| recipe.physical_owner()).collect::<BTreeSet<_>>();
     for platform_type in PLATFORM_ERASED_DISPLAY_TYPES {
-        let physical = if *platform_type == "URL" { "JavaNetURL" } else { platform_type };
+        let physical = match *platform_type {
+            "URL" => "JavaNetURL",
+            "Random" if crate::native_operation_backend::default_owner("java.util.Random", facts) => "JavaUtilRandom",
+            "Random" => continue,
+            _ => platform_type,
+        };
         if provider_owners.contains(physical) {
             // The canonical provider owns Object text; a second Display path
             // can lose logical UTF-16 text or require an unrelated facade ABI.
@@ -21105,9 +21137,7 @@ fn platform_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
             .iter()
             .any(|program| program_mentions_platform_erased_display_type(program, platform_type))
         {
-            arms.insert(erased_display_to_string_downcast_arms(
-                if *platform_type == "URL" { "JavaNetURL" } else { platform_type },
-            ));
+            arms.insert(erased_display_to_string_downcast_arms(physical));
         }
     }
     arms.into_iter().collect::<Vec<_>>().join("\n")
@@ -41316,15 +41346,6 @@ fn external_facade_instance_method_with_facts(
             external_facade_self_args_with_facts(facts, receiver_key, java_method, arg_count),
         );
     }
-    if canonical_external_receiver_type_key(receiver_key) == "Random"
-        && matches!(java_method, "nextInt" | "next_int")
-        && arg_count == 1
-        && return_type == "Result<i32, JavaException>"
-    {
-        return format!(
-            "    pub fn next_int_result(&self, bound: i32) -> Result<i32, JavaException> {{\n        if bound <= 0 {{\n            Err(JavaException::new(\"IllegalArgumentException\", \"bound must be positive\".to_string()))\n        }} else {{\n            Ok(0)\n        }}\n    }}"
-        );
-    }
     if external_facade_method_is_input_stream_read_range(receiver_key, java_method, arg_count)
         && return_type == "Result<i32, JavaException>"
     {
@@ -42971,6 +42992,8 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
     matches!(
         name,
         "String"
+            | "Random"
+            | "JavaUtilRandom"
             | "SplittableRandom"
             | "JavaUtilSplittableRandom"
             | "JavaException"

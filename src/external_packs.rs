@@ -30748,6 +30748,25 @@ pub fn java_platform_api_argument_effect_facts() -> Vec<ExternalApiArgumentEffec
             }
         }
     }
+    for receiver in ["Random", "java.util.Random", "JavaUtilRandom"] {
+        for (method, parameter) in [
+            ("nextInt", PrimitiveType::Int), ("next_int", PrimitiveType::Int),
+            ("setSeed", PrimitiveType::Long), ("set_seed", PrimitiveType::Long),
+        ] {
+            facts.push(ExternalApiArgumentEffectFact {
+                null_message_function: None,
+                method_name: method.into(),
+                receiver_type: Some(receiver.into()),
+                arg_count: Some(1),
+                parameter_index: 0,
+                parameter_type: Some(JavaType::Primitive(parameter)),
+                parameter_nullability: NullabilityState::DefinitelyNonNull,
+                argument_mutability: ReceiverMutabilityFact::ReadOnly,
+                alias_policy: ExternalArgumentAliasPolicy::NoAlias,
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        }
+    }
     for receiver_type in ["Comparator", "java.util.Comparator", "JavaUtilComparator"] {
         for method_name in [
             "comparingInt",
@@ -32525,23 +32544,25 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
             provenance: FactProvenance::BuiltinExternalModel,
         });
     }
-    if matches!(simple_receiver, "Random" | "java.util.Random")
-        && matches!(method_name, "nextInt" | "next_int")
-        && matches_arg_count(1)
+    if matches!(receiver_type, "Random" | "java.util.Random" | "JavaUtilRandom")
+        && let Some((arity, (_, return_type, _, throws))) = (0..=1)
+            .filter(|arity| matches_arg_count(*arity))
+            .find_map(|arity| crate::stdlib::java_util_random_method(method_name, arity)
+                .map(|descriptor| (arity, descriptor)))
     {
         return Some(ExternalApiEffectFact {
             method_name: method_name.to_string(),
             receiver_type: Some(receiver_type.to_string()),
-            arg_count: Some(1),
+            arg_count: Some(arity),
             parameter_patterns: None,
-            role: ExternalApiRole::Getter,
-            receiver_mutability: ReceiverMutabilityFact::ReadOnly,
-            return_type: Some(JavaType::Primitive(PrimitiveType::Int)),
+            role: ExternalApiRole::Mutator,
+            receiver_mutability: ReceiverMutabilityFact::MutatesReceiver,
+            return_type: Some(return_type),
             return_nullability: NullabilityState::DefinitelyNonNull,
-            thrown: vec![JavaType::Named {
+            thrown: throws.then(|| JavaType::Named {
                 name: "IllegalArgumentException".to_string(),
                 args: Vec::new(),
-            }],
+            }).into_iter().collect(),
             provenance: FactProvenance::BuiltinExternalModel,
         });
     }
@@ -33520,7 +33541,8 @@ pub fn java_platform_constructor_argument_effect_for(
     arg_count: usize,
     parameter_index: usize,
 ) -> Option<ExternalConstructorArgumentEffectFact> {
-    if crate::facts::external_type_name_matches(type_name, "java.util.SplittableRandom")
+    if (matches!(type_name, "Random" | "java.util.Random" | "JavaUtilRandom")
+        || crate::facts::external_type_name_matches(type_name, "java.util.SplittableRandom"))
         && arg_count == 1
         && parameter_index == 0
     {

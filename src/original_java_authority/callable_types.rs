@@ -404,7 +404,7 @@ fn projection_image(current:&JavaType,raw:&JavaType,selected:&JavaType)->bool {
     }
 }
 fn finite_family(canonical:&str)->bool {
-    matches!(canonical,"java.util.HashSet"|"java.util.Properties"|"java.util.Date"|"java.net.URL")
+    matches!(canonical,"java.util.HashSet"|"java.util.Properties"|"java.util.Date"|"java.net.URL"|"java.util.Random")
         ||crate::original_string_type_binding::qualified_only_throwable_nominal_families().chain(crate::original_string_type_binding::coder_value_nominal_families()).any(|name|name==canonical)
 }
 fn family_demand(ty:&JavaType,canonical:&str)->bool {

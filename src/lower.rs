@@ -1770,6 +1770,10 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
 
     let uses_splittable_random =
         crate::stdlib::program_mentions_java_type(program, "SplittableRandom");
+    let uses_java_random = crate::native_operation_backend::default_owner("java.util.Random", facts)
+        && (crate::stdlib::program_mentions_java_type(program, "Random")
+            || (context_sources_are_emitted
+                && crate::stdlib::program_mentions_java_type(support_local_type_program, "Random")));
     let uses_character_reference_runtime = emits_erased_object_runtime
         || crate::stdlib::program_mentions_java_type(program, "Character");
     let uses_number_reference_runtime =
@@ -1798,6 +1802,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if callable_context.exceptions.emits_support_item()
         || uses_native_checksum
         || uses_splittable_random
+        || uses_java_random
         || uses_number_reference_runtime
         || facts.java_string_identity_representation
         || uses_map_entry_value_carrier
@@ -1866,6 +1871,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                     || crate::stdlib::program_mentions_java_type(program, "TreeMap"))));
     let emits_java_class_support = callable_context.exceptions.emits_support_item()
         || uses_splittable_random
+        || uses_java_random
         || uses_number_reference_runtime
         || emits_erased_object_runtime
         || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMethodReflection)
@@ -2039,8 +2045,14 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     let facade_support_items = facade_support.items;
 
-    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMathRandom) {
+    if uses_java_random || runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMathRandom) {
         file.items.push(RustItem::Raw(include_str!("java_random.rs").to_string()));
+    }
+    if uses_java_random {
+        file.items.push(RustItem::Raw(include_str!("java_util_random.rs").to_string()));
+        if find_context_type_decl_by_erased_name(ctx, "Random").is_none() {
+            file.items.push(RustItem::Raw("pub type Random = JavaUtilRandom;".into()));
+        }
     }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeProcess) {
         let recipe = crate::stdlib::java_process_runtime_support_item();

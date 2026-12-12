@@ -747,3 +747,58 @@ Ten observations of earlier HTSJDK and GATK iterator packets also
 matched their Java 17 output. The replay covers IterableAdapter,
 Iterables, PeekIterator, PeekableIterator, CloseAtEndIterator,
 CompressedDataList, and AbstractIterator.
+
+## Jahmm GaussianDistribution
+
+The exact two-file packet contains 22 explicit declarations and no
+javac-derived declarations. The authenticated predecessor compiled the
+packet and reproduced the first 11 direct oracle rows. The stock Random
+facade was a unit struct, and `generate()` panicked when it called the
+unimplemented `nextGaussian()` method.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `GaussianDistribution` | Compiled source class implements `RandomDistribution`. |
+| `mean`, `deviation`, `variance`, `logVarianceTerm`, `varianceTerm` | Original double fields retain the constructor calculations. |
+| `randomGenerator` | Original class-static reference initializes once and retains an owning stock Random handle. |
+| `PI2`, `LOG_PI2`, static initializer | Original ordered assignments compute both fields. |
+| `GaussianDistribution()`, `GaussianDistribution(double,double)` | The default constructor delegates. The parameterized constructor retains the calculations and rejects both zero signs and negative variance with the original exception. |
+| `mean()`, `variance()` | Executable original parameter observations. |
+| `generate()` | Draws from the shared stock generator and applies the original deviation and mean in source order. |
+| `logProbability(double)`, `probability(double)` | Executable original density formulas, including the observed infinity and NaN paths. |
+| `serialVersionUID` | Emitted original long constant. |
+| `RandomDistribution` | Compiled source interface with the original `Serializable` marker in its Java ancestry. |
+| Interface `generate()`, `logProbability(double)`, `probability(double)` | Executable dispatch to the compiled distribution implementation. |
+
+The stock generator uses the Java 48-bit state, preserves allocation
+identity when cloned, and caches the spare Gaussian per generator.
+Reseeding clears that cache. The verified source callers cover a shared
+stock alias, a signed long constructor and setter selected from int
+arguments, the bounded rejection path, and continued draws on the
+original allocation. The imported stock type remains distinct from the
+companion source class named `Random`.
+
+The Gaussian observer compares ordinary samples at the Java oracle's
+scaled precision and interleaved uniform draws by their raw bits. The
+seeded Rust observer uses the existing generated crate-visible accessor
+in a guarded same-crate build, preserving the original field's visibility.
+The no-argument generator uses a process-wide atomic seed uniquifier and
+the Native monotonic clock. The existing Math holder remains independent
+of distribution generator instances and uses the same state algorithm.
+
+The authenticated Native CLI and regular library have SHA-256 digests
+`34ca91c791872b962639c3c8595d73e6cf1ba4bc581cba64cb53e61bde68593b`
+and `b7229a4f809368198fbc196a7ac2431ebca0ab7e25f9afaf4b7e72ae88a2a1be`.
+The standalone exact two-file source closure compiled. Each Native
+observation matched two independent Java 17 runs with empty stderr.
+
+| Observation | Matching rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| Direct | 15 | `8e0a6363410d45b2102d91e7af2c19a4ab64b7bf6e02b4409b75c9cbab9135ef` |
+| Seeded | 12 | `d1f915c0145018c76964e842d389ecffadb7d3834740be628fb719c928bba7a8` |
+| Static | 1 | `e2d6db39dedbb042224ad1d58cb5d97e649662cdb8281e7d1c6c9c46f8d596b0` |
+| Object | 1 | `37e34e9ba3af1e027baa56aabcb836f13ce346a44840b213f9e133c8fa64c9c7` |
+
+All three affected Jahmm ExponentialDistribution observations also
+matched their previous Java 17 outputs, including the 40 raw seeded
+uniform rows.
