@@ -967,3 +967,67 @@ The seeded observer interleaves draws from the two source classes, checks
 Gaussian-derived values at the oracle's scaled precision, checks uniform
 draws by their raw bits, and reseeds one instance. The guarded same-crate
 observer uses the generated accessors for the existing Native handles.
+
+## JTS PriorityQueue
+
+The exact one-file closure has 11 explicit declarations and no
+javac-derived members. The authenticated predecessor emitted the original
+heap fields but failed to compile its raw Comparable parameter path.
+Both heap stores rejected the concrete placeholder and the direct
+comparison had no implementation. The heap's intermediate Object
+binding also unwrapped a nullable list result before Java would use it.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `PriorityQueue` | Compiled source owner holds the original heap fields. |
+| `size` | Signed Java int counting logical items, with source-order changes preserved on checked failures. |
+| `items` | Retained raw ArrayList with nullable owning Object headers and checked index operations. |
+| `PriorityQueue()` | Creates the empty backing list with its original null sentinel. |
+| `add(Comparable)` | Appends and increments the size before staging the original sentinel. Retains the key's owning reference and calls the selected checked Comparable operation after evaluating its argument. |
+| `isEmpty()`, `size()` | Original observations of the logical size. |
+| `clear()` | Resets the logical size before clearing the backing list, including its sentinel. |
+| `poll()` | Retains the original smallest header, copies the logical tail, updates the size, and reorders. Null and checked index failures follow the original list operations. |
+| `peek()` | Returns the same header stored at index one or Java null when the queue is logically empty. |
+| `reorder(int)` | Keeps the raw Object local nullable, checks both explicit Comparable casts in Java order, preserves the tie direction, and copies original references through the heap. |
+
+A selected raw Comparable formal keeps its Java descriptor while using
+the same nullable Native header as the list. A known source class
+implements the selected interface through its compiled erased bridge.
+The caller uses the authenticated java.base parent to select the
+original overload. The bridge checks its own argument type before
+calling the original body. Bootstrap numeric and text wrappers use their
+existing Native comparison operations.
+
+Repeated comparisons copy only the handle, preserving identity. The
+direct raw call evaluates its right operand before checking receiver
+null. Explicit casts still establish the checked interface before
+evaluating the right operand. The Native heap operations release their
+list loans before invoking comparison code. The source keeps writes
+that precede an exception, including the increased size after a failed
+insertion.
+
+The authenticated CLI and regular library have SHA-256 digests
+`acfe59685f2204871f7066fa370ba7e83882d82c27f734ab717d66c95f139119` and
+`35f7c18532dce6a664cb2fd123eb62757f6b37a603f891a29007b5ff3825b4a2`. The exact
+closure compiled and all observations matched two independent Java 17
+executions byte for byte with empty stderr.
+
+| Observation | Matching rows | Stdout SHA-256 |
+| --- | ---: | --- |
+| Direct | 20 | `22a321c2d91d7a5575670f75c76a873fba34cf00707e7ad867c1c5d3eb0bcc83` |
+| Post-failure null hole | 3 | `49c1925c8e11d7dc03b54450a6ccefa030c646c44572b5528dd8ed34b010eea6` |
+| Co-translated caller | 18 | `7c8fc9e93db3474206e834a4b354041ec6517c284d95a4f123cd167eb319973d` |
+
+The co-translated caller exercises the original checked Runnable
+around the failed insertion after clear. The direct and post-failure
+observations also check the erased bridge rejection and continued reads
+after a failed null insertion. JTS ObjectCounter and HTSJDK
+ValidationUtils matched across 37 replayed rows. The focused contracts
+checked argument evaluation before receiver null, source comparison
+dispatch, and the typed Comparable view's state and identity.
+
+Native queue keys can use supported bootstrap wrappers or compiled
+Comparable implementations with a checked erased entry. A new Java
+class supplied after translation needs its comparison body compiled into
+the Native deployment or implemented through a registered Native
+comparison operation.

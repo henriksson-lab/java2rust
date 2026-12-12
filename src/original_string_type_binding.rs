@@ -2094,6 +2094,7 @@ fn capture_raw_parent_declaration_owners(
                     JavaType::Named { name, args } => match (name.as_str(), args.len()) {
                         ("Iterator" | "java.util.Iterator", 1) => Some("java.util.Iterator"),
                         ("Iterable" | "java.lang.Iterable", 1) => Some("java.lang.Iterable"),
+                        ("Comparable" | "java.lang.Comparable", 1) => Some("java.lang.Comparable"),
                         ("Closeable" | "java.io.Closeable", 0) => Some("java.io.Closeable"),
                         _ => None,
                     },

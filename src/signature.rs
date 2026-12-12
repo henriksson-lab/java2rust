@@ -674,6 +674,8 @@ pub enum SignatureConstraint {
     RequiredRawCollectionSchema { receipt:crate::erased_reference_storage::VerifiedRawCollectionDeclaration, nominal:JavaType },
     /// A declaration-local raw Map with an authenticated checked storage domain.
     CheckedRawMapStorage(crate::original_java_authority::OriginalTypeUseId),
+    /// Authenticated raw Comparable formal using the canonical Object header.
+    CheckedRawComparableParameter,
     RequiredCanonicalErasedHeaderAt(Vec<usize>),
     RequiredNativeAllocation(crate::storage_strategy::StoragePlacement),
     RequiredNestedNativeAllocation {
@@ -991,6 +993,7 @@ impl SignatureShapeRequest {
 pub struct MergedSignatureConstraints {
     raw_collection_schema: Option<(crate::erased_reference_storage::VerifiedRawCollectionDeclaration,JavaType)>,
     canonical_erased_paths: Vec<Vec<usize>>,
+    checked_raw_comparable: bool,
     native_allocation: crate::storage_strategy::StoragePlacement,
     nested_native_allocations: Vec<(Vec<usize>, crate::storage_strategy::StoragePlacement)>,
     required_owner: Option<OwnershipShape>,
@@ -3608,8 +3611,6 @@ fn seed_raw_comparable_operands(
     facts: &FactSet,
     constraints: &mut SignatureConstraintState,
 ) {
-    use crate::native_generic_field_comparable::raw_operands;
-
     let java_object = |ty: &JavaType| {
         matches!(crate::types::without_nullable(ty), JavaType::Named { name, args }
             if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty())
@@ -3647,7 +3648,14 @@ fn seed_raw_comparable_operands(
         let key = MethodKey::source_method(owner, method);
         crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
             let Some(call) = facts.native_generic_field_comparable.raw_call(expr, facts) else { return; };
-            let Some((left, right)) = raw_operands(expr, facts) else { return; };
+            let Some((left, right)) = call.operands(expr, facts) else { return; };
+            if let Some(ordinal) = call.direct_formal()
+                && let Some(parameter) = method.params.get(ordinal)
+            {
+                add_method_param_constraint(
+                    constraints, &key, &parameter.name, SignatureConstraint::CheckedRawComparableParameter,
+                );
+            }
             for (operand, producer) in [(left, &call.left_producer), (right, &call.right_producer)] {
                 seed_parameter(constraints, &key, method, operand);
                 let Some(producer) = producer.as_ref() else { continue; };
@@ -22543,6 +22551,16 @@ impl MergedSignatureConstraints {
         if let Some(requirement) = &self.slot_view_req {
             apply_required_view(&mut shape, requirement.clone());
         }
+        if self.checked_raw_comparable {
+            let nominal = shape.nominal_java_type().clone();
+            let object = JavaType::Named { name: "java.lang.Object".into(), args: vec![] };
+            shape.java_ty = crate::types::nullable_java_type(object);
+            shape.retain_nominal_java_type(crate::types::without_nullable(&nominal));
+            shape.erased_reference_storage.require_canonical_at(&[]);
+            apply_required_dispatch(&mut shape, DispatchShape::ErasedObject);
+            apply_required_view(&mut shape, ViewShape::ErasedObjectView);
+            apply_required_ownership(&mut shape, OwnershipShape::Owned);
+        }
         normalize_sequence_slot_view(&mut shape);
         shape
     }
@@ -22570,6 +22588,7 @@ impl MergedSignatureConstraints {
         match constraint {
             SignatureConstraint::RequiredRawCollectionSchema{receipt,nominal}=>self.raw_collection_schema=Some((receipt.clone(),nominal.clone())),
             SignatureConstraint::RequiredCanonicalErasedHeaderAt(path)=>if !self.canonical_erased_paths.contains(path){self.canonical_erased_paths.push(path.clone());self.canonical_erased_paths.sort();},
+            SignatureConstraint::CheckedRawComparableParameter => self.checked_raw_comparable = true,
             SignatureConstraint::ApiOwnedFallback => self.api_owned_fallback = true,
             SignatureConstraint::RequiredNativeAllocation(placement) => {
                 self.native_allocation = self.native_allocation.join(*placement);
@@ -22716,7 +22735,8 @@ pub fn signature_constraint_provenance(
         SignatureConstraint::RequiredDispatch(DispatchShape::JvmReference)=>SignatureConstraintProvenance::JvmReferenceRequirement,
         SignatureConstraint::RequiredRawCollectionSchema{..}
         | SignatureConstraint::CheckedRawMapStorage(_) => SignatureConstraintProvenance::VerifiedRawCollectionSchema,
-        SignatureConstraint::RequiredCanonicalErasedHeaderAt(_)=>SignatureConstraintProvenance::CanonicalErasedHeaderRequirement,
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(_)
+        | SignatureConstraint::CheckedRawComparableParameter => SignatureConstraintProvenance::CanonicalErasedHeaderRequirement,
         SignatureConstraint::ApiOwnedFallback => {
             SignatureConstraintProvenance::ApiOwnershipFallback
         }

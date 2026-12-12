@@ -143,3 +143,61 @@ fn identity_string_order_is_utf16_not_utf8() {
         }],
     );
 }
+
+#[test]
+fn raw_comparable_formal_evaluates_argument_before_null_receiver_check() {
+    use new_java2rust::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment,
+    };
+    use std::{fs, path::PathBuf, sync::Arc, time::SystemTime};
+
+    let relative = "tests/fixtures/RawComparableFormalProbe.java";
+    let source = include_str!("fixtures/RawComparableFormalProbe.java");
+    common::verify_java_sources_zero_contract("RawComparableFormalProbe", &[(relative, source)]);
+    let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let scratch = std::env::temp_dir().join(format!("java2rust-raw-comparable-{id}"));
+    fs::create_dir(&scratch).unwrap();
+    let file = scratch.join("RawComparableFormalProbe.java");
+    fs::write(&file, source).unwrap();
+    let parsed = new_java2rust::parser::parse_java_source(source);
+    assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+    let jdk_home = std::env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK")
+        .or_else(|| std::env::var_os("JAVA_HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"));
+    let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        jdk_home,
+        source_files: vec![file.clone()],
+        encoding: OriginalEncoding::Utf8,
+        workspace: scratch.join("owned"),
+    }).unwrap());
+    let roles = [(file.clone(), OriginalTypeUnitRole::Primary, &parsed)];
+    let context = environment.type_selection_context(&roles).unwrap();
+    let identities = [(Some(file.as_path()), OriginalTypeUnitRole::Primary)];
+    let translation = new_java2rust::translate_source_with_facts_and_original_type_context(
+        source,
+        &new_java2rust::facts::FactSet::default(),
+        new_java2rust::OriginalTypeSelectionBinding { context: &context, units: &identities },
+    );
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    common::cargo_test_generated_modules(
+        "raw_comparable_formal",
+        vec![common::GeneratedCrateModule {
+            name: "fixture",
+            rust: translation.rust,
+            tests: r#"
+trait ExitCode { fn value(self) -> i32; }
+impl ExitCode for i32 { fn value(self) -> i32 { self } }
+impl<E: std::fmt::Debug> ExitCode for Result<i32, E> {
+    fn value(self) -> i32 { self.unwrap() }
+}
+#[test]
+fn argument_evaluation_precedes_receiver_check() {
+    assert_eq!(RawComparableFormalProbe::run().value(), 0);
+}
+"#,
+        }],
+    );
+    environment.validate_unchanged().unwrap();
+    fs::remove_dir_all(scratch).unwrap();
+}

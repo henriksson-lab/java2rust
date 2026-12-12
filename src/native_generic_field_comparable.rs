@@ -8,7 +8,10 @@ use crate::{
     original_java_authority::{FieldReceiverRole, InvocationMode, OriginalCallSiteId,
         OriginalDeclarationId, OriginalExecutableContext, OriginalHierarchySelectedOwner, OriginalJavaTypeSelection,
         OriginalSelectedTypeOrigin, ReceiverRole, source_declaration_sites},
-    original_string_type_binding::{PreparedConstructorBodyScope, PreparedOriginalTypeReplay},
+    original_string_type_binding::{
+        MemberTypePosition, PreparedConstructorBodyScope, PreparedMemberTypeTransportScope,
+        PreparedOriginalTypeReplay, named_executable_context,
+    },
 };
 
 const COMPARABLE: &str = "java.lang.Comparable";
@@ -24,15 +27,37 @@ pub(crate) struct Catalog {
 #[derive(Clone, Debug)]
 pub(crate) struct RawCall {
     site: OriginalCallSiteId,
-    cast: crate::original_java_authority::OriginalTypeOperationSiteId,
+    receiver: RawReceiver,
     expression: Expr,
     pub(crate) left_producer: Option<OriginalDeclarationId>,
     pub(crate) right_producer: Option<OriginalDeclarationId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RawReceiver {
+    Cast(crate::original_java_authority::OriginalTypeOperationSiteId),
+    Formal(usize),
+}
+
+impl RawCall {
+    pub(crate) fn direct_formal(&self) -> Option<usize> {
+        match self.receiver {
+            RawReceiver::Formal(ordinal) => Some(ordinal),
+            RawReceiver::Cast(_) => None,
+        }
+    }
+
+    pub(crate) fn operands<'a>(&self, expr: &'a Expr, facts: &FactSet) -> Option<(&'a Expr, &'a Expr)> {
+        match self.receiver {
+            RawReceiver::Cast(_) => raw_operands(expr, facts),
+            RawReceiver::Formal(_) => operands(expr).map(|(left, right, _)| (left, right)),
+        }
+    }
+}
+
 impl PartialEq for RawCall {
     fn eq(&self, other: &Self) -> bool {
-        self.site == other.site && self.cast == other.cast
+        self.site == other.site && self.receiver == other.receiver
             && self.left_producer == other.left_producer && self.right_producer == other.right_producer
             && crate::original_java_authority::exact_expr_image(&self.expression, &other.expression)
     }
@@ -136,13 +161,10 @@ impl Catalog {
     }
 
     pub(crate) fn raw_call(&self, expr: &Expr, facts: &FactSet) -> Option<&RawCall> {
-        raw_operands(expr, facts)?;
-        let (cast_expr, _, site) = operands(expr)?;
-        let Expr::Cast { origin, .. } = cast_expr else { return None; };
-        let cast = origin.original_site()?;
+        let (_, _, site) = operands(expr)?;
+        if !backend_current(facts) { return None; }
         let mut matches = self.raw.iter().filter(|call| {
-            &call.site == site && &call.cast == cast
-                && crate::original_java_authority::exact_expr_image(&call.expression, expr)
+            &call.site == site && crate::original_java_authority::exact_expr_image(&call.expression, expr)
         });
         let call = matches.next()?;
         matches.next().is_none().then_some(call)
@@ -156,20 +178,29 @@ impl Catalog {
 }
 
 fn observe_raw(
-    owner: &TypeDecl, expr: &Expr, scope: &PreparedConstructorBodyScope<'_>, facts: &FactSet,
+    owner: &TypeDecl,
+    expr: &Expr,
+    scope: &PreparedConstructorBodyScope<'_>,
+    facts: &FactSet,
+    direct_formal: impl FnOnce(&str, &OriginalExecutableContext) -> Option<usize>,
 ) -> Option<RawCall> {
-    let (original_left, original_right) = raw_operands(expr, facts)?;
-    let (cast_expr, _, site) = operands(expr)?;
-    let Expr::Cast { origin, .. } = cast_expr else { return None; };
-    let cast = origin.original_site()?;
-    if !matches!(site.executable_context(), OriginalExecutableContext::NamedCallable(_))
-        || cast.executable_context() != site.executable_context()
-        || !matches!(scope.written_type_operation_target(owner, cast_expr)?,
-            OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
-                enclosing: None, arguments } if binary_name == COMPARABLE && module == "java.base" && arguments.is_empty())
-    {
+    let (receiver, original_right, site) = operands(expr)?;
+    if !matches!(site.executable_context(), OriginalExecutableContext::NamedCallable(_)) {
         return None;
     }
+    let (original_left, receiver) = if let Some((left, _)) = raw_operands(expr, facts) {
+        let Expr::Cast { origin, .. } = receiver else { return None; };
+        let cast = origin.original_site()?;
+        if cast.executable_context() != site.executable_context()
+            || !raw_bootstrap_comparable(&scope.written_type_operation_target(owner, receiver)?)
+        {
+            return None;
+        }
+        (left, RawReceiver::Cast(cast.clone()))
+    } else {
+        let Expr::Var(name, _) = receiver else { return None; };
+        (receiver, RawReceiver::Formal(direct_formal(name, site.executable_context())?))
+    };
     let method = scope.method_selection(owner, expr).ok().flatten()?;
     let selected = method.original_selection();
     if selected.target_binary_owner() != COMPARABLE || selected.target_module() != "java.base"
@@ -184,7 +215,8 @@ fn observe_raw(
     }
     let descriptor = &selected.argument_descriptors()[0];
     if !(descriptor.starts_with('L') && descriptor.ends_with(';') || descriptor.starts_with('[')
-        || crate::types::is_null_reference_expression(original_right))
+        || (matches!(receiver, RawReceiver::Cast(_))
+            && crate::types::is_null_reference_expression(original_right)))
     {
         return None;
     }
@@ -200,10 +232,46 @@ fn observe_raw(
         original.target_source_declaration().cloned()
     };
     Some(RawCall {
-        site: site.clone(), cast: cast.clone(), expression: expr.clone(),
+        site: site.clone(), receiver, expression: expr.clone(),
         left_producer: source_producer(original_left),
         right_producer: source_producer(original_right),
     })
+}
+
+fn raw_bootstrap_comparable(selection: &OriginalJavaTypeSelection) -> bool {
+    matches!(selection, OriginalJavaTypeSelection::Declared {
+        binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+        enclosing: None, arguments,
+    } if binary_name == COMPARABLE && module == "java.base" && arguments.is_empty())
+}
+
+fn selected_raw_formal(
+    owner: &TypeDecl,
+    member: &Member,
+    name: &str,
+    saved_owner: Option<&TypeDecl>,
+    types: Option<&PreparedMemberTypeTransportScope<'_>>,
+) -> Option<usize> {
+    let Member::Method(method) = member else { return None; };
+    let mut formals = method.params.iter().enumerate()
+        .filter(|(_, param)| param.name == name || param.source_name == name);
+    let (ordinal, parameter) = formals.next()?;
+    if formals.next().is_some() { return None; }
+
+    let saved_owner = saved_owner.filter(|saved| saved.source_names == owner.source_names)?;
+    let callable = named_executable_context(member)?;
+    let mut saved_members = saved_owner.members.iter().filter(|saved| {
+        named_executable_context(saved).as_ref() == Some(&callable)
+    });
+    let saved_member = saved_members.next()?;
+    if saved_members.next().is_some() { return None; }
+    let Member::Method(saved_method) = saved_member else { return None; };
+    let saved = saved_method.params.get(ordinal)?;
+    (saved.source_name == parameter.source_name
+        && raw_bootstrap_comparable(types?.member_declaration_graph(
+            saved_owner, saved_member, MemberTypePosition::MethodParameter(ordinal), &saved.ty,
+        )?))
+    .then_some(ordinal)
 }
 
 fn proved_self_bound(owner: &TypeDecl, index: usize, binder: &str) -> bool {
@@ -459,14 +527,26 @@ pub(crate) fn collect(
     let units: Vec<_> = prepared.units().iter().collect();
     let (mut original_hierarchy, _) = BoundHierarchy::bind_original_units_partial_with_owner_scope(&units, Some(&owner_scope));
     let declarations = source_declaration_sites(program);
+    let namespace = prepared.namespace();
+    let originals = source_declaration_sites(namespace);
+    let member_types = prepared.member_type_transport_scope(namespace);
     let mut catalog = Catalog::default();
     for site in &declarations {
         let owner = site.owner();
+        let mut originals = originals.iter().map(|original| original.owner())
+            .filter(|original| original.source_names == owner.source_names);
+        let saved_owner = originals.next().filter(|_| originals.next().is_none());
         for member in &owner.members {
             let Member::Method(method) = member else { continue; };
             if let Some(body) = &method.body {
                 crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
-                    if let Some(call) = observe_raw(owner, expr, &scope, facts) {
+                    let direct_formal = |name: &str, context: &OriginalExecutableContext| {
+                        if named_executable_context(member).as_ref() != Some(context) {
+                            return None;
+                        }
+                        selected_raw_formal(owner, member, name, saved_owner, member_types.as_ref())
+                    };
+                    if let Some(call) = observe_raw(owner, expr, &scope, facts, direct_formal) {
                         catalog.raw.push(call);
                     }
                 });

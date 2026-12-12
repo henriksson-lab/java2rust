@@ -12,15 +12,26 @@ pub(super) fn lower_raw_call(
     if ctx.representations.world_plan().is_jvm() {
         return None;
     }
-    let (left, right) = crate::native_generic_field_comparable::raw_operands(expr, ctx.facts)?;
-    let Expr::Call { receiver: Some(cast), .. } = expr else { return None; };
-    let Expr::Cast { origin, .. } = cast.as_ref() else { return None; };
-    if source_interface_checked_cast::current_cast_site(origin, ctx).is_none()
-        || ctx.facts.native_generic_field_comparable.raw_call(expr, ctx.facts).is_none()
-    {
-        return Some(crate::unsupported::compile_error_expr(
-            "raw Comparable call requires its authenticated bootstrap cast and interface invocation",
-        ));
+    let raw = &ctx.facts.native_generic_field_comparable;
+    let selected = match raw.raw_call(expr, ctx.facts) {
+        Some(selected) => selected,
+        None => {
+            crate::native_generic_field_comparable::raw_operands(expr, ctx.facts)?;
+            return Some(crate::unsupported::compile_error_expr(
+                "raw Comparable call requires its authenticated bootstrap cast and interface invocation",
+            ));
+        }
+    };
+    let (left, right) = selected.operands(expr, ctx.facts)?;
+    let explicit_cast = selected.direct_formal().is_none();
+    if explicit_cast {
+        let Expr::Call { receiver: Some(cast), .. } = expr else { return None; };
+        let Expr::Cast { origin, .. } = cast.as_ref() else { return None; };
+        if source_interface_checked_cast::current_cast_site(origin, ctx).is_none() {
+            return Some(crate::unsupported::compile_error_expr(
+                "raw Comparable cast is outside its original context",
+            ));
+        }
     }
     let object = JavaType::Named { name: "java.lang.Object".into(), args: vec![] };
     if !native_object_erasure_uses_default_backend(&object, ctx) {
@@ -34,26 +45,41 @@ pub(super) fn lower_raw_call(
         let value = lower_expr_for_slot_with_refinements(
             operand, env, Slot::Argument(slot.clone()), ctx, refinements,
         );
-        apply_result_propagation_policy_from_ctx(value, operand, env, ctx)
+        let value = apply_result_propagation_policy_from_ctx(value, operand, env, ctx);
+        if matches!(value.unshaped(), RustExpr::Var(_)) {
+            // Evaluation retains a reference without consuming the binding.
+            // A loop may compare it again and Java can still store that alias.
+            apply_clone_projection(value)
+        } else {
+            value
+        }
     };
     let receiver = env.fresh_local_name("__java_raw_comparable_receiver");
     let argument = env.fresh_local_name("__java_raw_comparable_argument");
     let as_ref = |expr| receiver_method_call_projection_exact(expr, "as_ref", vec![]);
+    let receiver_value = if explicit_cast {
+        retain(left)
+    } else {
+        RustExpr::Var(receiver.clone())
+    };
     let prepare = apply_result_value_policy_from_ctx(function_call_projection(
-        RustExpr::path(["java_prepare_natural_order_receiver"]), vec![as_ref(retain(left))],
+        RustExpr::path(["java_prepare_natural_order_receiver"]), vec![as_ref(receiver_value)],
     ), ctx);
     let invoke = apply_result_value_policy_from_ctx(function_call_projection(
         RustExpr::path(["java_invoke_prepared_comparable"]),
         vec![force_shared_borrow_projection(RustExpr::Var(receiver.clone())),
             as_ref(RustExpr::Var(argument.clone()))],
     ), ctx);
-    let block = RustExpr::Block {
-        stmts: vec![
-            ordered_assignment_let_stmt(&receiver, prepare),
-            ordered_assignment_let_stmt(&argument, retain(right)),
-        ],
-        tail: Some(Box::new(invoke)),
+    let argument = ordered_assignment_let_stmt(&argument, retain(right));
+    let prepare = ordered_assignment_let_stmt(&receiver, prepare);
+    let stmts = if explicit_cast {
+        vec![prepare, argument]
+    } else {
+        // Java stages the receiver value, completes the argument expression,
+        // and only then invokes through the statically selected interface.
+        vec![ordered_assignment_let_stmt(&receiver, retain(left)), argument, prepare]
     };
+    let block = RustExpr::Block { stmts, tail: Some(Box::new(invoke)) };
     let completion = match ctx.result_propagation_mode {
         ResultPropagationMode::Propagate => RustExprShape::ResultPropagated,
         ResultPropagationMode::UncaughtPanic => RustExprShape::ResultPanicRecovered,

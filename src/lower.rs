@@ -28823,6 +28823,25 @@ fn canonicalize_emitted_nested_source_java_type(java_ty: &JavaType, ctx: LowerCt
     crate::signature::canonical_nested_source_java_type(&java_ty, ctx.source_summary_type_program)
 }
 
+fn retained_nullable_object_list_read(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let Expr::Call { receiver: Some(list), name, args, resolved, .. } = expr else { return false; };
+    if name != "get" || args.len() != 1
+        || !matches!(plan_call_expr_with_lower_context(
+            Some(list), name, args, resolved.as_ref(), ctx, env,
+        ), CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod {
+            method: NativeCollectionMethod::ListGet, ..
+        }))
+    {
+        return false;
+    }
+    let list = physical_call_value_shape(list, env, ctx);
+    list.native_allocation.shared()
+        && list.erased_reference_storage.at(&[0])
+            == crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+        && list.sequence_element_type().and_then(|element| crate::types::optional_element_type(&element))
+            .is_some_and(|element| native_object_erasure_uses_default_backend(&element, ctx))
+}
+
 fn refine_local_plan_from_initializer(
     mut local_plan: LocalPlan,
     declared_ty: &JavaType,
@@ -28832,9 +28851,15 @@ fn refine_local_plan_from_initializer(
     ctx: LowerCtx,
 ) -> LocalPlan {
     if solved_canonical_object_local_header(&local_plan, declared_ty, ctx) {
-        // The solver selected the owning Object ABI from a real native
-        // boundary. Initializer summaries refine values, not this storage
-        // header or its independently solved nullable/domain contract.
+        // A selected checked list read produces exactly its stored element.
+        // Keep its null state in the owning Object slot before adapting the
+        // initializer and before the later uses enter the local environment.
+        if let Some(initializer) = initializer
+            && retained_nullable_object_list_read(initializer, env, ctx)
+        {
+            let shape = crate::shape_projection::nullable_callback_result_shape(local_plan.shape());
+            local_plan.set_shape(shape);
+        }
         return local_plan;
     }
     if let Some(initializer_shape) =
