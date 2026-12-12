@@ -18,7 +18,19 @@ macro_rules! impl_java_arrays_to_string_display {
     };
 }
 
-impl_java_arrays_to_string_display!(bool, i8, i16, i32, i64, char, f32, f64, String, &str);
+impl_java_arrays_to_string_display!(bool, i8, i16, i32, i64, char, String, &str);
+
+impl JavaArraysToStringElement for f32 {
+    fn java_arrays_to_string_element(&self) -> String {
+        java_float_to_string(*self)
+    }
+}
+
+impl JavaArraysToStringElement for f64 {
+    fn java_arrays_to_string_element(&self) -> String {
+        java_double_to_string(*self)
+    }
+}
 
 impl JavaArraysToStringElement for JavaCodeUnit {
     fn java_arrays_to_string_element(&self) -> String {
@@ -115,16 +127,44 @@ pub fn java_arrays_to_text_with_factories<
     if length == 0 {
         return literal("[]");
     }
+    fresh(java_array_text_from_elements(&values, length, |value| {
+        value.java_arrays_to_text_element()
+    }))
+}
+
+pub fn java_primitive_matrix_to_text_with_factories<
+    T: JavaArraysToStringElement + Clone,
+    Row: JavaArrayReadInput<T> + Clone,
+    Matrix: JavaArrayReadInput<Row>,
+    R,
+>(
+    matrix: Matrix,
+    literal: impl std::ops::FnOnce(&'static str) -> R,
+    fresh: impl std::ops::FnOnce(JavaUtf16) -> R,
+) -> R {
+    let Some(length) = matrix.java_arrays_length() else {
+        return literal("null");
+    };
+    // A non-null outer array produces a fresh String, including an empty one.
+    fresh(java_array_text_from_elements(&matrix, length, java_arrays_to_text))
+}
+
+fn java_array_text_from_elements<T: Clone>(
+    values: &impl JavaArrayReadInput<T>,
+    length: usize,
+    mut element_text: impl std::ops::FnMut(T) -> JavaUtf16,
+) -> JavaUtf16 {
     let mut text = JavaUtf16::from_scalar("[");
     for index in 0..length {
         if index != 0 {
             text.push_text(&JavaUtf16::from_scalar(", "));
         }
+        // The array loan ends before formatting the independently retained element.
         let value = values.java_arrays_element(index);
-        text.push_text(&value.java_arrays_to_text_element());
+        text.push_text(&element_text(value));
     }
     text.push_text(&JavaUtf16::from_scalar("]"));
-    fresh(text)
+    text
 }
 
 pub fn java_arrays_to_string<T: JavaArraysToStringElement, V: JavaArraysToStringInput<T>>(

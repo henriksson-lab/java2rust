@@ -105,3 +105,32 @@ impl<E: std::fmt::Debug> Exit for Result<i32, E> { fn value(self) -> i32 { self.
         );
     }
 }
+
+#[test]
+fn primitive_matrix_text_preserves_nullable_rows_float_leaves_and_string_identity() {
+    let source = include_str!("fixtures/NativePrimitiveMatrixTextProbe.java");
+    common::verify_java_sources_zero_contract(
+        "NativePrimitiveMatrixTextProbe",
+        &[("tests/fixtures/NativePrimitiveMatrixTextProbe.java", source)],
+    );
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "native_primitive_matrix_text",
+        &[new_java2rust::BatchSource::new("NativePrimitiveMatrixTextProbe.java", source)],
+        r#"
+trait Completion {
+    fn finish(self);
+}
+impl Completion for () {
+    fn finish(self) {}
+}
+impl Completion for Result<(), translated::JavaException> {
+    fn finish(self) { self.unwrap(); }
+}
+fn main() {
+    translated::NativePrimitiveMatrixTextProbe::main(&[]).finish();
+}
+"#,
+    );
+    assert_eq!(observed.stdout, "0\n");
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}

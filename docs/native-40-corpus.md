@@ -1153,3 +1153,50 @@ with empty stderr at
 `d7f72ac029c5e6d81010a9a0f696c1a3086d497241977f2e43aa920eef952370`.
 The oracle compares reset and instance isolation, frozen values after
 stop, and integer truncation. Its output uses no absolute timestamp.
+
+## Jahmm SimpleMatrix
+
+The exact one-file closure has 26 explicit originals and a
+javac-derived default constructor. The authenticated predecessor
+compiled the exact source and its direct observer matched Java 17.
+The translated Java caller exposed a separate array text gap.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `SimpleMatrix` and javac-derived `SimpleMatrix()` | Compiled source owner and executable default constructor. |
+| `matrix(int,int)`, `matrix(int)` | Checked matrix allocation with distinct retained rows. Both dimensions must be positive. The square overload delegates. |
+| `matrix(int,int,double)`, `matrix(int,double)` | Fill the original selected rows and preserve pre-decrement evaluation. The square overload delegates. |
+| `matrix(double[][])` | Copies the observed rectangle into independent rows, with original checked indexing on ragged inputs. |
+| `matrix(double[])` | Copies the original vector elements into a fresh one-column array. |
+| `vector(int)` | Creates the original zero-filled vector and propagates negative-length failure. |
+| `vector(double[])` | Clones storage with independent identity and original double values, including signed zero. |
+| `matrixIdentity(int)` | Sets the diagonal of the newly allocated square. |
+| `nbRows(double[][])`, `nbColumns(double[][])` | Read outer length and first-row length in their original positions. |
+| `dimension(double[])`, `isSquare(double[][])` | Report vector length and compare original row and column queries. |
+| `transpose(double[][])` | Preserves column-before-row shape evaluation and copies each value into its transposed position. |
+| `plus(double[][],double[][])` | Checks original shape compatibility and adds into a fresh copy. |
+| `plus(double[],double[])`, `minus(double[],double[])` | Check vector length and update a detached clone. |
+| `times(double[][],double[][])` | Preserves the original allocated width and loop bounds, including trailing zeros and checked excess-width failure. |
+| `times(double[][],double[])` | Checks the original vector and matrix dimensions and accumulates into a fresh vector. |
+| `decomposeCholesky(double[][])` | Preserves writes through the selected lower-triangular row alias and the original positivity check. |
+| `determinantCholesky(double[][])` | Checks square input and multiplies the original diagonal in source order. |
+| `inverseCholesky(double[][])` and `lowerTriangularInverse(double[][])` | Allocate detached outputs and preserve the original square and full-rank checks. |
+| `toString(double[][])`, `toString(double[])` | Preserve the source's spacing, line breaks, and numeric text. |
+
+The translated caller now formats retained primitive rows through the
+stock Arrays.deepToString selection. It copies each row handle before
+rendering and preserves null rows and ragged lengths. A null outer
+array returns its Java literal. A non-null empty matrix returns a
+fresh String. Shallow float and double array text uses the existing
+Java numeric formatters.
+
+Both the direct observer and the co-translated Java caller matched
+42 Java 17 rows with empty stderr at
+`796895ac2aef1ac4ecf8cb82868fd5c0a96e49f3063cd17e6ce854e3c82f7597`.
+The two JTS Matrix preservation runs matched 22 earlier rows.
+
+The CLI and regular library have SHA-256 digests
+`5f6f924d213a39d9336908d3516ecd981f21122feccd5a4513c49cef45c056d4` and
+`dd148abebef1609553c3d819b1b4f4b9c76c9df0c4dac8f4e60b9f60fbc7b643`.
+The focused checks cover null, empty and jagged array text, repeated
+row identity, and primitive floating-point text.

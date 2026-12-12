@@ -42996,6 +42996,9 @@ fn lower_expr_with_refinements(
     if let Some((value, _)) = native_public_method::lower(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some(value) = lower_retained_primitive_matrix_display(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some((value, _)) = generic_number_read::lower(expr, env, ctx, refinements) {
         return value;
     }
@@ -55626,6 +55629,49 @@ fn current_type_nested_enum_name_by_alias(name: &str, ctx: LowerCtx) -> Option<S
     nested_type_decl_by_receiver_alias_in_source_hierarchy(owner_ty, name, ctx)
         .filter(|ty| ty.kind == TypeKind::Enum)
         .map(|ty| ty.name.clone())
+}
+
+fn lower_retained_primitive_matrix_display(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else {
+        return None;
+    };
+    let [matrix] = args.as_slice() else { return None; };
+    if !matches!(name.as_str(), "deepToString" | "deep_to_string")
+        || ctx.representations.world_plan().is_jvm()
+        || !ctx.facts.java_string_identity_representation
+        || !crate::native_operation_backend::default_owner("java.util.Arrays", ctx.facts)
+        || !crate::native_operation_backend::default_member("java.util.Arrays", "deepToString", 1, &[], ctx.facts)
+        || crate::native_jdk_string::owner(&JavaType::String, &crate::effective_facts::EffectiveFacts::new(ctx.facts)).is_none()
+        || !matches!(plan_call_expr_with_lower_context(
+            Some(receiver), name, args, resolved.as_ref(), ctx, env,
+        ), CallExprPlan::Target(CallTargetPlan::NativeCollectionStatic {
+            method: crate::call_plan::NativeCollectionStaticMethod::ArraysDeepToString,
+        }))
+    {
+        return None;
+    }
+    let shape = physical_call_value_shape(matrix, env, ctx);
+    let JavaType::Array(row) = crate::types::without_nullable(&shape.java_ty) else { return None; };
+    let JavaType::Array(element) = crate::types::without_nullable(row) else { return None; };
+    if !shape.native_allocation.shared() || !matches!(element.as_ref(), JavaType::Primitive(_)) {
+        return None;
+    }
+    let value = lower_expr_with_refinements(matrix, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, matrix, env, ctx);
+    let value = clone_native_allocation_reference_for_evaluation(value, &shape);
+    Some(function_call_projection(
+        RustExpr::path(["java_primitive_matrix_to_text_with_factories"]),
+        vec![
+            value,
+            RustExpr::path(["JavaString", "intern_literal"]),
+            RustExpr::path(["JavaString", "from_payload"]),
+        ],
+    ))
 }
 
 fn lower_retained_array_binary_search(
@@ -100503,6 +100549,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(value) = lower_owning_source_producer_ingress_for_slot(expr, env, &slot, ctx, refinements) {
         return value;
+    }
+    if let Some(value) = lower_retained_primitive_matrix_display(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, value_shape(JavaType::String), &slot, ctx.facts);
     }
     if let Some((value, actual)) = properties::lower(expr, env, ctx, refinements, Some(&slot)) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
