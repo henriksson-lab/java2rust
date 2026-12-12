@@ -1103,6 +1103,7 @@ pub enum NativeJavaInstanceMethod {
 pub enum NativeJavaStaticMethod {
     /// Positively selected compiled-source registry lookup; never metadata-only Class loading.
     ClassForName,
+    MathRandom,
     MathMax {
         primitive: PrimitiveType,
     },
@@ -1526,7 +1527,9 @@ pub fn native_collection_lowered_type(
 /// of conservative Java effects attached to its spelling or declaring owner.
 pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<ResultAbi> {
     match target {
-        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::SystemCurrentTimeMillis } => Some(ResultAbi::Plain),
+        CallTargetPlan::NativeJavaStatic {
+            method: NativeJavaStaticMethod::SystemCurrentTimeMillis | NativeJavaStaticMethod::MathRandom,
+        } => Some(ResultAbi::Plain),
         CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::ClassForName | NativeJavaStaticMethod::BoxedNumericTextFactory { .. } } => Some(ResultAbi::ResultWrapped),
 
         CallTargetPlan::NativeCollectionStatic {
@@ -1737,7 +1740,8 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
         ))),
         CallTargetPlan::NativeJavaStatic {
             method:
-                NativeJavaStaticMethod::MathLog
+                NativeJavaStaticMethod::MathRandom
+                | NativeJavaStaticMethod::MathLog
                 | NativeJavaStaticMethod::MathLog10
                 | NativeJavaStaticMethod::MathExp
                 | NativeJavaStaticMethod::MathSqrt
@@ -4805,7 +4809,9 @@ fn plan_call_target_with_external_index_impl<'a>(
             return target;
         }
         if let Some(target)=plan_native_java_static_owner_call_with_facts(owner,name,args,types,facts) {
-            if character_intrinsic_call_agrees(&target, resolved) {
+            if character_intrinsic_call_agrees(&target, resolved)
+                && math_random_call_agrees(&target, resolved, types, facts)
+            {
                 return target;
             }
         }
@@ -7045,7 +7051,7 @@ pub(crate) fn native_boxed_compare_method_reference(
     let owner = native_static_namespace_owner(target, types, "Integer")?;
     if !matches!(owner, "Integer" | "java.lang.Integer")
         || java_type_owner_is_parsed_source(owner, types, facts)
-        || !initializer_native_static_default_backend(owner, "Integer", method, 1, facts)
+        || !native_static_default_backend(owner, "Integer", method, 1, facts)
     { return None; }
     Some(NativeJavaInstanceMethod::PrimitiveCompareTo { source: PrimitiveType::Int })
 }
@@ -7338,6 +7344,28 @@ fn native_class_for_name_operation<'a>(
     Some(CallTargetPlan::NativeJavaStatic {method:NativeJavaStaticMethod::ClassForName})
 }
 
+fn is_stock_math_random_owner(owner: &str) -> bool {
+    matches!(owner, "Math" | "java.lang.Math")
+}
+
+pub(crate) fn math_random_call_agrees(
+    target: &CallTargetPlan<'_>,
+    resolved: Option<&ResolvedCall>,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> bool {
+    !matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::MathRandom })
+        || resolved.is_none_or(|call| {
+            call.kind == CallKind::Static
+                && call.invocation_is_consistent()
+                && is_stock_math_random_owner(&call.declaring_type)
+                && !java_type_owner_is_parsed_source(&call.declaring_type, types, facts)
+                && call.arg_target_types.is_empty()
+                && call.return_type == JavaType::Primitive(PrimitiveType::Double)
+                && call.invocation.as_ref().is_none_or(|invocation| invocation.declaration.java_name == "random")
+        })
+}
+
 fn plan_native_java_static_call<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
@@ -7390,7 +7418,8 @@ fn plan_native_java_static_call<'a>(
             // An explicitly qualified platform owner cannot be shadowed by
             // a same-named source declaration in another package.
             return plan_native_java_static_owner_call_with_facts(&qualified_owner, name, args, types, facts)
-                .filter(|target| character_intrinsic_call_agrees(target, resolved));
+                .filter(|target| character_intrinsic_call_agrees(target, resolved)
+                    && math_random_call_agrees(target, resolved, types, facts));
         }
         _ => return None,
     };
@@ -7427,7 +7456,8 @@ fn plan_native_java_static_call<'a>(
         return None;
     }
     plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
-        .filter(|target| character_intrinsic_call_agrees(target, resolved))
+        .filter(|target| character_intrinsic_call_agrees(target, resolved)
+                    && math_random_call_agrees(target, resolved, types, facts))
 }
 
 fn unqualified_lowercase_native_static_owner_alias(
@@ -7655,6 +7685,15 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
             && let Some(target)=native_class_for_name_operation(owner,name,args?,None,types,facts)
         {return Some(target);}
     }
+    if name == "random"
+        && args.is_some_and(|args| args.is_empty())
+        && let Some(owner) = native_static_namespace_owner(receiver_name, types, "Math")
+        && is_stock_math_random_owner(owner)
+        && !java_type_owner_is_parsed_source(owner, types, facts)
+        && native_static_default_backend("java.lang.Math", "Math", name, 0, facts)
+    {
+        return Some(CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::MathRandom });
+    }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
     if let CallTargetPlan::NativeJavaStatic {
         method: NativeJavaStaticMethod::CharacterTransform { primitive, .. },
@@ -7771,10 +7810,14 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
             ||java_type_owner_is_parsed_source(&call.declaring_type,types,facts)
             ||call.invocation.as_ref().is_some_and(|receipt|java_type_owner_is_parsed_source(&receipt.declaration.declaring_type,types,facts))
             ||!native_static_owner_matches(&call.declaring_type,simple))
-        ||!initializer_native_static_default_backend(&owner,simple,name,args.len(),facts)
+        ||!native_static_default_backend(&owner,simple,name,args.len(),facts)
     {return None;}
     if simple=="Class" {
         return native_class_for_name_operation(&owner,name,args,resolved,types,facts);
+    }
+    if name == "random" && args.is_empty() && is_stock_math_random_owner(&owner) {
+        let target = CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::MathRandom };
+        return math_random_call_agrees(&target, resolved, types, facts).then_some(target);
     }
     let target=native_static_method_for_selected_owner(simple,name,Some(args),types)?;
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf })
@@ -7806,7 +7849,7 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
 
 // This new proof-bound fast path cannot replace a selected provider ABI/model.
 // Ordinary written-name planning remains responsible for that custom plan.
-fn initializer_native_static_default_backend(owner:&str,simple:&str,name:&str,arity:usize,facts:&FactSet)->bool {
+fn native_static_default_backend(owner:&str,simple:&str,name:&str,arity:usize,facts:&FactSet)->bool {
     if global_native_member_override(facts,name,arity){return false;}
     let effective=crate::effective_facts::EffectiveFacts::new(facts);
     let names=[owner,simple];
@@ -15326,4 +15369,48 @@ mod native_buffer_scalar_dispatch_contracts {
             Some(CallTargetPlan::NativeJavaInstance {method:NativeJavaInstanceMethod::UnsupportedBufferOperation,..})));
     }
 
+}
+
+#[cfg(test)]
+mod native_math_random_contracts {
+    use super::*;
+
+    #[test]
+    fn math_random_requires_the_selected_stock_owner_and_default_backend() {
+        let selected = |owner: &str, types: &TypeEnv, facts: &FactSet| {
+            matches!(
+                plan_native_java_static_owner_call_with_facts(owner, "random", Some(&[]), types, facts),
+                Some(CallTargetPlan::NativeJavaStatic {
+                    method: NativeJavaStaticMethod::MathRandom,
+                }),
+            )
+        };
+        let types = TypeEnv::new();
+        let facts = FactSet::default();
+        assert!(selected("Math", &types, &facts));
+        assert!(selected("java.lang.Math", &types, &facts));
+        for owner in ["StrictMath", "java.lang.StrictMath", "FastMath", "vendor.Math"] {
+            assert!(!selected(owner, &types, &facts), "{owner}");
+        }
+
+        let mut shadowed = TypeEnv::new();
+        shadowed.insert_static_type_alias("Math", "vendor.Math");
+        shadowed.insert_local("java", JavaType::String);
+        assert!(!selected("Math", &shadowed, &facts));
+        assert!(!selected("java.lang.Math", &shadowed, &facts));
+
+        let mut overridden = FactSet::default();
+        overridden.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+            receiver_type: Some("java.lang.Math".into()),
+            method_name: "random".into(),
+            arg_count: Some(0),
+            returns_result: true,
+            provenance: FactProvenance::UserOverride,
+        });
+        assert!(!selected("Math", &types, &overridden));
+        assert!(!selected("java.lang.Math", &types, &overridden));
+        overridden.external_rust_result_facts[0].receiver_type = Some("Math".into());
+        assert!(!selected("Math", &types, &overridden));
+        assert!(!selected("java.lang.Math", &types, &overridden));
+    }
 }

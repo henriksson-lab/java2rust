@@ -29299,6 +29299,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 .iter()
                 .copied()
                 .filter(|arg_count| {
+                    if method == "random" && *arg_count == 0
+                        && matches!(owner_key.as_str(), "Math" | "java.lang.Math")
+                    {
+                        return owner_source_is_read
+                            || crate::call_plan::plan_native_java_static_owner_call_with_facts(
+                                &owner_key, method, Some(&[]), &crate::types::TypeEnv::default(), facts,
+                            ).is_none();
+                    }
                     owner_source_is_read
                         || !is_native_lowered_static_method(&owner_key, method, *arg_count)
                 })
@@ -29949,22 +29957,6 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                     executor_submit_facade_method_for_owner(owner),
                 );
             }
-        }
-        if used_calls
-            .get("random")
-            .is_some_and(|arities| arities.contains(&0))
-        {
-            self.add_opaque_type("Math".to_string());
-            self.add_method(
-                "Math".to_string(),
-                "    pub fn random() -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| (duration.subsec_nanos() as f64) / 1_000_000_000.0)
-            .unwrap_or(0.0)
-    }"
-                .to_string(),
-            );
         }
         if used_calls
             .get("i_e_e_eremainder")

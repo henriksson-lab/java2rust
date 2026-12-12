@@ -2031,6 +2031,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     let facade_support_items = facade_support.items;
 
+    if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeMathRandom) {
+        file.items.push(RustItem::Raw(include_str!("java_random.rs").to_string()));
+    }
     if runtime_needs.contains(crate::runtime_support::RuntimeNeed::NativeProcess) {
         let recipe = crate::stdlib::java_process_runtime_support_item();
         let mut existing = support_item_declared_type_names(&file.items);
@@ -84754,6 +84757,7 @@ fn retarget_static_owner_native_java_static_call<'a>(
                 native_method_name,
                 Some(args),
                 env.type_env(), ctx.facts)
+            .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts))
             .unwrap_or(target)
         }
         CallTargetPlan::ExternalFacadeReceiver {
@@ -84766,6 +84770,7 @@ fn retarget_static_owner_native_java_static_call<'a>(
             method_name,
             Some(args),
             env.type_env(), ctx.facts)
+        .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts))
         .unwrap_or(target),
         _ => target,
     }

@@ -607,3 +607,40 @@ assembly.
 The backing cursor needs a compiled Native implementation. A Rust
 `JavaIterator` adapter can supply the checked operations. Java callback
 bytecode supplied after translation lacks an executable Native body.
+
+## Jahmm ExponentialDistribution
+
+The packet contains two registered production files with twelve explicit
+original declarations. The first normal Native build compiled and matched
+all fifteen distribution observer rows. The generated uniform provider
+sampled clock nanoseconds on each call. The original observer checks only
+that the generated exponential sample is nonnegative, so it also passed with
+that provider.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `RandomDistribution` | Native interface retaining the original Serializable marker ancestry |
+| `RandomDistribution.generate()`, `logProbability(double)`, `probability(double)` | Three executable interface slots dispatched to the supplied compiled implementation |
+| `ExponentialDistribution` | Compiled source owner implementing the interface |
+| `rate` field, `rate()` | Original scalar storage and read |
+| `serialVersionUID` | Associated signed 64-bit constant with the exact original value |
+| `ExponentialDistribution(double)` | Ordered `<= 0` check, checked exception with the original text, and rate initialization |
+| `logProbability(double)` | `ln(rate) + (-n * rate)` with NaN, infinity, and signed-zero behavior |
+| `probability(double)` | `rate * exp(-n * rate)` including the original behavior for negative inputs |
+| `generate()` | One draw from the shared native Math provider, followed by `-ln(u) / rate` |
+
+The default stock Math operation now reaches a lazily seeded synchronized
+48-bit generator. Each double combines the next 26 bits and 27 bits. The
+same generated provider produced all forty fixed-seed Java 17 values bit for
+bit. A separate caller checks the short and fully qualified stock Math
+spellings. The generated package retains a single state holder for both.
+The interface accepts compiled Native implementations of `RandomDistribution`.
+The registered declarations use Serializable as marker ancestry. They expose
+no object-stream operations.
+
+The observed distribution, seeded sequence and dual-spelling caller matched
+15, 40 and 1 Java 17 rows with empty standard error. The focused planner
+check verified the default selection and configured provider overrides under
+both stock owner spellings. The authenticated normal CLI SHA-256 was
+`8f1606acbd4259e3dcb47398290799f6f5ad6602e45d35b3e15ddbd1b8604595` and the regular library SHA-256 was
+`eb2f2539675d66c63dfd25d11fe255c4a35905eb78700267383dd64538663b70`.

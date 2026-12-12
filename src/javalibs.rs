@@ -259,6 +259,7 @@ pub(crate) fn is_static_facade_method(receiver_type: &str, method: &str, arg_cou
     matches!(
         (receiver.as_str(), method, arg_count),
         ("CharBuffer", "allocate", 1)
+            | ("Math" | "java.lang.Math", "random", 0)
             | ("IOUtils", "getPath", 1)
             | (
                 "org.broadinstitute.hellbender.utils.io.IOUtils",

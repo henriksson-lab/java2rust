@@ -806,6 +806,17 @@ fn apply_native_java_static_method(
             };
             crate::coercion::unwrap_result_or_panic_uncaught_java_exception(result)
         }
+        NativeJavaStaticMethod::MathRandom => {
+            if !args.is_empty() {
+                return compile_error_call("Math.random requires zero arguments");
+            }
+            crate::runtime_support::RuntimeNeeds::one(
+                crate::runtime_support::RuntimeNeed::NativeMathRandom,
+            ).preserve(function_call_projection(
+                RustExpr::path(["JavaRandomState", "math_random"]),
+                Vec::new(),
+            ))
+        }
         NativeJavaStaticMethod::MathNextDown { primitive } => {
             if args.len() != 1 {
                 return compile_error_call("Math.nextDown requires one argument");
