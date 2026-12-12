@@ -24493,7 +24493,8 @@ fn collect_type_signature_constraints(
                 let captured = captured_binding_names_for_method(facts, &ty.name, &method.name);
                 let method_usage = usage.source_method_usage(ty, method);
                 let nullable_factory = representations.is_some_and(|plan| !plan.world_plan().is_jvm())
-                    && exports_nullable_generic_factory(ty, method, method_usage, program, prepared).is_some();
+                    && (exports_nullable_generic_factory(ty, method, method_usage, program, prepared).is_some()
+                        || crate::synchronized_cursor_factory::select(program, ty, method, facts, prepared).is_some());
                 let returned_map_queries = if representations.is_some_and(|plan| !plan.world_plan().is_jvm()) {
                     authenticated_returned_map_queries(program, ty, method, facts, prepared)
                 } else {

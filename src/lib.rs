@@ -214,6 +214,7 @@ mod native_properties_plan;
 mod native_properties_storage;
 mod java_sequence_plan;
 mod java_iterator_plan;
+mod synchronized_cursor_factory;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
 mod java_source_stream_factory;

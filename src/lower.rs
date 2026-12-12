@@ -1880,7 +1880,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         || program_uses_java_class_tokens(program)
         || program_has_source_object_get_class_fallback_items(program)
         || facade_support.requires_string_result_protocol;
-    if program_declares_synchronized_methods(program) && !uses_java_platform_facades {
+    if (program_declares_synchronized_methods(program) || emits_erased_object_runtime) && !uses_java_platform_facades {
         file.items.push(java_monitor_support_item());
     }
     record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_demand_discovery");
@@ -4702,6 +4702,7 @@ fn lower_type_with_emission(
         .anonymous_class_base_requires_virtual_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
+    let mut synchronized_cursor_variants = Vec::new();
     let mut protocol_callables = (source_shared_storage_placement(&ty.name,ctx).shared()
         || ctx.representations.source_class_view_layout(&JavaType::Named{name:ty.name.clone(),args:ty.type_params.iter().map(|_|JavaType::Wildcard(None)).collect()}).is_some()
         || crate::java_number_plan::source_type_extends_native_number(ty, ctx.support_local_type_program, ctx.facts)
@@ -4746,10 +4747,21 @@ fn lower_type_with_emission(
                     inventory.record(ty, method, &crate::java_signature::source_method_rust_name(method),
                         &target[emitted_from..]);
                 }
+                if let Some(variant) = target.get(emitted_from)
+                    .and_then(|local| lower_synchronized_cursor_factory(ty, method, local, ctx))
+                {
+                    synchronized_cursor_variants.push(variant);
+                }
             }
             _ => {}
         }
     }
+    let synchronized_cursor_leaves: HashSet<_> = synchronized_cursor_variants.iter()
+        .filter_map(|(variant, delegate)| delegate.is_none().then(|| variant.name.clone()))
+        .collect();
+    static_functions.extend(synchronized_cursor_variants.into_iter().filter_map(|(variant, delegate)| {
+        delegate.is_none_or(|name| synchronized_cursor_leaves.contains(&name)).then_some(variant)
+    }));
     record_lowering_profile_detail(
         profile_lowering,
         &mut profile_phase_start,
@@ -19099,6 +19111,27 @@ fn with_java_monitor_field(
     fields
 }
 
+fn native_plain_object_monitor_birth(value: &Expr, declared: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    if !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(declared)
+        || !crate::call_plan::native_plain_object_birth(value, env.type_env(), ctx.facts, ctx.representations)
+    {
+        return false;
+    }
+    let selected = (|| {
+        let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+        let prepared = ctx.prepared_original_types?;
+        let scope = prepared.constructor_body_scope(ctx.support_local_type_program).ok().flatten()?;
+        scope.new_selection_for_type(owner, value).ok().flatten()
+    })();
+    selected.is_some_and(|selected| {
+        let original = selected.original_selection();
+        original.target_binary_owner() == "java.lang.Object"
+            && original.target_module() == "java.base"
+            && original.target_origin() == crate::original_java_authority::ConstructorTargetOrigin::Class
+            && original.declared_erasure_descriptor() == "()V"
+    })
+}
+
 fn program_declares_synchronized_methods(program: &Program) -> bool {
     fn type_or_nested_declares_monitor(ty: &TypeDecl) -> bool {
         crate::item_assembly::type_declares_synchronized_instance_method(ty)
@@ -23545,6 +23578,9 @@ fn lower_stmt(
                 lower_jvm_local_declaration(stmt, env, ctx, refinements, out);
                 return;
             }
+            let retains_stock_monitor = *is_final && initializer.as_ref().is_some_and(|value| {
+                native_plain_object_monitor_birth(value, ty, env, ctx)
+            });
             let initializer_proven_non_null = initializer.as_ref().is_some_and(|initializer| {
                 call_expr_is_proven_non_null(initializer, env, ctx)
                     || matches!(
@@ -24140,6 +24176,9 @@ fn lower_stmt(
             }
             if initializer_proven_non_null {
                 env.set_local_proven_non_null(source_name, true);
+            }
+            if retains_stock_monitor {
+                env.mark_native_plain_object_local(source_name);
             }
         }
         Stmt::Assign { target, value } => {
@@ -24754,6 +24793,38 @@ fn lower_stmt(
             refinements,
         ))),
         Stmt::LabeledBlock { label, body } => {
+            if label == crate::java_ir::SYNCHRONIZED_MONITOR_BLOCK {
+                let (monitor, body) = crate::java_ir::synchronized_monitor_block_parts(body);
+                let Expr::Var(name, _) = monitor else {
+                    out.push(crate::unsupported::compile_error_stmt("synchronized expression needs a retained Native monitor"));
+                    return;
+                };
+                if !env.local_has_native_plain_object(name) {
+                    out.push(crate::unsupported::compile_error_stmt("synchronized receiver needs a proved Native monitor allocation"));
+                    return;
+                }
+                let access = env.binding_access_name(name).unwrap_or(name);
+                let monitor = function_call_projection(
+                    RustExpr::path(["java_plain_object_monitor"]),
+                    vec![crate::coercion::shared_borrow_expr(RustExpr::Var(access.to_owned()))],
+                );
+                let mut lowered = lower_block_with_refinements(
+                    body, &mut env.clone(), wrap_returns_in_ok, ctx, refinements,
+                );
+                lowered.splice(0..0, [
+                    RustStmt::Let {
+                        mutable: false, name: "__java_monitor".into(), ty: None, value: Some(monitor),
+                    },
+                    RustStmt::Let {
+                        mutable: false, name: "__java_monitor_guard".into(), ty: None,
+                        value: Some(receiver_method_call_projection(
+                            RustExpr::Var("__java_monitor".into()), "enter", Vec::new(),
+                        )),
+                    },
+                ]);
+                out.push(render_block_stmt(&lowered));
+                return;
+            }
             if label == "__java_synchronized_this" {
                 let mut lowered = lower_block_with_refinements(
                     body,
@@ -83772,7 +83843,9 @@ fn adapt_call_target_receiver(
             } else {
                 lowered
             };
-            adapt_optional_instance_receiver_with_slot_plan(receiver, lowered, env, ctx, true, true)
+            // The checked cursor changes its shared state through the retained
+            // reference. A nullable header needs the same shared view as hasNext.
+            adapt_optional_instance_receiver_with_slot_plan(receiver, lowered, env, ctx, false, true)
         }
         CallTargetPlan::NativeCollectionMethod { method, .. } => {
             if refined_non_null_receiver(receiver, refinements) {
@@ -109213,11 +109286,124 @@ fn source_callback_adapter_generics(
 /// Give a typed source callback the same nominal adapter used by anonymous
 /// functional implementations. A bare closure cannot implement a multi-input
 /// Java trait, and a blanket implementation would overlap Box forwarding.
+/// Publish a transferable Rust entry for an original checked cursor adapter.
+/// Its owning ABI follows the Native cursor provider selected by the Rust caller.
+fn lower_synchronized_cursor_factory(
+    ty: &TypeDecl,
+    method: &MethodDecl,
+    local: &RustFunction,
+    ctx: LowerCtx,
+) -> Option<(RustFunction, Option<String>)> {
+    use crate::synchronized_cursor_factory::CursorFactory;
+    if ctx.representations.world_plan().is_jvm() {
+        return None;
+    }
+    let factory = crate::synchronized_cursor_factory::select(
+        ctx.support_local_type_program, ty, method, ctx.facts, ctx.prepared_original_types,
+    )?;
+    let checked = ctx.signatures.method_signature(ty, method)?.return_shape()?;
+    let (inputs, output, returns_result) = source_lambda_contract(checked, ctx)?;
+    if !inputs.is_empty() || !returns_result
+        || !matches!(output.nominal_java_type(), JavaType::Named { name, args }
+            if matches!(name.as_str(), "Optional" | "java.util.Optional") && args.len() == 1)
+    {
+        return None;
+    }
+    let RustType::Generic { base, args } =
+        rust_type_for_slot_with_facts_and_representations(checked, ctx.facts, ctx.representations)
+    else { return None };
+    let [RustType::DynTrait(interface)] = args.as_slice() else { return None };
+    if base != "Box" {
+        return None;
+    }
+    let result_type = crate::slot_render::rust_generic_type(
+        "std::sync::Arc", vec![RustType::DynTrait(format!("{interface} + ::std::marker::Send + ::std::marker::Sync"))],
+    );
+    let [param] = local.params.as_slice() else { return None };
+    let carrier = match &param.ty {
+        RustType::Option(inner) => inner.as_ref(),
+        other => other,
+    };
+    let RustType::Generic { base, args } = carrier else { return None };
+    let result_item = rust_type_for_slot_with_facts_and_representations(&output, ctx.facts, ctx.representations);
+    if !matches!(result_item, RustType::Option(_)) || args.as_slice() != [result_item] {
+        return None;
+    }
+    let binding = rust_parameter_binding_name(&param.name);
+    let name = format!("{}_synchronized", local.name);
+    if ty.members.iter().any(|member| matches!(member, Member::Method(found)
+        if crate::java_signature::source_method_rust_name(found) == name))
+    {
+        return None;
+    }
+    let mut function = local.clone();
+    function.name = name;
+    function.return_type = Some(crate::exception_lowering::exception_result_type(result_type));
+    let (param_base, body, delegate) = match factory {
+        CursorFactory::Iterator { lambda } if base == "JavaIterator" => {
+            let param_plan = ctx.signatures.method_signature(ty, method)?;
+            let env = shape_env_for_method(ty, method, param_plan, ctx.signatures);
+            let ctx = LowerCtx { current_type: Some(&ty.name), current_method_decl: Some(method), ..ctx };
+            let [Stmt::VarDecl { ty: monitor_type, initializer: Some(birth), .. }, ..] =
+                method.body.as_ref()?.statements.as_slice() else { return None };
+            if !native_plain_object_monitor_birth(birth, monitor_type, &env, ctx) {
+                return None;
+            }
+            let callback = RustExpr::Closure {
+                is_move: true,
+                params: vec![],
+                return_type: None,
+                body: RustClosureBody::Expr(Box::new(RustExpr::Raw(format!(r#"{{
+                    let _guard = __java_cursor_monitor.enter();
+                    let cursor = {binding}.as_ref().ok_or_else(||
+                        JavaException::new("NullPointerException", "Java null receiver"))?;
+                    if cursor.has_next_result()? {{ cursor.next_result() }} else {{ Ok(None) }}
+                }}"#)))),
+            };
+            let adapter = source_functional_callback_adapter(lambda, callback, checked, ctx, true)?;
+            ("JavaSyncIterator", vec![
+                RustStmt::Raw("let __java_cursor_monitor = JavaMonitor::new();".into()),
+                return_stmt(Some(adapter), true),
+            ], None)
+        }
+        CursorFactory::Iterable { cursor_factory } if base == "Iterable" => {
+            let target = crate::java_signature::source_method_rust_name(cursor_factory);
+            let name = format!("{target}_synchronized");
+            if ty.members.iter().any(|member| matches!(member, Member::Method(found)
+                if crate::java_signature::source_method_rust_name(found) == name))
+            {
+                return None;
+            }
+            let target_shape = ctx.signatures.method_signature(ty, cursor_factory)?.return_shape()?;
+            let (inputs, output, checked) = source_lambda_contract(target_shape, ctx)?;
+            if !inputs.is_empty() || !checked
+                || !matches!(output.nominal_java_type(), JavaType::Named { name, args }
+                    if matches!(name.as_str(), "Optional" | "java.util.Optional") && args.len() == 1)
+            {
+                return None;
+            }
+            ("JavaSyncCursorIterable", vec![RustStmt::Raw(format!(r#"
+                let iterable = {binding}.as_ref().ok_or_else(||
+                    JavaException::new("NullPointerException", "Java null receiver"))?;
+                Self::{target}_synchronized(iterable.iterator_nullable_result()?)
+            "#))], Some(name))
+        }
+        _ => return None,
+    };
+    function.params[0] = crate::rust_ir::RustParam {
+        name: binding.into(),
+        ty: RustType::Option(Box::new(crate::slot_render::rust_generic_type(param_base, args.clone()))),
+    };
+    function.body = body;
+    Some((function, delegate))
+}
+
 fn source_functional_callback_adapter(
     expression: &Expr,
     callback: RustExpr,
     target: &RustSlotShape,
     ctx: LowerCtx,
+    shared_view: bool,
 ) -> Option<RustExpr> {
     let JavaType::Named { name, .. } = &target.java_ty else {
         return None;
@@ -109269,7 +109455,7 @@ fn source_functional_callback_adapter(
         result_type = crate::exception_lowering::exception_result_type(result_type);
     }
     let result_type = emit::emit_type(&result_type);
-    let sync = header_recipe.as_ref().map(|recipe|recipe.sync).unwrap_or_else(||
+    let sync = shared_view || header_recipe.as_ref().map(|recipe|recipe.sync).unwrap_or_else(||
         crate::representation_lowering::source_interface_requires_send(
             ctx.support_local_type_program,interface,ctx.representations,ctx.facts,
         ));
@@ -109293,6 +109479,9 @@ fn source_functional_callback_adapter(
     let original_recipe = crate::source_callbacks::source_producer_original_reference_recipe_for_slot(
         target, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
     );
+    if shared_view && (header_recipe.is_some() || original_recipe.is_some()) {
+        return None;
+    }
     let original_class = if original_recipe.is_some() {
         Some(source_producer_reference::functional_class(expression, interface, ctx)?)
     } else { None };
@@ -109361,8 +109550,10 @@ fn source_functional_callback_adapter(
             callback.text(), registration.text(),
         ), &[&callback, &registration]).into_expr()
     } else {
+        let handle = if shared_view { "std::sync::Arc" } else { "std::boxed::Box" };
+        let shared_traits = if shared_view { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
         crate::runtime_support::RenderedFragment::combine(format!(
-            "std::boxed::Box::new({adapter_constructor} {{ {marker}__call: {allocation}::new({}) }}) as std::boxed::Box<dyn {trait_name}>",
+            "{handle}::new({adapter_constructor} {{ {marker}__call: {allocation}::new({}) }}) as {handle}<dyn {trait_name}{shared_traits}>",
             callback.text(),
         ), &[&callback]).into_expr()
     };
@@ -109511,7 +109702,7 @@ fn lower_functional_slot_lambda(
         {
             let callback =
                 lower_functional_callback_with_contract(expr, &owned, returns_result, env, ctx);
-            let value = source_functional_callback_adapter(expr, callback, &owned, ctx)?;
+            let value = source_functional_callback_adapter(expr, callback, &owned, ctx, false)?;
             let value = match target.ownership {
                 OwnershipShape::SharedBorrow => {
                     shared_borrow_expr(deref_borrowed_projection(value))

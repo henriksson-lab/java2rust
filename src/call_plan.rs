@@ -258,7 +258,6 @@ impl<'a> CallTargetPlan<'a> {
 
     pub fn mutates_receiver(&self) -> bool {
         match self {
-            CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::IteratorNext, .. } => true,
             CallTargetPlan::ExternalCrateReceiver {
                 mutates_receiver, ..
             }

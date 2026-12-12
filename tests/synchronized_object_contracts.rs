@@ -199,3 +199,45 @@ impl<E: std::fmt::Debug> Value for Result<i32, E> {
         .join()
         .unwrap();
 }
+
+#[test]
+fn synchronized_local_object_keeps_reentrant_and_labeled_completion() {
+    let source = r#"
+public class NativePlainObjectMonitorProbe {
+    public static int run() {
+        final Object monitor = new Object();
+        int total = 0;
+        scan: while (total < 2) {
+            synchronized (monitor) {
+                total++;
+                if (total == 1) {
+                    continue scan;
+                }
+                break scan;
+            }
+        }
+        synchronized (monitor) {
+            synchronized (monitor) {
+                return total + 5;
+            }
+        }
+    }
+}
+"#;
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "native_plain_object_monitor_control",
+        &[new_java2rust::BatchSource::new("NativePlainObjectMonitorProbe.java", source)],
+        r#"
+trait Completion { fn checked_value(self) -> i32; }
+impl Completion for i32 { fn checked_value(self) -> i32 { self } }
+impl Completion for Result<i32, translated::JavaException> {
+    fn checked_value(self) -> i32 { self.unwrap() }
+}
+fn main() {
+    println!("{}", translated::NativePlainObjectMonitorProbe::run().checked_value());
+}
+"#,
+    );
+    assert_eq!(observed.stdout, "7\n");
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}

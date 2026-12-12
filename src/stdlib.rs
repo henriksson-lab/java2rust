@@ -10928,7 +10928,7 @@ pub(crate) fn java_math_scalar_support_item() -> crate::rust_ir::RustItem {
 }
 
 fn java_iterator_storage_runtime_support() -> &'static str {
-    r#"#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    concat!(include_str!("java_sync_iterator.rs"), "\n", r#"#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JavaIteratorRemoveStatus { Applied, Deferred }
 
 /// A Java iterator reference. Aliases share traversal and removal state.
@@ -11077,7 +11077,7 @@ impl<T> JavaIterator<T> {
             item
         })
     }
-}"#
+}"#)
 }
 
 fn java_iterator_methods_runtime_support() -> &'static str {
@@ -11152,7 +11152,7 @@ fn java_iterator_methods_runtime_support() -> &'static str {
         Ok(())
     }
     /// Complete deferred backing mutations outside the canonical cursor loan.
-    pub fn flush_pending_remove_result(&mut self) -> Result<(), JavaException> {
+    pub fn flush_pending_remove_result(&self) -> Result<(), JavaException> {
         let pending = {
             let state = self.state.borrow();
             state.pending_remove.map(|index| (index,
@@ -11172,7 +11172,7 @@ fn java_iterator_methods_runtime_support() -> &'static str {
     pub fn next(&mut self) -> T {
         self.next_result().unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
     }
-    pub fn next_result(&mut self) -> Result<T, JavaException> {
+    pub fn next_result(&self) -> Result<T, JavaException> {
         let callback = self.state.borrow().live_next.clone();
         if let Some(callback) = callback { return callback(); }
         self.flush_pending_remove_result()?;
@@ -18737,8 +18737,47 @@ where
         .collect()
 }}
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct JavaPlainObject;
+#[derive(Debug, Default)]
+pub struct JavaPlainObject {{
+    monitor: std::sync::OnceLock<std::sync::Arc<JavaMonitor>>,
+}}
+
+// Keep the original value constructor for Native callers. Each use retains
+// its own monitor when placed into a Java reference allocation.
+#[allow(non_upper_case_globals)]
+pub const JavaPlainObject: JavaPlainObject = JavaPlainObject {{ monitor: std::sync::OnceLock::new() }};
+
+impl JavaPlainObject {{
+    fn monitor(&self) -> std::sync::Arc<JavaMonitor> {{
+        self.monitor.get_or_init(|| std::sync::Arc::new(JavaMonitor::new())).clone()
+    }}
+}}
+
+impl Clone for JavaPlainObject {{
+    fn clone(&self) -> Self {{
+        Self {{ monitor: std::sync::OnceLock::from(self.monitor()) }}
+    }}
+}}
+
+impl PartialEq for JavaPlainObject {{
+    fn eq(&self, _other: &Self) -> bool {{ true }}
+}}
+impl Eq for JavaPlainObject {{}}
+impl std::hash::Hash for JavaPlainObject {{
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {{}}
+}}
+
+pub fn java_plain_object_monitor<B: JavaErasedObjectBorrow + ?Sized>(value: &B) -> std::sync::Arc<JavaMonitor> {{
+    if let Some(header) = java_erased_object_downcast_ref::<std::rc::Rc<JavaPlainObject>, B>(value) {{
+        return header.monitor();
+    }}
+    if let Some(header) = java_erased_object_downcast_ref::<std::sync::Arc<JavaPlainObject>, B>(value) {{
+        return header.monitor();
+    }}
+    java_erased_object_downcast_ref::<JavaPlainObject, B>(value)
+        .expect("certified native Object monitor lost its retained header")
+        .monitor()
+}}
 
 impl JavaReferenceIdentity for dyn std::any::Any {{
     fn java_reference_identity(&self) -> *const () {{
@@ -18759,7 +18798,7 @@ impl JavaReferenceIdentity for dyn std::any::Any {{
 
 impl JavaPlainObject {{
     pub fn new() -> JavaPlainObject {{
-        JavaPlainObject
+        Self::default()
     }}
 }}
 

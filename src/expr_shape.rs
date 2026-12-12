@@ -182,6 +182,7 @@ pub struct ShapeEnv {
     binding_ids: HashMap<String, BindingId>,
     binding_occurrences: HashMap<(BindingKind, String), usize>,
     proven_non_null_locals: HashSet<BindingId>,
+    native_plain_object_locals: HashSet<BindingId>,
     projected_comparator_locals: HashMap<BindingId, crate::original_java_authority::OriginalDeclarationId>,
     /// Synthetic locals that preserve a Java constructor argument evaluated
     /// once and then read more than once by a flattened constructor body.
@@ -475,6 +476,7 @@ impl ShapeEnv {
     fn clear_local_side_facts(&mut self, name: &str) {
         if let Some(binding) = self.binding_ids.get(name) {
             self.proven_non_null_locals.remove(binding);
+            self.native_plain_object_locals.remove(binding);
             self.native_map_entry_tuple_locals.remove(binding);
             self.repeated_materialized_argument_locals.remove(binding);
             self.map_key_set_view_receivers_by_binding.remove(binding);
@@ -1418,6 +1420,17 @@ impl ShapeEnv {
         &self, name: &str, method: &crate::original_java_authority::OriginalDeclarationId,
     ) -> bool {
         self.binding_id(name).and_then(|binding| self.projected_comparator_locals.get(binding)) == Some(method)
+    }
+
+    pub(crate) fn mark_native_plain_object_local(&mut self, name: &str) {
+        if let Some(binding) = self.binding_ids.get(name) {
+            self.native_plain_object_locals.insert(binding.clone());
+        }
+    }
+
+    pub(crate) fn local_has_native_plain_object(&self, name: &str) -> bool {
+        self.binding_ids.get(name)
+            .is_some_and(|binding| self.native_plain_object_locals.contains(binding))
     }
 
     pub(crate) fn set_local_proven_non_null(&mut self, name: &str, proven_non_null: bool) {

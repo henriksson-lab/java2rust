@@ -398,9 +398,10 @@ impl<'body> Builder<'body> {
                 }
                 self.active.pop();
             }
-            // Existing IR reserves this parser sentinel for synchronized(this),
-            // not a Java statement label. Match lowering's transparent handling.
-            Stmt::LabeledBlock { label, body } if label == "__java_synchronized_this" => {
+            // A monitor scope does not introduce a Java break target.
+            Stmt::LabeledBlock { label, body }
+                if matches!(label.as_str(), "__java_synchronized_this" | crate::java_ir::SYNCHRONIZED_MONITOR_BLOCK) =>
+            {
                 self.block(body)?;
             }
             Stmt::LabeledBlock { label, body } => {

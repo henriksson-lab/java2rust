@@ -364,6 +364,24 @@ pub enum Stmt {
     Unsupported(String),
 }
 
+// Keep the operand and body visible to the ordinary expression and block
+// visitors. The colon makes this marker impossible as a written Java label.
+pub(crate) const SYNCHRONIZED_MONITOR_BLOCK: &str = ":synchronized-monitor";
+
+pub(crate) fn synchronized_monitor_block(monitor: Expr, body: Block) -> Stmt {
+    Stmt::LabeledBlock {
+        label: SYNCHRONIZED_MONITOR_BLOCK.into(),
+        body: Block { statements: vec![Stmt::Expr(monitor), Stmt::Block(body)] },
+    }
+}
+
+pub(crate) fn synchronized_monitor_block_parts(body: &Block) -> (&Expr, &Block) {
+    let [Stmt::Expr(monitor), Stmt::Block(body)] = body.statements.as_slice() else {
+        unreachable!("malformed synchronized Java statement");
+    };
+    (monitor, body)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwitchCase {
     pub labels: Vec<SwitchLabel>,

@@ -1348,3 +1348,59 @@ same frozen producer.
 The frozen normal CLI and regular library have SHA-256 digests
 `e46f629ec313107d6b1bb62c4054c8cec104bd051a4727920ab8f14e282773fd` and
 `975d9929657ba7599887ccb64f3d357ac8bc065961dc18660d78bb900756d0b1`.
+
+## Picard AtomicIterator
+
+The packet is `picard-atomic-iterator` from Picard at Git commit
+`dc7f254babaa6ebed1c1e57169465fa119c51b07`. The two UTF-8 production files
+are `src/main/java/picard/util/AtomicIterator.java` with SHA-256
+`6a3280f8cd0c00d0db089161c5923414140f407ba4a9c041e0e66d9ff0eb52a0`
+and `src/main/java/picard/util/Iterators.java` with SHA-256
+`70d07873d390f7c76e37351a942f3e56a9d385a8eb81e40ee51df3aba876fa37`.
+The original Java 17 census has five written declarations and the implicit
+`Iterators()` constructor.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `AtomicIterator<T>` | The source interface exposes a checked callable result and retains callback identity across owning copies. |
+| `AtomicIterator.next()` | Holds the original monitor across the checked availability test and conditional advance. A consumed null and exhaustion both produce an empty Optional. |
+| `Iterators`, implicit `Iterators()` | Emits the source utility owner and its Java default constructor. |
+| `atomicIteratorOf(Iterable<E>)` | Checks the Iterable receiver, evaluates its iterator provider once and retains the returned cursor, including null. |
+| `atomicIteratorOf(Iterator<E>)` | Retains the nullable original cursor and allocates one reentrant monitor per returned callback. |
+
+The predecessor discarded the synchronized body during parsing and emitted a
+Rust compile error. Its eager factory also unwrapped a null cursor one call
+too soon. The checked protocol keeps the mutable cursor state behind its
+owning alias, makes cursor failure separate from an empty Optional, and
+releases the monitor on every exit. Plain Object values keep an
+allocation-local monitor initialized on first use and expose the Rust value
+entry used by the JTS CollectionUtil observer. A guarded diagnostic copy
+with the minimal checked body matched both original Java witnesses before
+verification of the translator-generated program.
+
+Native Rust callers can choose the generated synchronized entry points with
+a transferable cursor provider. Those providers hold shared checked
+operations and preserve cursor state across caller threads. Source Java
+factory calls keep the existing local cursor contract when their provider
+supplies a local cursor. Automatic synchronized storage for other compiled
+source cursor providers requires a transfer proof at their original
+allocation. Arbitrary untranslated Java provider classes require their
+executable implementation to be translated in advance or supplied as
+checked Native operations.
+
+The frozen native crate matched seven exact Java 17 rows with empty stderr
+and SHA-256 `32c7e2911ec5e3de7f126380b70d85a9b24d4515deaa155a76ef8af6d749b9f1`. The observer uses
+two Rust workers with the same returned callback. Both workers together
+consume each of the 48 original values once. The additional Java witness
+matched six rows with SHA-256 `192b50a341328f855452e2290a61cf3710c535bb1bcb833560817d6dcdaf6dae`,
+including eager initialization, deferred null failure, original exception
+identity, and continuation on another worker after the checked exception.
+Focused execution verifies reentrancy, labeled continue and break, and
+existing monitor wait behavior. HTSJDK Iterables, PeekIterator, and
+IterableOnceIterator matched 15 replay rows through the authenticated
+iterator build. The final producer adds the plain Object value entry
+and matched 15 more rows in JTS ItemBoundable and JTS CollectionUtil.
+
+The frozen normal CLI and regular library have SHA-256 digests
+`b9f1d1689500838907a2f67a5ae85d33127527af0b8305c91443550145cde83f` and
+`2a8dc13e71e9efbf71b3e0a4dc91e393237549e6185248cefcc3f503e6c02fe8`.

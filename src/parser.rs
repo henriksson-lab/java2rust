@@ -1965,8 +1965,10 @@ fn parse_synchronized_node(
             label: "__java_synchronized_this".to_string(),
             body,
         }
+    } else if let Some(monitor) = monitor {
+        crate::java_ir::synchronized_monitor_block(monitor, body)
     } else {
-        Stmt::Unsupported("synchronized monitor semantics for non-this receiver".to_string())
+        Stmt::Unsupported("synchronized statement without a monitor operand".to_string())
     }
 }
 
