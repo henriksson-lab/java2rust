@@ -1519,3 +1519,41 @@ detached entry retains its original identity. The named LinkedHashMap
 override fixture also matched its three Java 17 observations. No earlier
 packet uses the specialized source-interface String parameter pattern
 changed in the final producer.
+
+
+## JTS ArrayListVisitor
+
+The two pinned files contain seven explicit Java declarations. The frozen
+predecessor retained the list allocation and getter alias, but used
+different Object carriers in the implementation and interface forwarding
+method. Its generated Rust failed with a type mismatch. A copied-output
+diagnostic matched all five Java 17 observations after both calls used
+the same nullable owning Object reference and passed it directly to the
+raw ArrayList.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `ItemVisitor` | Compiled source interface with checked Native forwarding. |
+| `ItemVisitor.visitItem(Object)` | Accepts a nullable canonical Java Object header. |
+| `ArrayListVisitor` | Compiled provider with one retained mutable ArrayList per instance. |
+| `items` | Stores nullable canonical Object headers in raw list storage. |
+| `ArrayListVisitor()` | Allocates one fresh list, with its normal indexed and bulk mutation policies. |
+| `ArrayListVisitor.visitItem(Object)` | Appends the incoming nullable header through the checked stock list operation. |
+| `getItems()` | Returns the same list allocation through an owning reference. |
+
+The signature repair joins the original Object formals, source interface
+edge, and selected raw ArrayList add before aligning the callback and its
+known providers. The list continues to preserve reference identity for
+distinct equal Objects and aliases returned to the caller.
+
+Both Java 17 runs matched the normal Native output byte for byte with empty
+stderr. The standalone witness matched five rows, SHA-256
+`311dcde4e53abd8bd348ff311dd2ee6741dcd44a0cb69f392daba907281db83f`. The co-translated Java caller matched one row,
+SHA-256 `f1616866875960a5e6c048449989170fa01f88f3485c916d9a31427cfdf566fa`, and checked original collector identity
+through the interface, a retained list alias, null removal and surviving
+item identity. No earlier packet contains the admitted source callback and
+raw ArrayList pattern.
+
+The normal CLI and regular library have SHA-256 digests
+`e61db95f61cbaf60f8734463e05a96cac4fe2c2cee92041440856bf9ae0d6287` and
+`ab0535683471b146dbf58ccaa152e60a4bf7b316ce8eeddbdcb632e41207756a`.

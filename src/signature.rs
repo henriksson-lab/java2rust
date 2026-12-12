@@ -3026,6 +3026,7 @@ fn solve_signature_round_with_protocol_items(
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_optional_receiver_formals(support_program, facts, prepared, &mut constraints);
         seed_checked_erased_source_callback_invocations(support_program, facts, &mut constraints);
+        seed_raw_list_callback_ingress(support_program, facts, prepared, &mut constraints);
         seed_retained_raw_list_results(support_program, facts, prepared, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
         seed_raw_comparable_operands(support_program, facts, &mut constraints);
@@ -3760,6 +3761,100 @@ fn seed_checked_erased_source_callback_invocations(
                 if stock_collection && receipt.is_some_and(|receipt| receipt.native_owner() == NativeRawCollectionOwner::Collection) {
                     add_method_param_constraint(constraints, &key, &formal.name, nullable.clone());
                 }
+            }
+        }
+    }
+}
+
+/// A source visitor that stores its Object argument in a raw ArrayList keeps
+/// the same nullable owning reference at the trait and concrete boundaries.
+fn seed_raw_list_callback_ingress(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::erased_reference_storage::NativeRawCollectionOwner;
+    use crate::instantiated_native_ancestry::BoundOwner;
+    use crate::original_java_authority::{FieldReceiverRole, InvocationMode, ReceiverRole};
+
+    const ARRAY_LIST: &str = "java.util.ArrayList";
+    if !["java.lang.Object", ARRAY_LIST].into_iter()
+        .all(|owner| crate::native_operation_backend::default_owner(owner, facts))
+        || !crate::native_operation_backend::default_member(ARRAY_LIST, "add", 1, &[], facts)
+    {
+        return;
+    }
+    let (Some(raw), Some(prepared)) = (&facts.original_raw_collection_context, prepared) else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    let native_object_param = |method: &MethodDecl| {
+        method.params.len() == 1 && !method.params[0].is_varargs() && method.type_params.is_empty()
+            && method.original_type_context.as_ref().and_then(|index| index.parameter_at(method.span, 0))
+                .is_some_and(|origin| raw.native_erased_read_at(origin, &[]))
+    };
+    let stores_raw_item = |owner: &TypeDecl, method: &MethodDecl, interface: &TypeDecl| -> Option<()> {
+        let names = owner.source_names.as_ref()?;
+        let interface = interface.source_names.as_ref()?;
+        let super_count = usize::from(owner.extends.is_some());
+        let parent_count = super_count + owner.implements.len();
+        if !(super_count..parent_count).any(|position| {
+            matches!(prepared.original_bound_parent(names, position, parent_count),
+                Some((BoundOwner::Source(parent), [])) if parent == &interface.canonical)
+        }) {
+            return None;
+        }
+        let [Stmt::Expr(call @ Expr::Call { receiver: Some(receiver), args, .. })] =
+            method.body.as_ref()?.statements.as_slice() else { return None; };
+        let [Expr::Var(name, _)] = args.as_slice() else { return None; };
+        let direct_receiver = matches!(receiver.as_ref(), Expr::Var(_, _))
+            || matches!(receiver.as_ref(), Expr::FieldAccess(qualifier, _, _)
+                if matches!(qualifier.as_ref(), Expr::This));
+        if name != &method.params[0].name || !direct_receiver {
+            return None;
+        }
+        let field = scope.field_selection(owner, receiver).ok().flatten()?;
+        let field = field.original_selection();
+        let declaration = field.target_source_declaration()?;
+        if field.target_source_owner() != names.original_declaration.as_ref()
+            || !matches!(field.receiver_role(), FieldReceiverRole::Implicit | FieldReceiverRole::Value)
+            || !owner.members.iter().any(|member| matches!(member, Member::Field(candidate)
+                if !candidate.modifiers.contains(&Modifier::Static)
+                    && candidate.original_type_use.as_ref().is_some_and(|origin|
+                        origin.declaration() == declaration && raw.declaration(origin)
+                            .is_some_and(|receipt| receipt.native_owner() == NativeRawCollectionOwner::ArrayList))))
+        {
+            return None;
+        }
+        let selected = scope.method_selection(owner, call).ok().flatten()?;
+        let selected = selected.original_selection();
+        (selected.target_binary_owner() == ARRAY_LIST && selected.target_module() == "java.base"
+            && selected.target_origin() == "CLASS" && selected.java_name() == "add"
+            && selected.declared_erasure_descriptor() == "(Ljava/lang/Object;)Z"
+            && selected.invocation_mode() == InvocationMode::Virtual
+            && selected.receiver_role() == ReceiverRole::Expression
+            && !selected.declared_varargs()).then_some(())
+    };
+
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        if !owner.modifiers.contains(&Modifier::Public) || !owner.type_params.is_empty() { continue; }
+        let Some(method) = crate::source_callbacks::declared_single_abstract_method(owner) else { continue; };
+        if method.return_type != JavaType::Void || !native_object_param(method) { continue; }
+        let implementations = crate::representation_lowering::source_interface_method_implementations(
+            owner, method, program,
+        );
+        if !implementations.iter().any(|(implementation, callback)| {
+            native_object_param(callback) && stores_raw_item(implementation, callback, owner).is_some()
+        }) { continue; }
+        for (implementation, callback) in std::iter::once((owner, method)).chain(implementations) {
+            if !native_object_param(callback) { continue; }
+            let key = MethodKey::source_method(implementation, callback);
+            for requirement in [
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                SignatureConstraint::RequiredCanonicalErasedHeaderAt(Vec::new()),
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+            ] {
+                add_method_param_constraint(constraints, &key, &callback.params[0].name, requirement);
             }
         }
     }
