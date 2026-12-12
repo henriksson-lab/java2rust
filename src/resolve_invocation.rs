@@ -50,6 +50,7 @@ fn scope_upper(ty:&JavaType,scope:&TypeEnv,depth:usize)->Result<JavaType,String>
 #[derive(Clone,Copy)]
 enum ProjectionSlot { Argument(usize), Fixed(&'static str) }
 const NATIVE_PROJECTIONS:&[(&str,&str,usize,&[ProjectionSlot])]=&[
+    ("java.io.Closeable", "java.lang.AutoCloseable", 0, &[]),
     ("java.lang.Boolean","java.lang.Comparable",0,&[ProjectionSlot::Fixed("java.lang.Boolean")]),
     ("java.lang.Byte","java.lang.Comparable",0,&[ProjectionSlot::Fixed("java.lang.Byte")]),
     ("java.lang.Character","java.lang.Comparable",0,&[ProjectionSlot::Fixed("java.lang.Character")]),

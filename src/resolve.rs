@@ -4142,6 +4142,7 @@ impl OriginalNativeParentInventory {
                     _=>continue,
                 };
                 if matches!(external.as_str(), "java.util.function.Supplier" | "java.util.Iterator")
+                    || (prepared.is_some() && matches!(external.as_str(), "java.lang.Iterable" | "java.io.Closeable"))
                     || crate::stdlib::native_interface_constant_field_names(&external).is_some()
                 {
                     bindings.push((position,external));

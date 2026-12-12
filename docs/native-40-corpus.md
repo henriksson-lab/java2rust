@@ -699,3 +699,51 @@ fixtures. The CSV observer exposed missing runtime class metadata in the shared
 generic array copy after adapting its stale primitive transport. The generic
 Object fixture has existing erased dispatch and trait ABI errors. Both failures
 were retained independently of the JTS acceptance.
+## HTSJDK IterableOnceIterator
+
+The exact one-file packet contains five explicit declarations and one
+javac-derived constructor. The authenticated predecessor emitted the
+original method body, but the successful `return this` branch tried to
+return a borrow of the abstract source object as an owning iterator. An
+authored subclass also exposed incompatible inherited carrier results and
+the difference between a null item and the end of the iterator.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `IterableOnceIterator<T>` | Source abstract owner with the original stock `Iterator<T>`, `Iterable<T>` and `Closeable` parents. A known compiled subclass supplies the live operations on its owning receiver. |
+| `iterated` | Original per-receiver Boolean field, initialized false for the compiled child and updated once before publishing the iterator view. |
+| `iterator()` | Returns an owning cursor view of the same Java object on the first call. The second call throws `IllegalStateException` with the original message. The cursor preserves nullable items and dispatches to the compiled source operations. |
+| `remove()` | Throws the original `UnsupportedOperationException` with `remove() not supported`. |
+| `close()` | The original method completes successfully without state changes. A compiled override is dispatched on the original owned receiver through either the base or `Closeable` view. |
+| Javac-derived `IterableOnceIterator()` | The callable concrete subclass constructor includes the original inherited initialization. The abstract class has no directly instantiable receiver. |
+
+The generated generic base forwards the full instantiated cursor after
+checking the construction invariant. The owning cursor and erased
+`Closeable` views both retain the source allocation. The overload resolver
+uses the original JDK hierarchy owner records for `Iterable` and
+`Closeable` and preserves invariant generic argument checks. The alias
+audit receives an exact local transfer receipt from emission.
+
+The direct authored subclass oracle covers iterator identity, mutation
+through the original object and iterator, null items, exhaustion,
+exception messages, and enhanced-for iteration. The separate override
+oracle calls `close()` through the stock interface and through the
+original abstract base view and checks the same counter after each call.
+The compiled deployment requires the concrete subclass and its method
+bodies in the Native source closure. An application that obtains new Java
+subclasses after translation needs to compile those subclasses into the
+closure or supply equivalent Native implementations of the required
+operations.
+
+The authenticated Native CLI and regular library have SHA-256 digests
+`b8c1e0bfa24aec248694a6be38c81c3340ee660f177d720771a139e1f511f96e`
+and `76b84339a53d15b2bc2d051f04d8ccb8775054250d642e2bdaa91145c85b0f15`.
+The standalone exact source compiled. Both Java 17 runs and the Native
+caller matched all seven rows with empty stderr at
+`a060381b17857f028fbad7b9cbc839ba8b45973b7ec465bc078fed6d937efd8c`.
+The override oracle matched its one row with empty stderr at
+`8b690eee8b8c30246fb3c0743bcb34de3711b0759c8f2d55918694c946207765`.
+Ten observations of earlier HTSJDK and GATK iterator packets also
+matched their Java 17 output. The replay covers IterableAdapter,
+Iterables, PeekIterator, PeekableIterator, CloseAtEndIterator,
+CompressedDataList, and AbstractIterator.

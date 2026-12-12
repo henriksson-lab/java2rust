@@ -2221,7 +2221,7 @@ fn translate_parsed_source_with_batch_context(
         &context.semantic.facts,
         &context.representations,
         &context.signatures,
-        lowered.diagnostics_mut(),
+        &mut lowered,
     );
     record_phase("emit_diagnostics", phase_start.elapsed().as_millis());
     let (file, diagnostics) = lowered.into_parts();
@@ -2624,7 +2624,7 @@ fn translate_parsed_source_with_context(
         &semantic.facts,
         &representations,
         &signatures,
-        lowered.diagnostics_mut(),
+        &mut lowered,
     );
     let (file, diagnostics) = lowered.into_parts();
     let rust = emit::emit_file(&file);
@@ -2838,19 +2838,21 @@ fn report_post_lowering_translation_diagnostics(
     facts: &FactSet,
     representations: &representation::RepresentationPlan,
     signatures: &signature::SignaturePlan,
-    diagnostics: &mut DiagnosticBag,
+    lowered: &mut lower::LoweredProgram,
 ) {
     // Lowering copies where Java aliased, because there is no shared
     // representation to lower an alias into. Where that copy is observable the
     // output compiles and computes a different answer, so it is reported here
     // rather than left to be discovered downstream.
-    aliasing::report_observable_aliases(
+    let (retained_local_transfers, diagnostics) = lowered.retained_local_transfers_and_diagnostics();
+    aliasing::report_observable_aliases_with_emitted_transfers(
         program,
         support_program,
         usage,
         facts,
         representations,
         signatures,
+        retained_local_transfers,
         diagnostics,
     );
     // Step 2 of the 0002b design: the decision rule runs, lowering does not

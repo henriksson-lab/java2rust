@@ -484,11 +484,12 @@ use crate::{
 pub struct LoweredProgram {
     file: RustFile,
     diagnostics: DiagnosticBag,
+    retained_local_transfers: HashSet<usize>,
 }
 
 impl LoweredProgram {
     pub fn new(file: RustFile, diagnostics: DiagnosticBag) -> Self {
-        Self { file, diagnostics }
+        Self { file, diagnostics, retained_local_transfers: HashSet::new() }
     }
 
     pub fn file(&self) -> &RustFile {
@@ -506,6 +507,10 @@ impl LoweredProgram {
     pub fn into_parts(self) -> (RustFile, DiagnosticBag) {
         (self.file, self.diagnostics)
     }
+
+    pub(crate) fn retained_local_transfers_and_diagnostics(&mut self) -> (&HashSet<usize>, &mut DiagnosticBag) {
+        (&self.retained_local_transfers, &mut self.diagnostics)
+    }
 }
 
 #[derive(Debug,Clone,Copy)]
@@ -517,6 +522,7 @@ struct InitializerLowerTypeScope<'a> {
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
     native_capability_refusals: &'a std::cell::RefCell<std::collections::BTreeSet<String>>,
+    retained_local_transfers: Option<&'a std::cell::RefCell<HashSet<usize>>>,
     source_constants: Option<&'a crate::source_constant_plan::SourceConstantViews<'a>>,
     jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
     jvm_world_body: Option<&'a crate::jvm_operation_plan::BoundBodyPlan<'a, 'a>>,
@@ -1341,6 +1347,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         crate::constructor_targets::OwnerIndex::with_namespace(support_local_type_program,namespace)
     }else{crate::constructor_targets::OwnerIndex::new(support_local_type_program)};
     let native_capability_refusals = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let retained_local_transfers = std::cell::RefCell::new(HashSet::new());
     let source_constants = crate::source_constant_plan::SourceConstantViews::from_prepared(
         callable_context.prepared_original_types.as_ref(),
         &[program, support_local_type_program, source_summary_type_program],
@@ -1350,6 +1357,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     let ctx = LowerCtx {
         native_capability_refusals: &native_capability_refusals,
+        retained_local_transfers: Some(&retained_local_transfers),
         source_constants: Some(&source_constants),
         constructor_owners:Some(&constructor_owners),
         prepared_original_types: callable_context.prepared_original_types.as_ref(),
@@ -2292,7 +2300,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     for message in std::mem::take(&mut *native_capability_refusals.borrow_mut()) {
         diagnostics.unsupported(crate::native_class_loading::CODE, message);
     }
-    LoweredProgram::new(file, diagnostics)
+    LoweredProgram { file, diagnostics, retained_local_transfers: retained_local_transfers.into_inner() }
 }
 
 fn record_lowering_profile_phase(enabled: bool, phase_start: &mut std::time::Instant, phase: &str) {
@@ -12561,7 +12569,13 @@ fn implicit_constructor_needs_ancestor_body_replay(ty: &TypeDecl, ctx: LowerCtx)
         let Some(parent)=current.extends.as_deref().and_then(|n|find_context_type_decl_by_erased_name(ctx,n))else{return false;};
         if parent.members.iter().any(|m|match m {
             Member::Constructor(c)=>c.body.as_ref().is_some_and(|b|b.statements.iter().any(|s|!matches!(s,Stmt::ConstructorInvocation{kind:crate::java_ir::ConstructorInvocationKind::Super,args,..}if args.is_empty()))),
-            Member::Field(f)=>!f.modifiers.contains(&Modifier::Static)&&f.initializer.is_some(),
+            Member::Field(field) => !field.modifiers.contains(&Modifier::Static)
+                && field.initializer.as_ref().is_some_and(|initializer| {
+                    // This explicit default has no effects to replay. It
+                    // leaves the inherited storage at its Java zero value.
+                    !matches!((&field.ty, initializer),
+                        (JavaType::Primitive(PrimitiveType::Boolean), Expr::Literal(Literal::Bool(false))))
+                }),
             Member::InstanceInitializer(_)=>true,_=>false,
         }){return true;}current=parent;
     }false
@@ -20615,6 +20629,22 @@ fn outer_this_handle_method_companion(
             ty: shared_storage_handle_rust_type(ty, ctx),
         },
     );
+    if source_self_iterator_requires_projection(ty, method, ctx) {
+        if let Some(result) = companion.return_type.as_ref() {
+            let cursor = match result {
+                RustType::Generic { base, args } if base == "Result" => &args[0],
+                other => other,
+            };
+            companion.params.push(RustParam {
+                name: "__java_project_self_iterator".into(),
+                ty: RustType::ImplFnTrait {
+                    trait_name: "FnOnce".into(),
+                    params: vec![shared_storage_handle_rust_type(ty, ctx)],
+                    return_type: Some(Box::new(cursor.clone())),
+                },
+            });
+        }
+    }
     wrap_companion_mutable_iterator_cleanup(&mut companion);
     Some((companion, companion_requires_outer_handle))
 }
@@ -22154,7 +22184,9 @@ fn push_inherited_method_with_outer_handle_companion(
 ) {
     let cursor_default = ctx.signatures
         .source_interface_cursor_default(inherited.declaring_ty(), inherited.method()).is_some();
-    let cursor_signature = cursor_default.then(|| source_implementation_signature_in_frame(
+    let self_iterator = ctx.signatures
+        .source_self_iterator(inherited.declaring_ty(), inherited.method());
+    let cursor_signature = (cursor_default || self_iterator).then(|| source_implementation_signature_in_frame(
         emitted_ty, inherited.declaring_ty(), inherited.method(), ctx,
     )).flatten();
     let cursor_capabilities = (|| {
@@ -22176,7 +22208,9 @@ fn push_inherited_method_with_outer_handle_companion(
             ctx.representations, ctx.signatures,
         ))
     })().unwrap_or_default();
-    let contract = signature.or(cursor_signature.as_ref()).map(|signature| crate::item_assembly::MethodEmissionContract {
+    let signature = if self_iterator { cursor_signature.as_ref().or(signature) }
+        else { signature.or(cursor_signature.as_ref()) };
+    let contract = signature.map(|signature| crate::item_assembly::MethodEmissionContract {
         signature,
         declaration_owner: inherited.declaring_ty(),
         declaration: inherited.method(),
@@ -65696,6 +65730,50 @@ fn lower_current_self_owned_reference_view(
     Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
 }
 
+fn source_self_iterator_requires_projection(
+    owner: &TypeDecl, method: &MethodDecl, ctx: LowerCtx<'_>,
+) -> bool {
+    owner.modifiers.contains(&Modifier::Abstract)
+        && ctx.signatures.source_self_iterator(owner, method)
+        && !matches!(ctx.representations.representation_for(&JavaType::Named {
+            name: owner.name.clone(), args: Vec::new(),
+        }), crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. })
+}
+
+fn lower_current_self_iterator_view(
+    source: &JavaType, target: &RustSlotShape, ctx: LowerCtx<'_>,
+) -> Option<RustExpr> {
+    let handle = RustExpr::Var(ctx.current_self_handle?.to_string());
+    let mut present = target.clone();
+    let optional = target.optional_element_type();
+    present.java_ty = optional.clone().unwrap_or_else(|| target.java_ty.clone());
+    let name = concrete_java_type_name(&present.java_ty)?;
+    if present.ownership != OwnershipShape::Owned
+        || !matches!(name, "Iterator" | "java.util.Iterator")
+        || !crate::native_operation_backend::default_owner("java.util.Iterator", ctx.facts)
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_cursor_element_type(&present.java_ty).is_none()
+    {
+        return None;
+    }
+    let value = if let Some(view) = lower_source_iterator_implementor_adapter(
+        &handle, source, name, &present, ctx,
+    ) {
+        view
+    } else {
+        let owner = find_context_type_decl_by_erased_name(ctx, ctx.current_type?)?;
+        if !source_self_iterator_requires_projection(owner, ctx.current_method_decl?, ctx) {
+            return None;
+        }
+        function_call_projection(
+            RustExpr::path(["__java_project_self_iterator"]),
+            vec![apply_clone_projection(handle)],
+        )
+    };
+    let value = if optional.is_some() { option_some_projection(value) } else { value };
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
+}
+
 fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> Option<RustExpr> {
     if let Some(value) = lower_managed_self_erasure_for_slot(expr, slot, ctx) {
         return Some(value);
@@ -65717,6 +65795,9 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
         _ => return None,
     };
     let target = slot_target_shape(slot)?;
+    if is_bare_this && let Some(view) = lower_current_self_iterator_view(ty, target, ctx) {
+        return Some(view);
+    }
     if is_bare_this && let Some(view) = lower_current_self_owned_reference_view(target, ctx) {
         return Some(view);
     }
@@ -110536,6 +110617,21 @@ fn lower_source_iterable_erasure_for_slot(
     let input =
         lower_expr_for_slot_with_refinements(expr, env, Slot::Assignment(input), ctx, refinements);
     let input = apply_result_propagation_policy_from_ctx(input, expr, env, ctx);
+    let input = if matches!(expr, Expr::Var(..))
+        && slot_target_shape(slot).is_some_and(|target| native_closeable::is_typed_erased_closeable(target, ctx))
+    {
+        if let Some(retained) = ctx.retained_local_transfers
+            && let Some(statement @ Stmt::VarDecl { binding: Some(_), initializer: Some(initializer), .. }) = ctx.current_stmt
+            && std::ptr::eq(initializer, expr)
+        {
+            // This local receives the erased header whose original reference
+            // was cloned from the same owning Rc or Arc above.
+            retained.borrow_mut().insert(std::ptr::from_ref(statement) as usize);
+        }
+        apply_clone_projection(input)
+    } else {
+        input
+    };
     let mut produced = projected_storage_shape_for_java_type(
         ctx.representations,
         crate::parser::parse_type("java.lang.Object"),
@@ -146760,6 +146856,7 @@ class CallbackHolder {
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         LowerCtx {
         native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
+        retained_local_transfers: None,
         source_constants: None,
         prepared_original_types: None,
         source_throwable_ancestry: None,
@@ -159450,6 +159547,7 @@ class NumericBox {
         let env = ShapeEnv::default();
         let ctx = LowerCtx {
         native_capability_refusals: Box::leak(Box::new(std::cell::RefCell::new(std::collections::BTreeSet::new()))),
+        retained_local_transfers: None,
         source_constants: None,
         prepared_original_types: None,
         source_throwable_ancestry: None,

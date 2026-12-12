@@ -3137,6 +3137,60 @@ fn source_hierarchy_methods_share_specialized_slot(
     specialized_slot(root_owner, root_method) == specialized_slot(candidate_owner, candidate_method)
 }
 
+fn fixed_source_self_iterator_carrier_return(
+    call: &str,
+    carrier_owner: &TypeDecl,
+    carrier_method: &MethodDecl,
+    payload_owner: &TypeDecl,
+    payload_method: &MethodDecl,
+    program: &Program,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    exceptions: MethodExceptionPlan,
+    signatures: &SignaturePlan,
+) -> Option<String> {
+    if carrier_owner.type_params.is_empty()
+        || !payload_owner.type_params.is_empty()
+        || !signatures.source_self_iterator(carrier_owner, carrier_method)
+        || carrier_method.span != payload_method.span
+        || carrier_method.original_type_context.is_none()
+        || carrier_method.original_type_context != payload_method.original_type_context
+    {
+        return None;
+    }
+    let substitutions = crate::inherited_members::source_ancestor_type_arguments(
+        program, payload_owner, carrier_owner,
+    )?;
+    if crate::resolve::substitute_method_type_variables(&carrier_method.return_type, &substitutions)
+        != payload_method.return_type
+    {
+        return None;
+    }
+    let signature = signatures.method_signature(carrier_owner, carrier_method)?;
+    let specialized = crate::shape_projection::specialize_source_method_signature(
+        signature, carrier_method, &substitutions, representations,
+    );
+    let render = |shape| crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+        shape, facts, representations,
+    );
+    let target = render(signature.return_shape()?);
+    let actual = render(specialized.return_shape()?);
+    if target == actual || [&target, &actual].iter().any(|ty| {
+        !matches!(ty, RustType::Generic { base, .. } if base == "JavaIterator")
+    }) {
+        return None;
+    }
+    // The variant constructor fixes the instantiation through its original
+    // superclass edge. Forward the whole owning cursor without rewrapping
+    // items or changing the receiver identity.
+    let target = emit_type(&target);
+    Some(if exceptions.wrap_returns_in_result() {
+        format!("{call}.map(|__java_cursor| {})", recover_generic_hierarchy_value("__java_cursor", &target))
+    } else {
+        recover_generic_hierarchy_value(call, &target)
+    })
+}
+
 fn adapt_source_hierarchy_carrier_covariant_return(
     call: String,
     enum_name: &str,
@@ -3155,6 +3209,14 @@ fn adapt_source_hierarchy_carrier_covariant_return(
     let Some(payload_method) = payload_method else {
         return call;
     };
+    if let Some(payload_owner) = payload_owner
+        && let Some(cursor) = fixed_source_self_iterator_carrier_return(
+            &call, carrier_owner, carrier_method, payload_owner, payload_method,
+            program, facts, representations, exceptions, signatures,
+        )
+    {
+        return cursor;
+    }
     if let Some(type_param) = nominal_java_type_name(&carrier_method.return_type)
         && carrier_owner
             .type_params

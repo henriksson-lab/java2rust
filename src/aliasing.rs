@@ -38,6 +38,7 @@ use crate::usage::{MethodUsageFacts, UsageFacts};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObservableAlias {
     native_allocation_preserved: bool,
+    local_copy_site: Option<usize>,
     native_class_selection_current: bool,
     native_date_selection_current: bool,
     /// Actual binding-keyed physical slots at a direct local copy boundary.
@@ -76,6 +77,7 @@ impl ObservableAlias {
     ) -> Self {
         Self {
             native_allocation_preserved: false,
+            local_copy_site: None,
             native_class_selection_current: false,
             native_date_selection_current: false,
             source_transfer_shapes: None,
@@ -174,6 +176,7 @@ fn observable_aliases_with_signatures(
 /// Report observable aliases as errors. The message names both handles and
 /// the write, because the fix is a source-level or representation-level
 /// decision that a human has to make.
+#[cfg(test)]
 pub(crate) fn report_observable_aliases(
     program: &Program,
     support_program: &Program,
@@ -183,8 +186,24 @@ pub(crate) fn report_observable_aliases(
     signatures: &crate::signature::SignaturePlan,
     into: &mut DiagnosticBag,
 ) {
+    report_observable_aliases_with_emitted_transfers(
+        program, support_program, usage, facts, representations, signatures, &HashSet::new(), into,
+    );
+}
+
+pub(crate) fn report_observable_aliases_with_emitted_transfers(
+    program: &Program,
+    support_program: &Program,
+    usage: &UsageFacts,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+    retained_local_transfers: &HashSet<usize>,
+    into: &mut DiagnosticBag,
+) {
     for alias in observable_aliases_with_signatures(program, usage, facts, Some(signatures)) {
         if alias.native_allocation_preserved
+            || alias.local_copy_site.is_some_and(|site| retained_local_transfers.contains(&site))
             || alias.source_transfer_shapes.as_ref().is_some_and(|(actual, target)|
                 representations.source_object_erasure_reference_receipt(actual, target, facts, support_program).is_some())
             || source_parent_reference_copy_is_represented(&alias, support_program, facts, representations)
@@ -973,6 +992,9 @@ fn collect_in_body(
                 let actual = native_storage.shapes.get(binding)?;
                 Some(((*actual).clone(), target))
             });
+            if matches!(point.stmt, Stmt::VarDecl { binding: Some(_), initializer: Some(Expr::Var(..)), .. }) {
+                alias.local_copy_site = Some(std::ptr::from_ref(point.stmt) as usize);
+            }
             alias.native_date_selection_current = point.original_ty.as_ref().is_some_and(|original|
                     native_date_selected(original, type_env, facts))
                 && alias.source_transfer_shapes.as_ref().is_some_and(|(actual,target)|

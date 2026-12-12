@@ -92,6 +92,7 @@ pub struct SignaturePlan {
     source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
     source_interface_cursors: Vec<crate::java_iterator_plan::SourceInterfaceCursor>,
+    source_self_iterators: Vec<crate::java_iterator_plan::SourceSelfIterator>,
     native_contract_report: Option<Arc<crate::plan_contracts::NativeContractReport>>,
     transport_optimization: crate::canonical_transport_optimizer::TransportOptimizationReport,
     source_param_abi_finalizations: Vec<SourceParamAbiFinalization>,
@@ -221,6 +222,10 @@ impl SignaturePlan {
     ) -> Option<&crate::java_iterator_plan::CursorDefault> {
         let key = JavaCallableKey::source_method_for_type(ty, method);
         self.source_interface_cursor(ty)?.defaults.iter().find(|entry| entry.method == key)
+    }
+
+    pub(crate) fn source_self_iterator(&self, owner: &TypeDecl, method: &MethodDecl) -> bool {
+        self.source_self_iterators.iter().any(|entry| entry.matches(owner, method))
     }
 
     pub(crate) fn field_materialization(&self, owner: &TypeDecl, field: &FieldDecl)
@@ -1905,6 +1910,7 @@ pub struct SignatureConstraintState {
     source_spliterator_ingress: Arc<Vec<source_spliterator_ingress::Demand>>,
     source_spliterator_ingress_unresolved: Arc<Vec<String>>,
     source_interface_cursors: Vec<crate::java_iterator_plan::SourceInterfaceCursor>,
+    source_self_iterators: Vec<crate::java_iterator_plan::SourceSelfIterator>,
     verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
     // Original-receipt-backed stored paths, activated only by an actual Sync parent demand.
     raw_schema_stored_children: Arc<HashMap<SignatureDependencyNode, Vec<(Vec<usize>, Vec<usize>, bool)>>>,
@@ -2995,6 +3001,7 @@ fn solve_signature_round_with_protocol_items(
         seed_iterator_bulk_action_presence(support_program, facts, prepared, &mut constraints);
         seed_retained_primitive_array_presence(support_program, facts, prepared, &mut constraints);
         seed_source_interface_cursor_defaults(support_program, facts, prepared, &mut constraints);
+        seed_source_self_iterators(support_program, facts, prepared, &mut constraints);
         seed_reflective_void_return_presence(support_program, facts, prepared, &mut constraints);
         seed_checked_hash_map_returns(support_program, facts, prepared, representations, &mut constraints);
         seed_checked_hash_map_fields(support_program, facts, prepared, &mut constraints);
@@ -4254,6 +4261,34 @@ fn seed_source_interface_cursor_defaults(
         }
     }
     constraints.source_interface_cursors = cursors;
+}
+
+fn seed_source_self_iterators(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    let iterators = crate::java_iterator_plan::authenticated_source_self_iterators(program, facts, prepared);
+    if iterators.is_empty() {
+        return;
+    }
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if iterators.iter().any(|entry| entry.matches(owner, method)) {
+                // A subclass can return Java null from next. This qualifier
+                // belongs to the cursor result, not the source class binder.
+                add_method_return_constraint(
+                    constraints,
+                    &MethodKey::source_method(owner, method),
+                    SignatureConstraint::NullableValueAtPath(vec![0]),
+                );
+            }
+        }
+    }
+    constraints.source_self_iterators = iterators;
 }
 
 fn seed_retained_primitive_array_presence(
@@ -15992,6 +16027,7 @@ fn build_signature_plan_from_constraints(
         checked_source_map_aliases: constraints.checked_source_map_aliases.clone(),
         array_root_queries:constraints.array_root_queries.clone(),
         source_interface_cursors: constraints.source_interface_cursors.clone(),
+        source_self_iterators: constraints.source_self_iterators.clone(),
         solve_iterations,
         diagnostics: {
             let mut diagnostics = fixpoint_diagnostics;

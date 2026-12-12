@@ -1,5 +1,6 @@
 //! Native erased driving operations for the selected Closeable interface.
 use super::*;
+use std::borrow::Cow;
 
 pub(super) fn lower_auto_closeable(
     expression: &Expr,
@@ -93,6 +94,17 @@ pub(super) fn packet_needs_projection(ctx: LowerCtx<'_>) -> bool {
             .is_some_and(|selections| selections.contains(is_bootstrap_closeable_method))
 }
 
+pub(super) fn is_typed_erased_closeable(shape: &RustSlotShape, ctx: LowerCtx<'_>) -> bool {
+    let payload = crate::types::without_nullable(&shape.java_ty);
+    matches!(payload, JavaType::Named { name, args }
+        if args.is_empty() && matches!(name.as_str(), "Closeable" | CLOSEABLE))
+        && shape.dispatch == DispatchShape::ErasedObject
+        && !ctx.representations.world_plan().is_jvm()
+        && !crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .parsed_source_controls_native_carrier(payload)
+        && packet_needs_projection(ctx)
+}
+
 fn directly_implements_closeable(ty: &TypeDecl, ctx: LowerCtx<'_>) -> bool {
     let Some(names) = ty.source_names.as_ref() else {
         return false;
@@ -160,24 +172,23 @@ pub(super) fn lower(
     if ctx.representations.world_plan().is_jvm() {
         return None;
     }
-    let (type_test, operator, operand, ty) = match expression {
+    let (type_test, operand, written_type) = match expression {
         Expr::InstanceOf {
             expr,
             ty,
             binding: None,
             ..
-        } => (true, expression, expr.as_ref(), ty),
+        } => (true, expr.as_ref(), Some((expression, ty))),
         Expr::Call {
             receiver: Some(receiver),
             name,
             args,
+            type_args,
             ..
-        } if name == "close" && args.is_empty() => {
-            let Expr::Cast { ty, expr, .. } = receiver.as_ref() else {
-                return None;
-            };
-            (false, receiver.as_ref(), expr.as_ref(), ty)
-        }
+        } if name == "close" && args.is_empty() && type_args.is_empty() => match receiver.as_ref() {
+            Expr::Cast { ty, expr, .. } => (false, expr.as_ref(), Some((receiver.as_ref(), ty))),
+            operand => (false, operand, None),
+        },
         _ => return None,
     };
     if !default_closeable(ctx.facts) {
@@ -189,6 +200,9 @@ pub(super) fn lower(
     {
         return None;
     }
+    if written_type.is_none() && !is_typed_erased_closeable(&actual, ctx) {
+        return None;
+    }
     let prepared = ctx.prepared_original_types?;
     let owner = ctx
         .current_type
@@ -197,11 +211,12 @@ pub(super) fn lower(
         .into_iter()
         .find_map(|program| {
             let scope = prepared.constructor_body_scope(program).ok()??;
-            let selected = target(
-                ty,
-                scope.written_type_operation_target(owner, operator)?,
-                ctx,
-            )?;
+            let selected = match written_type {
+                Some((operator, ty)) => {
+                    target(ty, scope.written_type_operation_target(owner, operator)?, ctx)?
+                }
+                None => CLOSEABLE.to_string(),
+            };
             let call_verified = if type_test {
                 true
             } else {
@@ -239,19 +254,42 @@ pub(super) fn lower(
         } else {
             lower_expr_with_refinements(operand, env, ctx, refinements)
         };
+        let value = if written_type.is_none() {
+            apply_result_propagation_policy_from_ctx(value, operand, env, ctx)
+        } else {
+            value
+        };
         let value = ctx.render_runtime_expr(&value);
-        let borrow = if actual.optional_element_type().is_some() {
+        let nullable = actual.optional_element_type().is_some();
+        let borrow = if nullable {
             "__java_close_operand.as_ref().map(JavaErasedObjectBorrow::java_erased_object_borrow)"
         } else {
             "Some(JavaErasedObjectBorrow::java_erased_object_borrow(__java_close_operand))"
         };
-        crate::runtime_support::RenderedFragment::combine(
-            format!(
-                "{{ let __java_close_operand = &({}); {helper}({borrow}, {target:?}) }}",
-                value.text(),
-            ),
-            &[&value],
-        )
+        let diagnostic = (written_type.is_none() && nullable)
+            .then(|| source_parameter_null_diagnostic(expression, env, ctx));
+        if let Some(failure) = diagnostic.and_then(|lexical| {
+            source_invocation_null_failure(expression, env, ctx, lexical.as_ref())
+        }) {
+            let failure = ctx.render_runtime_expr(&failure);
+            crate::runtime_support::RenderedFragment::combine(
+                format!(
+                    "{{ let __java_close_operand = &({}); \
+                      let __java_close_operand = __java_close_operand.as_ref().ok_or_else(|| {})?; \
+                      {helper}(Some(JavaErasedObjectBorrow::java_erased_object_borrow(__java_close_operand)), {target:?}) }}",
+                    value.text(), failure.text(),
+                ),
+                &[&value, &failure],
+            )
+        } else {
+            crate::runtime_support::RenderedFragment::combine(
+                format!(
+                    "{{ let __java_close_operand = &({}); {helper}({borrow}, {target:?}) }}",
+                    value.text(),
+                ),
+                &[&value],
+            )
+        }
     };
     let value = if type_test {
         value
@@ -276,43 +314,114 @@ pub(super) fn lower(
     Some((value, RustSlotShape::for_storage(ty)))
 }
 
+/// Walk only original source edges. A resolved-looking `extends` spelling
+/// cannot prove either the Java interface or a concrete emitted endpoint.
+fn closeable_source_ancestry<'a>(
+    owner: &'a TypeDecl,
+    source_owners: &HashMap<&str, Option<&'a TypeDecl>>,
+    ctx: LowerCtx<'_>,
+) -> Option<HashSet<&'a str>> {
+    use crate::instantiated_native_ancestry::BoundOwner;
+
+    let prepared = ctx.prepared_original_types?;
+    let mut ancestors = HashSet::new();
+    let mut pending = vec![owner];
+    let mut closeable = false;
+    while let Some(current) = pending.pop() {
+        let names = current.source_names.as_ref()?;
+        if !ancestors.insert(names.canonical.as_str()) {
+            continue;
+        }
+        let count = current.extends.iter().chain(&current.implements).count();
+        for ordinal in 0..count {
+            match prepared.original_parent_declaration_owner(names, ordinal, count) {
+                Some(BoundOwner::External(name)) if name == CLOSEABLE => closeable = true,
+                Some(BoundOwner::Source(name)) => {
+                    if let Some(Some(parent)) = source_owners.get(name.as_str()) {
+                        pending.push(*parent);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    closeable.then_some(ancestors)
+}
+
+fn close_method<'a>(
+    owner: &'a TypeDecl,
+    ancestry: &HashSet<&str>,
+    program: &'a Program,
+) -> Option<Cow<'a, MethodDecl>> {
+    let same_slot = |method: &MethodDecl| method.name == "close" && method.params.is_empty();
+    let mut declared = owner.members.iter().filter_map(|member| match member {
+        Member::Method(method) if same_slot(method) => Some(method),
+        _ => None,
+    });
+    let mut inherited_name = None;
+    let method = if let Some(method) = declared.next() {
+        if declared.next().is_some() { return None; }
+        method
+    } else {
+        let inherited = crate::inherited_members::inherited_instance_method_refs_for_type(owner, program);
+        let mut candidates = inherited.iter().filter(|entry| same_slot(entry.method()));
+        let selected = candidates.next()?;
+        let declaring = selected.declaring_ty().source_names.as_ref()?;
+        if candidates.next().is_some() || !ancestry.contains(declaring.canonical.as_str()) {
+            return None;
+        }
+        inherited_name = Some(selected.rust_name().to_owned());
+        selected.method()
+    };
+    if !method.type_params.is_empty()
+        || method.return_type != JavaType::Void
+        || !method.modifiers.contains(&Modifier::Public)
+        || method.modifiers.contains(&Modifier::Static)
+        || method.body.is_none()
+    {
+        return None;
+    }
+    if let Some(name) = inherited_name
+        && name != crate::java_signature::source_method_rust_name(method)
+    {
+        let mut emitted = method.clone();
+        emitted.rust_name = Some(name);
+        Some(Cow::Owned(emitted))
+    } else {
+        Some(Cow::Borrowed(method))
+    }
+}
+
 pub(super) fn runtime_support_item(items: &[RustItem], ctx: LowerCtx<'_>) -> RustItem {
     let mut arms = Vec::new();
     if let Some(prepared) = ctx.prepared_original_types
         && prepared.matches_current_declaration_census(ctx.support_local_type_program)
         && prepared.validate_owned_hierarchy_environment().is_ok()
     {
+        let mut source_owners = HashMap::new();
+        for site in crate::original_java_authority::source_declaration_sites(ctx.support_local_type_program) {
+            if let Some(names) = &site.owner().source_names {
+                source_owners.entry(names.canonical.as_str())
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(site.owner()));
+            }
+        }
         for site in crate::original_java_authority::source_declaration_sites(ctx.program) {
             let owner = site.owner();
             if owner.kind != TypeKind::Class
                 || !owner.type_params.is_empty()
                 || !ctx.source_emission.contains_declaration(owner)
-                || !directly_implements_closeable(owner, ctx)
             {
                 continue;
             }
-            let mut candidates = owner.members.iter().filter_map(|member| match member {
-                Member::Method(method)
-                    if method.name == "close"
-                        && method.params.is_empty()
-                        && method.type_params.is_empty()
-                        && method.return_type == JavaType::Void
-                        && method.modifiers.contains(&Modifier::Public)
-                        && !method.modifiers.contains(&Modifier::Static)
-                        && method.body.is_some() =>
-                {
-                    Some(method)
-                }
-                _ => None,
-            });
-            let Some(method) = candidates.next() else {
+            let Some(ancestry) = closeable_source_ancestry(owner, &source_owners, ctx) else {
                 continue;
             };
-            if candidates.next().is_some() {
+            let Some(method) = close_method(owner, &ancestry, ctx.support_local_type_program) else {
                 continue;
-            }
+            };
             let Some((header, endpoint, checked)) =
-                native_public_method::emitted_owning_endpoint(owner, method, items, ctx)
+                native_public_method::emitted_owning_endpoint(owner, &method, items, ctx)
             else {
                 continue;
             };

@@ -25,6 +25,132 @@ use crate::storage_strategy::StoragePlacement;
 pub(crate) const ITERATOR_OWNER: &str = "java.util.Iterator";
 pub(crate) const CONSUMER_OWNER: &str = "java.util.function.Consumer";
 
+/// A source iterator factory whose successful return is its original receiver.
+/// This admits an item storage contract, not an executable receiver projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SourceSelfIterator {
+    owner: OriginalDeclarationId,
+    method: OriginalDeclarationId,
+}
+
+impl SourceSelfIterator {
+    pub(crate) fn matches(&self, owner: &TypeDecl, method: &MethodDecl) -> bool {
+        owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref())
+            == Some(&self.owner)
+            && self_iterator_method_id(method) == Some(&self.method)
+    }
+}
+
+fn self_iterator_method_id(method: &MethodDecl) -> Option<&OriginalDeclarationId> {
+    method.original_type_context.as_ref()?.named_declaration_at(method.span, "method_declaration")
+}
+
+fn returns_only_self(method: &MethodDecl) -> bool {
+    let Some(body) = &method.body else { return false; };
+    let mut found = false;
+    let mut other = false;
+    crate::semantic_analysis::walk_block_stmts(body, &mut |statement| match statement {
+        Stmt::Return(Some(Expr::This)) => found = true,
+        Stmt::Return(_) => other = true,
+        _ => {},
+    });
+    found && !other
+}
+
+pub(crate) fn authenticated_source_self_iterators(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+) -> Vec<SourceSelfIterator> {
+    use crate::instantiated_native_ancestry::{BinderOwner, BoundOwner, BoundType};
+    use crate::java_ir::TypeKind;
+    use crate::original_java_authority::{OriginalJavaTypeSelection, OriginalSelectedTypeOrigin};
+    use crate::original_string_type_binding::MemberTypePosition;
+
+    if !crate::native_operation_backend::default_owner(ITERATOR_OWNER, facts)
+        || !["hasNext", "next", "remove"].into_iter().all(|member|
+            crate::native_operation_backend::default_member(ITERATOR_OWNER, member, 0, &[], facts))
+    {
+        return Vec::new();
+    }
+    let Some(prepared) = prepared.filter(|prepared| prepared.matches_current_declaration_census(program))
+    else { return Vec::new(); };
+    let namespace = prepared.namespace();
+    let Some(types) = prepared.member_type_transport_scope(namespace) else { return Vec::new(); };
+    let originals = crate::original_java_authority::source_declaration_sites(namespace);
+    let effective = EffectiveFacts::new(facts);
+    let mut result = Vec::new();
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        if owner.kind != TypeKind::Class || owner.type_params.is_empty() {
+            continue;
+        }
+        let Some(names) = &owner.source_names else { continue; };
+        let Some(owner_id) = &names.original_declaration else { continue; };
+        let mut saved = originals.iter().map(|site| site.owner())
+            .filter(|saved| saved.source_names.as_ref() == Some(names));
+        let Some(saved_owner) = saved.next() else { continue; };
+        if saved.next().is_some() {
+            continue;
+        }
+        let offset = usize::from(owner.extends.is_some());
+        let parent_count = offset + owner.implements.len();
+        let mut binders = owner.implements.iter().enumerate().filter_map(|(index, parent)| {
+            let (BoundOwner::External(parent_owner), [BoundType::Binder(binder)]) =
+                prepared.original_bound_parent(names, offset + index, parent_count)?
+            else { return None; };
+            if parent_owner != ITERATOR_OWNER || binder.owner != BinderOwner::Type(names.canonical.clone()) {
+                return None;
+            }
+            let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(parent)
+            else { return None; };
+            let [JavaType::Named { name: argument, args: argument_args }] = args.as_slice()
+            else { return None; };
+            (matches!(name.as_str(), "Iterator" | ITERATOR_OWNER) && argument_args.is_empty()
+                && owner.type_params.get(binder.index) == Some(argument)).then_some(binder.index)
+        });
+        let Some(index) = binders.next() else { continue; };
+        if binders.next().is_some() {
+            continue;
+        }
+        let binder = &owner.type_params[index];
+        let Some(original_binder) = saved_owner.type_params.get(index) else { continue; };
+        let original_binder = format!("{}:{original_binder}", names.binary);
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if method.name != "iterator" || !method.params.is_empty() || !method.type_params.is_empty()
+                || !method.modifiers.contains(&Modifier::Public) || method.modifiers.contains(&Modifier::Static)
+                || !returns_only_self(method)
+            {
+                continue;
+            }
+            let JavaType::Named { name, args } = &method.return_type else { continue; };
+            if !matches!(name.as_str(), "Iterator" | ITERATOR_OWNER)
+                || !matches!(args.as_slice(), [JavaType::Named { name, args }] if name == binder && args.is_empty())
+                || effective.native_cursor_element_type(&method.return_type).is_none()
+            {
+                continue;
+            }
+            let Some(method_id) = self_iterator_method_id(method) else { continue; };
+            let Some(saved_member) = saved_owner.members.iter().find(|saved| {
+                matches!(saved, Member::Method(saved_method) if self_iterator_method_id(saved_method) == Some(method_id))
+            }) else { continue; };
+            let Member::Method(saved_method) = saved_member else { continue; };
+            if !returns_only_self(saved_method) || !matches!(
+                types.member_declaration_graph(saved_owner, saved_member, MemberTypePosition::MethodReturn,
+                    &saved_method.return_type),
+                Some(OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+                    enclosing: None, arguments }) if binary_name == ITERATOR_OWNER && module == "java.base"
+                    && matches!(arguments.as_slice(), [OriginalJavaTypeSelection::TypeVariable { identity }] if identity == &original_binder)
+            ) {
+                continue;
+            }
+            result.push(SourceSelfIterator { owner: owner_id.clone(), method: method_id.clone() });
+        }
+    }
+    result
+}
+
 /// Original formal backing an input-only Consumer projection.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -531,7 +657,9 @@ pub(crate) fn source_view<'a>(
         let effective = EffectiveFacts::new(facts);
         let same_original_box = effective.native_boxed_number_primitive(&result.java_ty)
             .is_some_and(|primitive| effective.native_boxed_number_primitive(&present.java_ty) == Some(primitive));
-        if (result.java_ty != present.java_ty && !same_original_box)
+        let same_original_string = crate::native_jdk_string::slot_owner(result, &effective).is_some()
+            && crate::native_jdk_string::slot_owner(&present, &effective).is_some();
+        if (result.java_ty != present.java_ty && !same_original_box && !same_original_string)
             || physical(result) != physical(&present)
         {
             return None;

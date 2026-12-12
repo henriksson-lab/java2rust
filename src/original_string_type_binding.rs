@@ -2088,43 +2088,46 @@ fn capture_raw_parent_declaration_owners(
         if let Some(names)=ty.source_names.as_ref().filter(|names|names.original_declaration.is_some()) {
             let count=ty.extends.iter().chain(&ty.implements).count();
             for (position, written) in ty.extends.iter().chain(&ty.implements).enumerate() {
-                if let Ok(BoundType::Named{owner,args})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
+                let bound = hierarchy.original_parent_binding(unit, &names.canonical, position);
+                let written = crate::parser::parse_hierarchy_type(written);
+                let selected_owner = match &written {
+                    JavaType::Named { name, args } => match (name.as_str(), args.len()) {
+                        ("Iterator" | "java.util.Iterator", 1) => Some("java.util.Iterator"),
+                        ("Iterable" | "java.lang.Iterable", 1) => Some("java.lang.Iterable"),
+                        ("Closeable" | "java.io.Closeable", 0) => Some("java.io.Closeable"),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                // A direct owner receipt is still valid when a sibling parent
+                // prevents the catalog from proving closed ancestry. It can
+                // also supply the exact owner of an opaque short name.
+                let attributed = authority.zip(selected_owner).and_then(|(authority, expected)| {
+                    let (relation, ordinal) = if ty.kind == TypeKind::Interface
+                        || (ty.extends.is_some() && position == 0)
+                    {
+                        (OriginalHierarchyRelation::Extends, position)
+                    } else {
+                        (OriginalHierarchyRelation::Implements, position - usize::from(ty.extends.is_some()))
+                    };
+                    match authority.selected_owner(unit, ty, relation, ordinal, &written)? {
+                        OriginalHierarchySelectedOwner::Class { canonical, binary, module }
+                            if canonical == expected && binary == canonical && module == "java.base" =>
+                            Some(BoundOwner::External(canonical.clone())),
+                        _ => None,
+                    }
+                });
+                if let Some(owner) = attributed {
+                    let authenticated_arguments = match bound {
+                        Ok(BoundType::Named { owner: bound_owner, args }) if bound_owner == owner => Some(args),
+                        _ => None,
+                    };
+                    records.push(OriginalParentDeclarationOwner {
+                        names: names.clone(), position, parent_count: count, owner, authenticated_arguments,
+                    });
+                } else if let Ok(BoundType::Named{owner,args})=bound {
                     records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner,
                         authenticated_arguments:authority.is_some().then_some(args)});
-                    continue;
-                }
-                // A direct owner receipt is still valid when a sibling parent
-                // prevents the catalog from proving closed ancestry.
-                let Some(authority) = authority else { continue };
-                let written = crate::parser::parse_hierarchy_type(written);
-                if !matches!(&written, JavaType::Named { name, args }
-                    if matches!(name.as_str(), "Iterator" | "java.util.Iterator") && args.len() == 1)
-                {
-                    continue;
-                }
-                let (relation, ordinal) = if ty.kind == TypeKind::Interface
-                    || (ty.extends.is_some() && position == 0)
-                {
-                    (OriginalHierarchyRelation::Extends, position)
-                } else {
-                    (
-                        OriginalHierarchyRelation::Implements,
-                        position - usize::from(ty.extends.is_some()),
-                    )
-                };
-                let Some(OriginalHierarchySelectedOwner::Class { canonical, binary, module }) =
-                    authority.selected_owner(unit, ty, relation, ordinal, &written)
-                else {
-                    continue;
-                };
-                if canonical == "java.util.Iterator" && binary == canonical && module == "java.base" {
-                    records.push(OriginalParentDeclarationOwner {
-                        names: names.clone(),
-                        position,
-                        parent_count: count,
-                        owner: BoundOwner::External(canonical.clone()),
-                        authenticated_arguments: None,
-                    });
                 }
             }
         }
