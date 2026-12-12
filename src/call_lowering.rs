@@ -1207,6 +1207,12 @@ fn apply_native_java_static_method(
                 vec![arg],
             )
         }
+        NativeJavaStaticMethod::FloatingClassification { predicate, .. } => {
+            let Some(arg) = args.into_iter().next() else {
+                return compile_error_call("Floating-point classification requires one argument");
+            };
+            receiver_method_call_projection_exact(arg, predicate, Vec::new())
+        }
         NativeJavaStaticMethod::FloatingIsNaN => {
             let Some(arg) = args.into_iter().next() else {
                 return compile_error_call("Float.isNaN/Double.isNaN requires one argument");

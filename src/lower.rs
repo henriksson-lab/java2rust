@@ -68442,7 +68442,9 @@ fn native_numeric_parse_argument_plan(
         return None;
     };
     let arg_count = args.len();
-    if let Some(plan) = crate::call_plan::native_integral_text_argument_plan(*method, arg_count) {
+    if let Some(plan) = crate::call_plan::native_floating_classification_argument_plan(*method, arg_count)
+        .or_else(|| crate::call_plan::native_integral_text_argument_plan(*method, arg_count))
+    {
         return Some(plan);
     }
     match method {
@@ -85189,7 +85191,8 @@ fn retarget_static_owner_native_java_static_call<'a>(
                 native_method_name,
                 Some(args),
                 env.type_env(), ctx.facts)
-            .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts))
+            .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts)
+                && crate::call_plan::floating_classification_call_agrees(native, resolved, env.type_env(), ctx.facts))
             .unwrap_or(target)
         }
         CallTargetPlan::ExternalFacadeReceiver {
@@ -85202,7 +85205,8 @@ fn retarget_static_owner_native_java_static_call<'a>(
             method_name,
             Some(args),
             env.type_env(), ctx.facts)
-        .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts))
+        .filter(|native| crate::call_plan::math_random_call_agrees(native, resolved, env.type_env(), ctx.facts)
+                && crate::call_plan::floating_classification_call_agrees(native, resolved, env.type_env(), ctx.facts))
         .unwrap_or(target),
         _ => target,
     }

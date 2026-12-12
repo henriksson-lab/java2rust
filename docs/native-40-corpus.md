@@ -1303,3 +1303,48 @@ IterableOnceIterator replayed 11 rows through the same frozen pair.
 The frozen normal CLI and regular library have SHA-256 digests
 `3272cfe717e2fff72dbc77a551950facb1eceef779c3ab452a66858e3b343c2e` and
 `074c7e9c628991a465c5fe41cf9e630129526d93d1d4a31eed7a4f82f3fcae4f`.
+
+## JTS MathUtil
+
+The packet is `jts-math-util` from LocationTech JTS at Git commit
+`a92aff4e7f54ea4398e55f80faf8d5ecebee4bea`. The UTF-8 production file is
+`modules/core/src/main/java/org/locationtech/jts/math/MathUtil.java`, with SHA-256
+`ec35fb95b9d61b61c5999d3f0d236490118faadbea1d269be20648ab60a8e539`.
+The original Java 17 census has 17 written declarations and one implicit
+default constructor.
+
+| Original declarations | Native disposition |
+| --- | --- |
+| `MathUtil` and its implicit constructor | Emits the source class and default constructor with class initialization. |
+| `LOG_10`, `PHI_INV` | Computes each initializer through the existing Native math calls. |
+| `clamp(double,double,double)`, `clamp(int,int,int)`, `clampMax(int,int)` | Preserves the declared overloads and original boundary comparisons. |
+| `ceil(int,int)`, `wrap(int,int)` | Keeps Java division, remainder and wrapping integer arithmetic. |
+| `hypot(double,double)`, `average(double,double)` | Evaluates the original floating expressions in source order. |
+| `log10(double)` | Retains the original natural-log path and infinity guard. |
+| `max(double,double,double)`, `max(double,double,double,double)`, `min(double,double,double,double)` | Keeps the source comparison and update sequences. |
+| `quasirandom(double)`, `quasirandom(double,double)` | Retains the default increment and the source wrap condition. |
+| `shuffle(int)` | Keeps the fixed-seed Java Random sequence and the original array swaps. |
+
+The predecessor compiled the packet and matched six observation rows
+before its `Double.isInfinite` fallback reached an unimplemented stub.
+A guarded copy of the exact output matched all 15 rows after a one-call
+rewrite at the original `double` operand. The translator gives stock
+`Float` and `Double` finite and infinite predicates a shared Native call
+plan. The formal primitive type controls widening and checked unboxing,
+and source or provider declarations retain their selected backend.
+
+The exact generated crate and the co-translated Java caller each matched
+15 independently compiled Java 17 rows with empty stderr and SHA-256
+`bb812a97e0ad35b698c755caf685ff993725fe5173119ce0d5c7be9133150da4`. The focused Native regression
+checks both primitive widths, widening, nullable boxed unboxing, and a
+source class that has a method with the same name as a JDK predicate.
+The existing floating wrapper constants test also passed. A standalone
+Math method-reference fixture reports an overload-resolution diagnostic on
+both the predecessor and the candidate. That fixture exercises floor,
+ceil, square root, maximum, and power references.
+The Jahmm Gaussian and log-normal packets replayed 32 rows through the
+same frozen producer.
+
+The frozen normal CLI and regular library have SHA-256 digests
+`e46f629ec313107d6b1bb62c4054c8cec104bd051a4727920ab8f14e282773fd` and
+`975d9929657ba7599887ccb64f3d357ac8bc065961dc18660d78bb900756d0b1`.

@@ -884,3 +884,28 @@ class Probe {
 "#,
     );
 }
+
+#[test]
+fn native_floating_classification_preserves_java_conversion_and_static_owner() {
+    let source = include_str!("fixtures/NativeFloatingClassificationProbe.java");
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "native_floating_classification",
+        &[new_java2rust::BatchSource::new("NativeFloatingClassificationProbe.java", source)],
+        r#"
+trait Completion {
+    fn finish(self);
+}
+impl Completion for () {
+    fn finish(self) {}
+}
+impl Completion for Result<(), translated::JavaException> {
+    fn finish(self) { self.unwrap(); }
+}
+fn main() {
+    translated::NativeFloatingClassificationProbe::main(&[]).finish();
+}
+"#,
+    );
+    assert_eq!(observed.stdout, "true|false|true|true|false|true\nnull-unboxing\ntrue|false\n");
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}

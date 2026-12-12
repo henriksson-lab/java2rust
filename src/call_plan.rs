@@ -1205,6 +1205,10 @@ pub enum NativeJavaStaticMethod {
         source: PrimitiveType,
     },
     FloatingIsNaN,
+    FloatingClassification {
+        predicate: &'static str,
+        primitive: PrimitiveType,
+    },
     FloatingCompare {
         primitive: PrimitiveType,
     },
@@ -1757,6 +1761,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
             method:
                 NativeJavaStaticMethod::BooleanParseBoolean
                 | NativeJavaStaticMethod::FloatingIsNaN
+                | NativeJavaStaticMethod::FloatingClassification { .. }
                 | NativeJavaStaticMethod::CharacterPredicate { .. }
                 | NativeJavaStaticMethod::CharacterIsWhitespace
                 | NativeJavaStaticMethod::CharacterIsJavaIdentifierPartChar
@@ -4811,6 +4816,7 @@ fn plan_call_target_with_external_index_impl<'a>(
         if let Some(target)=plan_native_java_static_owner_call_with_facts(owner,name,args,types,facts) {
             if character_intrinsic_call_agrees(&target, resolved)
                 && math_random_call_agrees(&target, resolved, types, facts)
+                && floating_classification_call_agrees(&target, resolved, types, facts)
             {
                 return target;
             }
@@ -7366,6 +7372,30 @@ pub(crate) fn math_random_call_agrees(
         })
 }
 
+pub(crate) fn floating_classification_call_agrees(
+    target: &CallTargetPlan<'_>,
+    resolved: Option<&ResolvedCall>,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> bool {
+    let CallTargetPlan::NativeJavaStatic {
+        method: NativeJavaStaticMethod::FloatingClassification { predicate, primitive },
+    } = target else {
+        return true;
+    };
+    let simple = if *primitive == PrimitiveType::Float { "Float" } else { "Double" };
+    let java_name = if *predicate == "is_finite" { "isFinite" } else { "isInfinite" };
+    resolved.is_none_or(|call| {
+        call.kind == CallKind::Static
+            && call.invocation_is_consistent()
+            && native_static_owner_matches(&call.declaring_type, simple)
+            && !java_type_owner_is_parsed_source(&call.declaring_type, types, facts)
+            && call.arg_target_types == [JavaType::Primitive(*primitive)]
+            && call.return_type == JavaType::Primitive(PrimitiveType::Boolean)
+            && call.invocation.as_ref().is_none_or(|invocation| invocation.declaration.java_name == java_name)
+    })
+}
+
 fn plan_native_java_static_call<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
@@ -7419,7 +7449,8 @@ fn plan_native_java_static_call<'a>(
             // a same-named source declaration in another package.
             return plan_native_java_static_owner_call_with_facts(&qualified_owner, name, args, types, facts)
                 .filter(|target| character_intrinsic_call_agrees(target, resolved)
-                    && math_random_call_agrees(target, resolved, types, facts));
+                    && math_random_call_agrees(target, resolved, types, facts)
+                    && floating_classification_call_agrees(target, resolved, types, facts));
         }
         _ => return None,
     };
@@ -7457,7 +7488,8 @@ fn plan_native_java_static_call<'a>(
     }
     plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
         .filter(|target| character_intrinsic_call_agrees(target, resolved)
-                    && math_random_call_agrees(target, resolved, types, facts))
+                    && math_random_call_agrees(target, resolved, types, facts)
+                    && floating_classification_call_agrees(target, resolved, types, facts))
 }
 
 fn unqualified_lowercase_native_static_owner_alias(
@@ -7696,6 +7728,22 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
     }
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
     if let CallTargetPlan::NativeJavaStatic {
+        method: NativeJavaStaticMethod::FloatingClassification { primitive, .. },
+    } = &target {
+        let (platform, simple) = if *primitive == PrimitiveType::Float {
+            ("java.lang.Float", "Float")
+        } else {
+            ("java.lang.Double", "Double")
+        };
+        let owner = native_static_namespace_owner(receiver_name, types, simple)?;
+        if !native_static_owner_matches(owner, simple)
+            || java_type_owner_is_parsed_source(owner, types, facts)
+            || !native_static_default_backend(platform, simple, name, 1, facts)
+        {
+            return None;
+        }
+    }
+    if let CallTargetPlan::NativeJavaStatic {
         method: NativeJavaStaticMethod::CharacterTransform { primitive, .. },
     } = target {
         let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
@@ -7820,6 +7868,9 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
         return math_random_call_agrees(&target, resolved, types, facts).then_some(target);
     }
     let target=native_static_method_for_selected_owner(simple,name,Some(args),types)?;
+    if !floating_classification_call_agrees(&target, resolved, types, facts) {
+        return None;
+    }
     if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf })
         && crate::java_character_reference_plan::legacy_scalar_value_of(
             &JavaType::Named { name: owner.clone(), args: vec![] }, args, types, facts)
@@ -8129,6 +8180,11 @@ fn native_static_method_for_selected_owner<'a>(
         }
         ("Character", "toString" | "to_string") => NativeJavaStaticMethod::CharacterToString,
         ("Double" | "Float", "isNaN" | "is_na_n") => NativeJavaStaticMethod::FloatingIsNaN,
+        ("Double" | "Float", "isInfinite" | "is_infinite" | "isFinite" | "is_finite")
+            if args.is_none_or(|args| args.len() == 1) => NativeJavaStaticMethod::FloatingClassification {
+                predicate: if matches!(name, "isInfinite" | "is_infinite") { "is_infinite" } else { "is_finite" },
+                primitive: if receiver_simple == "Float" { PrimitiveType::Float } else { PrimitiveType::Double },
+            },
         ("Double" | "Float", "compare") => NativeJavaStaticMethod::FloatingCompare {
             primitive: if receiver_simple == "Float" { PrimitiveType::Float } else { PrimitiveType::Double },
         },
@@ -9875,6 +9931,18 @@ pub(crate) fn native_integral_text_argument_plan(
     Some(ArgumentLoweringPlan::Shaped(shapes))
 }
 
+pub(crate) fn native_floating_classification_argument_plan(
+    method: NativeJavaStaticMethod,
+    arg_count: usize,
+) -> Option<ArgumentLoweringPlan> {
+    let NativeJavaStaticMethod::FloatingClassification { primitive, .. } = method else {
+        return None;
+    };
+    (arg_count == 1).then(|| ArgumentLoweringPlan::Shaped(vec![
+        RustSlotShape::for_storage(JavaType::Primitive(primitive)),
+    ]))
+}
+
 pub fn plan_call_arguments_with_facts_and_args(
     receiver: Option<&Expr>,
     name: &str,
@@ -9886,6 +9954,13 @@ pub fn plan_call_arguments_with_facts_and_args(
 ) -> ArgumentLoweringPlan {
     let arg_count = args.len();
     if let Some(plan) = native_stream_argument_plan(receiver, name, resolved, arg_count, facts, types) {
+        return plan;
+    }
+    if matches!(name, "isInfinite" | "is_infinite" | "isFinite" | "is_finite")
+        && let CallExprPlan::Target(CallTargetPlan::NativeJavaStatic { method }) =
+            plan_call_expr(receiver, name, args, resolved, facts, types)
+        && let Some(plan) = native_floating_classification_argument_plan(method, arg_count)
+    {
         return plan;
     }
     if is_character_intrinsic_name(name)
