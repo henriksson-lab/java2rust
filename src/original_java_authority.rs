@@ -2664,6 +2664,16 @@ impl VerifiedRawCollectionContext {
             .find(|b| b.original() == origin)
             .is_some_and(|b| owned_type_native_object_at(b.selected_type(), path))
     }
+    pub(crate) fn verified_nongeneric_source_type(&self, origin: &OriginalTypeUseId) -> Option<&str> {
+        let mut uses = self.type_uses.iter().filter(|binding| binding.original() == origin);
+        let binding = uses.next()?;
+        if uses.next().is_some() || binding.binder_kind() != "PARAMETER" { return None; }
+        let descriptor = binding.selected_type().strip_prefix("DECLARED[")?;
+        let (binary, attributes) = descriptor.split_once(";module=")?;
+        let (_, arguments) = attributes.split_once(";origin=SOURCE;")?;
+        matches!(arguments, "args=[]]" | "enclosing=<none>;args=[]]").then_some(binary)
+    }
+
     pub(crate) fn verified_source_object_actual(
         &self, origin: &OriginalTypeUseId, binary_owner: &str, index: usize,
     ) -> bool {

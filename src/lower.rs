@@ -28802,6 +28802,27 @@ fn current_source_producer_local_storage_is_settled(shape: &RustSlotShape, ctx: 
         && current_source_producer_header_recipe_for_slot(shape, ctx).is_some()
 }
 
+// A raw local retains its selected producer's object child. This is only an
+// admission to the cursor retarget below, which requires that same payload.
+fn raw_iterator_local_erased_child(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx<'_>) -> Option<JavaType> {
+    let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return None; };
+    if !args.is_empty() || !matches!(name.as_str(), "Iterator" | "java.util.Iterator") {
+        return None;
+    }
+    let types = env.type_env();
+    let selected = types.static_type_alias(name).unwrap_or(name);
+    let owner = "java.util.Iterator";
+    if !matches!(selected, "Iterator" | "java.util.Iterator")
+        || types.is_type_parameter_name(name)
+        || crate::call_plan::java_type_owner_is_parsed_source(name, types, ctx.facts)
+        || !crate::native_operation_backend::default_owner(owner, ctx.facts)
+        || !crate::native_operation_backend::default_member(owner, "next", 0, &[], ctx.facts)
+    {
+        return None;
+    }
+    Some(JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() })
+}
+
 fn canonicalize_emitted_nested_source_local_plan(
     mut local_plan: LocalPlan,
     ctx: LowerCtx,
@@ -28850,6 +28871,16 @@ fn refine_local_plan_from_initializer(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> LocalPlan {
+    if native_object_erasure_uses_default_backend(declared_ty, ctx)
+        && let Some(child) = initializer.and_then(|expr| native_cursor_materialized_result_shape(expr, env, ctx))
+        && child.optional_element_type().is_some()
+        && crate::erased_reference_storage::canonical_header_slot(&child, ctx.facts)
+    {
+        // Match the exact checked cursor result the expression emitter uses.
+        // Null belongs to the item; the cursor has already discharged its check.
+        local_plan.set_shape(child);
+        return local_plan;
+    }
     if solved_canonical_object_local_header(&local_plan, declared_ty, ctx) {
         // A selected checked list read produces exactly its stored element.
         // Keep its null state in the owning Object slot before adapting the
@@ -28916,10 +28947,10 @@ fn refine_local_plan_from_initializer(
     {
         return local_plan;
     }
-    let initializer_shape = preferred_planned_or_external_call_result_shape(initializer, env, ctx)
-        .unwrap_or_else(|| {
-            infer_expr_shape_with_context(initializer, env, ctx.expr_shape_context())
-        });
+    let initializer_shape = raw_iterator_local_erased_child(declared_ty, env, ctx)
+        .and_then(|_| crate::expr_shape::native_collection_cursor_factory_shape(initializer, env, ctx.expr_shape_context()))
+        .or_else(|| preferred_planned_or_external_call_result_shape(initializer, env, ctx))
+        .unwrap_or_else(|| infer_expr_shape_with_context(initializer, env, ctx.expr_shape_context()));
     if (declared_final || !local_plan.binding_mutable())
         && crate::shape_projection::checked_tree_local_type_matches(declared_ty, &initializer_shape, ctx.facts)
     {
@@ -28929,7 +28960,8 @@ fn refine_local_plan_from_initializer(
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if let (Some(old), Some(new)) = (
         effective.native_enumeration_element_type(&local_plan.shape().java_ty)
-            .or_else(|| effective.native_cursor_element_type(&local_plan.shape().java_ty)),
+            .or_else(|| effective.native_cursor_element_type(&local_plan.shape().java_ty))
+            .or_else(|| raw_iterator_local_erased_child(declared_ty, env, ctx)),
         effective.native_enumeration_element_type(&initializer_shape.java_ty)
             .or_else(|| effective.native_cursor_element_type(&initializer_shape.java_ty)),
     ) {
@@ -28959,6 +28991,9 @@ fn refine_local_plan_from_initializer(
                 shape.require_native_allocation_at(path, *placement);
             }
             shape.inherit_nested_collection_views(&initializer_shape);
+            if raw_iterator_local_erased_child(declared_ty, env, ctx).is_some() {
+                shape.retain_nominal_java_type(declared_ty);
+            }
             // The selected producer publishes its actual owning Object child.
             // Qualified JavaType alone cannot recreate that storage receipt in
             // a delegated body whose original local plan predates publication.

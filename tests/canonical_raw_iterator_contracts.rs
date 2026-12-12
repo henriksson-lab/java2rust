@@ -79,3 +79,28 @@ fn canonical_raw_iterator_production_owned_authority_runtime() {
         root.display()
     );
 }
+
+#[test]
+fn raw_iterator_keeps_the_nullable_object_callback_contract() {
+    let source = include_str!("fixtures/RetainedRawIteratorCallbackProbe.java");
+    let (observed, _) = common::cargo_observe_translated_batch_sources_with_original_analysis(
+        "retained_raw_iterator_callback",
+        &[new_java2rust::BatchSource::new("RetainedRawIteratorCallbackProbe.java", source)],
+        r#"
+trait Completion {
+    fn finish(self);
+}
+impl Completion for () {
+    fn finish(self) {}
+}
+impl Completion for Result<(), translated::JavaException> {
+    fn finish(self) { self.unwrap(); }
+}
+fn main() {
+    translated::RetainedRawIteratorCallbackProbe::main(&[]).finish();
+}
+"#,
+    );
+    assert_eq!(observed.stdout, "true|true|true\n1|2\ncursor-error-first\ncallback-null\n");
+    assert!(observed.stderr.is_empty(), "{}", observed.stderr);
+}

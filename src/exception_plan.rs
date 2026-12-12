@@ -1032,6 +1032,17 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         }
     }
     for ty in types {
+        if let Some(method) = crate::source_callbacks::declared_single_abstract_method(ty)
+            && let Some(signature) = signatures.and_then(|signatures| signatures.method_signature(ty, method))
+            && let [formal] = signature.params()
+            && let Some(result) = signature.return_shape()
+            && [formal.shape(), result].into_iter().all(|slot| slot.optional_element_type().is_some()
+                && crate::erased_reference_storage::canonical_header_slot(slot, facts))
+        {
+            let entry = callables.entry(CallableKey::source_method_for_type(ty, method)).or_default();
+            entry.returns_result = true;
+            entry.reasons.push(FallibilityReason::OpenCallbackParameterThrow);
+        }
         if ty.kind == TypeKind::Enum {
             let key = CallableKey::method_identity(
                 ty.name.clone(),

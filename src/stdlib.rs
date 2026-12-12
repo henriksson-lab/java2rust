@@ -7794,6 +7794,11 @@ fn known_generic_iterator_return_type(
     match (name, arg_count, args) {
         ("hasNext", 0, _) => Some(JavaType::Primitive(PrimitiveType::Boolean)),
         ("next", 0, [element]) => Some(generic_read_type(element)),
+        ("next", 0, []) if matches!(receiver, "Iterator" | "java.util.Iterator") => {
+            // A raw receiver selects Iterator<E>.next at E's Object erasure.
+            // The physical nullable storage still comes from the cursor.
+            Some(JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() })
+        }
         _ => None,
     }
 }

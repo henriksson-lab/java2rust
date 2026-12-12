@@ -3022,6 +3022,8 @@ fn solve_signature_round_with_protocol_items(
         seed_checked_source_map_aliases(support_program, usage, facts, prepared, &mut constraints);
         seed_linked_hash_map_hook_entry(support_program, facts, &mut constraints);
         seed_checked_optional_receiver_formals(support_program, facts, prepared, &mut constraints);
+        seed_checked_erased_source_callback_invocations(support_program, facts, &mut constraints);
+        seed_retained_raw_list_results(support_program, facts, prepared, &mut constraints);
         seed_checked_comparable_owner_presence(support_program, facts, &mut constraints);
         seed_raw_comparable_operands(support_program, facts, &mut constraints);
     }
@@ -3688,6 +3690,123 @@ fn seed_raw_comparable_operands(
                 }
             }
         });
+    }
+}
+
+/// A public SOURCE SAM with an authored Object in both positions transports
+/// nullable reference headers, including when a native caller supplies it.
+fn seed_checked_erased_source_callback_invocations(
+    program: &Program,
+    facts: &FactSet,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::erased_reference_storage::NativeRawCollectionOwner;
+
+    if !crate::native_operation_backend::default_owner("java.lang.Object", facts) { return; }
+    let Some(raw) = &facts.original_raw_collection_context else { return; };
+    let declarations = crate::original_java_authority::source_declaration_sites(program);
+    let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+    let object = |ty: &JavaType| matches!(crate::types::without_nullable(ty), JavaType::Named { name, args }
+        if matches!(name.as_str(), "Object" | "java.lang.Object") && args.is_empty());
+    let mut callbacks = HashSet::new();
+    for site in &declarations {
+        let owner = site.owner();
+        if !owner.modifiers.contains(&Modifier::Public) || !owner.type_params.is_empty() { continue; }
+        let Some(method) = crate::source_callbacks::declared_single_abstract_method(owner) else { continue; };
+        let [formal] = method.params.as_slice() else { continue; };
+        if !method.type_params.is_empty() || formal.is_varargs() || !object(&formal.ty) || !object(&method.return_type) { continue; }
+        let (Some(names), Some(index)) = (&owner.source_names, &method.original_type_context) else { continue; };
+        let native_object = |origin: Option<&crate::original_java_authority::OriginalTypeUseId>| {
+            origin.is_some_and(|origin| raw.native_erased_read_at(origin, &[]))
+        };
+        if !native_object(index.parameter_at(method.span, 0)) || !native_object(index.return_at(method.span)) {
+            continue;
+        }
+        let key = MethodKey::source_method(owner, method);
+        for requirement in [nullable.clone(),
+            SignatureConstraint::RequiredCanonicalErasedHeaderAt(Vec::new()),
+            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)]
+        {
+            add_method_param_constraint(constraints, &key, &formal.name, requirement.clone());
+            add_method_return_constraint(constraints, &key, requirement);
+        }
+        callbacks.insert(names.binary.as_str());
+    }
+    if callbacks.is_empty() { return; }
+    let collection = "java.util.Collection";
+    let stock_collection = crate::native_operation_backend::default_owner(collection, facts)
+        && crate::native_operation_backend::default_member(collection, "iterator", 0, &[], facts);
+    for site in &declarations {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if !method.modifiers.contains(&Modifier::Public) { continue; }
+            let Some(index) = &method.original_type_context else { continue; };
+            let mut admitted = method.params.iter().enumerate().filter(|(ordinal, _)| {
+                index.parameter_at(method.span, *ordinal)
+                    .and_then(|origin| raw.verified_nongeneric_source_type(origin))
+                    .is_some_and(|binary| callbacks.contains(binary))
+            }).peekable();
+            if admitted.peek().is_none() { continue; }
+            let key = MethodKey::source_method(owner, method);
+            for (_, formal) in admitted {
+                add_method_param_constraint(constraints, &key, &formal.name, nullable.clone());
+            }
+            for (ordinal, formal) in method.params.iter().enumerate() {
+                let receipt = index.parameter_at(method.span, ordinal).and_then(|origin| raw.declaration(origin));
+                if stock_collection && receipt.is_some_and(|receipt| receipt.native_owner() == NativeRawCollectionOwner::Collection) {
+                    add_method_param_constraint(constraints, &key, &formal.name, nullable.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Publish the allocation of an originally declared raw List returned from a
+/// fresh local ArrayList. Native callers can retain or mutate that same list.
+fn seed_retained_raw_list_results(
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+    constraints: &mut SignatureConstraintState,
+) {
+    use crate::erased_reference_storage::NativeRawCollectionOwner;
+    use crate::original_java_authority::ConstructorTargetOrigin;
+
+    let Some(raw) = &facts.original_raw_collection_context else { return; };
+    let Some(prepared) = prepared else { return; };
+    let Ok(Some(scope)) = prepared.constructor_body_scope(program) else { return; };
+    const ARRAY_LIST: &str = "java.util.ArrayList";
+    if !crate::native_operation_backend::default_owner(ARRAY_LIST, facts) { return; }
+    let retained = SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true, true, false));
+    for site in crate::original_java_authority::source_declaration_sites(program) {
+        let owner = site.owner();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            if !method.modifiers.contains(&Modifier::Public) { continue; }
+            let (Some(body), Some(index)) = (&method.body, &method.original_type_context) else { continue; };
+            let Some(return_origin) = index.return_at(method.span) else { continue; };
+            if !raw.declaration(return_origin).is_some_and(|receipt| receipt.native_owner() == NativeRawCollectionOwner::List) { continue; }
+            let Some(Stmt::Return(Some(Expr::Var(returned, _)))) = body.statements.last() else { continue; };
+            let Some(Stmt::VarDecl { name, binding: Some(binding), original_span,
+                initializer: Some(construction @ Expr::New { qualifier: None, body: None, args, .. }), .. }) = body.statements.first()
+            else { continue; };
+            if name != returned || !args.is_empty() || !index.declaration_at(*original_span)
+                .and_then(|origin| raw.declaration(origin))
+                .is_some_and(|receipt| receipt.native_owner() == NativeRawCollectionOwner::List)
+            { continue; }
+            let Ok(Some(selected)) = scope.new_selection_for_type(owner, construction) else { continue; };
+            let selected = selected.original_selection();
+            if selected.target_origin() != ConstructorTargetOrigin::Class
+                || selected.target_binary_owner() != ARRAY_LIST || selected.target_module() != "java.base"
+                || selected.declared_erasure_descriptor() != "()V"
+            { continue; }
+            let key = MethodKey::source_method(owner, method);
+            let Some(set) = constraints.methods.get_mut(&key) else { continue; };
+            let Some(local) = set.locals.iter_mut().find(|local| local.binding == *binding) else { continue; };
+            push_unique_signature_constraints(&mut local.constraints, std::slice::from_ref(&retained));
+            add_method_return_constraint(constraints, &key, retained.clone());
+        }
     }
 }
 

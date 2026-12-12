@@ -1923,7 +1923,7 @@ pub(crate) fn native_map_entry_accessor_shape(
 /// descriptor may be unavailable (List.listIterator) or lack a stored header.
 /// Plan the selected operation from the actual backing value before reading
 /// the child, without recursively inferring unrelated call prefixes.
-fn native_collection_cursor_factory_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
+pub(crate) fn native_collection_cursor_factory_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
     let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
     if !(matches!(name.as_str(),"iterator")&&args.is_empty()
         || matches!(name.as_str(),"listIterator"|"list_iterator")&&args.len()<=1){return None;}
@@ -2064,7 +2064,15 @@ pub(crate) fn native_stored_call_result_shape(
     // calls must not recursively infer every prefix twice.
     let materialized = native_stream_iterator_shape(receiver, env, ctx)
         .or_else(|| native_collection_cursor_factory_shape(receiver, env, ctx))
-        .or_else(|| native_stream_materialized_collection_shape(receiver, env, ctx));
+        .or_else(|| native_stream_materialized_collection_shape(receiver, env, ctx))
+        .or_else(|| {
+            let Expr::Var(name, _) = receiver.as_ref() else { return None; };
+            let shape = env.local_shape(name)?;
+            let JavaType::Named { name: owner, args: parameters } = crate::types::without_nullable(shape.nominal_java_type()) else { return None; };
+            (parameters.is_empty() && matches!(owner.as_str(), "Iterator" | "java.util.Iterator")
+                && native_cursor_read_child_for_type(receiver, name, args, resolved.as_ref(),
+                    &shape.java_ty, env.type_env(), facts).is_some()).then(|| shape.clone())
+        });
     let nominal = materialized.as_ref().map(|shape| shape.java_ty.clone())
         .unwrap_or_else(|| infer_expr_type(receiver, env.type_env()));
     let effective = crate::effective_facts::EffectiveFacts::new(facts);

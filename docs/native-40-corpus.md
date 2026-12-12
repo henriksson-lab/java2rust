@@ -1200,3 +1200,56 @@ The CLI and regular library have SHA-256 digests
 `dd148abebef1609553c3d819b1b4f4b9c76c9df0c4dac8f4e60b9f60fbc7b643`.
 The focused checks cover null, empty and jagged array text, repeated
 row identity, and primitive floating-point text.
+
+## JTS CollectionUtil
+
+The packet is `jts-collection-util` from LocationTech JTS at Git commit
+`a92aff4e7f54ea4398e55f80faf8d5ecebee4bea`. The sole UTF-8 production file is
+`modules/core/src/main/java/org/locationtech/jts/util/CollectionUtil.java`
+with SHA-256 `de4822f77f9ec4e61a0fe803cb647ddb9c4bbaf8e75bda317d1fb9707d806e8e`.
+The independent Java 17 census has six written declarations and one
+javac-derived default constructor.
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `CollectionUtil` | Concrete source class carrying the three original static methods. |
+| `CollectionUtil.Function` | Native source-interface reference with a checked erased Object invocation. |
+| `Function.execute(Object)` | Carries a nullable Java reference into and out of the callback and propagates the original thrown reference. |
+| `transform(Collection, Function)` | Visits the original collection using a checked live cursor and appends each callback result, including null, to a fresh mutable list. |
+| `apply(Collection, Function)` | Invokes the callback in cursor order and discards its successful results. |
+| `select(Collection, Function)` | Uses Boolean value equality on the nullable callback result and appends the original item through the same reference header when selected. |
+| Javac-derived `CollectionUtil()` | Ordinary Native construction for the empty source class. |
+
+The predecessor inferred an unbound `T` for raw `Iterator.next()` in two nested
+callback calls. Java 17 selects the bootstrap method's erased `Object` return.
+The initial diagnostic Rust also assigned a cursor over canonical nullable
+objects to a legacy boxed cursor and unwrapped null elements. The repair
+preserves the selected owner's erased logical return separately from the live
+cursor's qualified physical child. It carries that same header through the
+source interface invocation and retains the identity of the newly allocated
+raw result list. The original loop bodies control the order of iteration,
+callback checks, Boolean comparison and appending.
+
+An external caller must supply a translated source callback or a Native
+implementation of the generated interface. A custom collection can participate
+through a represented Native collection or an available compiled provider.
+Arbitrary untranslated Java implementations supplied after translation provide
+no executable Native callback or cursor operations.
+
+The exact generated crate compiled through the frozen normal Native producer.
+Its direct Rust integration caller matched ten Java 17 rows with empty stderr
+and SHA-256 `3202a5d5c0e883d1dc886c7090cca651cc2a3ee3862049b06415402a3b6298c5`. A smaller translated
+Java caller matched three more rows covering source lambda construction,
+nullable results and captured exception identity with SHA-256
+`39b044c1208098fe86ee5877a95af42da777c507dc16d4acc8b06c833c87a944`. The focused tests retain
+raw versus typed overloads, and verify cursor failure before a null callback
+check. Prior HTSJDK Iterables, PeekIterator, IterableOnceIterator and
+ValidationUtils cases replayed a total of 46 rows from the same frozen pair.
+
+The larger supplemental caller also exercised generic varargs and unrelated
+Object conversion helpers outside this original packet. Those caller paths
+remain excluded from the three-row translated witness. The exact observer
+checks Boolean selection against null, Boolean true and the string `"true"`.
+The frozen normal CLI and regular library have SHA-256 digests
+`719a64fdf6acd1dadd0dcc27cabaa5455ccb480a6d2cf4c2e38054ee42757951` and
+`b864f66550013be4aa4eb05268916dc6e7919b016f5917d6fc545b7ea6713e66`.
