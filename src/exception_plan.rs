@@ -71,6 +71,7 @@ pub enum FallibilityReason {
     /// constructor. This is completion analysis, not native execution proof.
     NativeCharsetConstructorValidationThrow,
     NativeLinkedHashMapConstructorValidationThrow,
+    NativeGzipConstructorThrow,
     /// An exactly selected native cause constructor invokes virtual source
     /// text, independently of the constructor's checked Java throws list.
     NativeThrowableVirtualTextThrow,
@@ -807,6 +808,18 @@ pub(crate) fn plan_program_fallibility_with_constructor_context(
         entry.reasons.push(FallibilityReason::NativeCharsetConstructorValidationThrow);
     }
     if !representations.is_some_and(|plan| plan.world_plan().is_jvm()) {
+        if facts.native_gzip_bases.active(facts) {
+            for site in crate::original_java_authority::source_declaration_sites(program) {
+                let owner = site.owner();
+                if !facts.native_gzip_bases.contains(owner, facts) { continue; }
+                for member in &owner.members {
+                    let Member::Constructor(ctor) = member else { continue; };
+                    let entry = callables.entry(CallableKey::source_constructor_for_type(owner, ctor)).or_default();
+                    entry.returns_result = true;
+                    entry.reasons.push(FallibilityReason::NativeGzipConstructorThrow);
+                }
+            }
+        }
         if let Some(prepared) = prepared
             && let Ok(Some(scope)) = prepared.constructor_body_scope(program)
         {

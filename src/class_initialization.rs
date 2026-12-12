@@ -213,6 +213,8 @@ pub(crate) fn native_prerequisite_has_empty_initializer_with_facts(
         || native_map_initialization_is_empty(owner, facts)
         || native_spliterator_initialization_backend(owner, facts)
         || owner == "java.io.OutputStream" && native_stock_output_stream_base(facts)
+        || matches!(owner, crate::native_gzip_base::OWNER | crate::native_gzip_base::DEFLATER_OUTPUT)
+            && crate::native_gzip_base::backend_current(facts)
         || native_filter_stream_initialization_is_empty(owner, facts)
         || native_prerequisite_has_empty_initializer(owner)
 }

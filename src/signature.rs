@@ -25404,6 +25404,14 @@ fn collect_type_signature_constraints(
                                 facts,
                                 declared_source_types,
                             );
+                        if facts.native_gzip_bases.contains(ty, facts)
+                            && java_type_name(&param.ty).is_some_and(|name|
+                                crate::facts::external_type_name_matches(name, "java.io.OutputStream"))
+                        {
+                            push_unique_signature_constraints(&mut constraints, &[
+                                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            ]);
+                        }
                         // A public constructor that only retains an interface
                         // reference accepts Java null at this boundary. The
                         // later field invocation, if reached, performs its

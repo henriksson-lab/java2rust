@@ -343,6 +343,13 @@ pub(crate) fn external_inherited_instance_fields_for_type(
     ty: &TypeDecl,
     facts: &FactSet,
 ) -> Vec<ExternalInheritedInstanceField> {
+    if facts.native_gzip_bases.contains(ty, facts) {
+        return vec![ExternalInheritedInstanceField::new(
+            crate::native_gzip_base::OWNER.into(), "__java_super".into(), "__java_super".into(),
+            JavaType::Named { name: "JavaGzipOutputStream".into(), args: vec![] },
+            Some(NullabilityState::DefinitelyNonNull),
+        )];
+    }
     let direct_fields = direct_instance_field_names(ty);
     let super_names = external_super_names_for_type(ty, facts);
     let mut fields = Vec::new();

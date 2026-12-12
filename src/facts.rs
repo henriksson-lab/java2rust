@@ -75,6 +75,7 @@ pub struct FactSet {
     pub native_charset_base_layouts: crate::native_charset_base_layout::LayoutCatalog,
     pub native_hash_map_parent_layouts: crate::native_hash_map_parent_layout::Catalog,
     pub(crate) native_array_list_parent_layouts: crate::native_array_list_parent_layout::Catalog,
+    pub(crate) native_gzip_bases: crate::native_gzip_base::Catalog,
     pub(crate) native_checked_tree_map_fields: crate::native_checked_tree_map_field::Catalog,
     pub(crate) native_generic_field_object: crate::native_generic_field_object::Catalog,
     pub(crate) native_generic_field_comparable: crate::native_generic_field_comparable::Catalog,
@@ -148,6 +149,7 @@ impl Default for FactSet {
             native_charset_base_layouts: Default::default(),
             native_hash_map_parent_layouts: Default::default(),
             native_array_list_parent_layouts: Default::default(),
+            native_gzip_bases: Default::default(),
             native_checked_tree_map_fields: Default::default(),
             native_generic_field_object: Default::default(),
             native_generic_field_comparable: Default::default(),
@@ -2747,6 +2749,7 @@ impl FactSet {
         self.native_charset_base_layouts.extend_from(other.native_charset_base_layouts);
         self.native_hash_map_parent_layouts.extend_from(other.native_hash_map_parent_layouts);
         self.native_array_list_parent_layouts.extend_from(other.native_array_list_parent_layouts);
+        self.native_gzip_bases.extend_from(other.native_gzip_bases);
         self.native_checked_tree_map_fields.extend_from(other.native_checked_tree_map_fields);
         self.native_generic_field_object.extend_from(other.native_generic_field_object);
         self.native_generic_field_comparable.extend_from(other.native_generic_field_comparable);

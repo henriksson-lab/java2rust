@@ -8,6 +8,10 @@ records the source SHA-256 and UTF-8 encoding. The queue contains 14 JTS,
 12 two-file, and 3 three-file packets passed standalone Java 17 compilation
 with empty class and source paths.
 
+The declaration census found 677 explicit Java declarations and
+57 javac-derived members. All 40 packets compiled to Native Rust
+and matched the Java 17 observations documented below.
+
 The packet builds run one at a time. The baseline translates only the
 registered production sources and checks the exact emitted crate with
 Cargo. Each observer calls the compiled Rust and compares its output with
@@ -645,6 +649,8 @@ both stock owner spellings. The authenticated normal CLI SHA-256 was
 `8f1606acbd4259e3dcb47398290799f6f5ad6602e45d35b3e15ddbd1b8604595` and the regular library SHA-256 was
 `eb2f2539675d66c63dfd25d11fe255c4a35905eb78700267383dd64538663b70`.
 
+The standalone observation has SHA-256 `399023cbd3a8b79b824d89de16953a8ef82313ddd40cc2bbc48da0b6aebdaa0e`.
+
 ## JTS Assert and AssertionFailedException
 
 The packet contains two registered production files with ten explicit
@@ -691,6 +697,8 @@ formal candidates in the 26 registered blobs of the preceding 18 packets.
 The normal CLI SHA-256 was `7e8253a6367d60790c92a854b0471964cfb1cbe6e92e54763ac3c31990d1f14e` and the regular library
 SHA-256 was `ccf362df29f1be076843b51856efe9e563fd6fd1ae60c59990d07ba8b7174804`.
 
+
+The standalone observation has SHA-256 `5451367b00393b3f449c74146630ed5642f1f7db073b61a1450c021fdc0aa958`.
 
 Object preservation covered erased field identity and nullable arguments. The
 JTS caller separately covered throwing overrides. The preceding and current
@@ -1677,3 +1685,42 @@ zero-argument ByteArrayOutputStream spelling exercised by the compiled-delegate 
 The separate FileInputStream fixture reproduced the same compile error on the
 predecessor and the focused build. Its `DEFAULTS = createDefaults()` initializer
 loses the selected factory call and fails to retain the factory map.
+
+## HTSJDK CustomGzipOutputStream
+
+| Original declaration | Native disposition |
+| --- | --- |
+| `CustomGzipOutputStream` | Compiled source owner with one retained Native gzip base. Its OutputStream view shares the compressor, delegate and lifecycle state. |
+| `CustomGzipOutputStream(OutputStream, int, int)` | Checks the destination and buffer, publishes the Java 17 header through the delegate, then applies the source compression level with a checked result. |
+| `CustomGzipOutputStream(OutputStream, int)` | Uses the same path with the stock 512-byte buffer. |
+
+The original source has three explicit declarations and no derived Java
+declarations. The Native base uses system libz for raw DEFLATE, retains the
+buffer across virtual range writes, and emits the CRC and size trailer.
+Its Java 17 close path ends the deflater after finish and closes the
+delegate only when finish succeeds. Both stock constructors select
+delegated flush with no forced codec flush.
+
+The tested bridge supports the compiled source class and a linked Native
+OutputStream provider. An OutputStream written in Java can be translated
+into the deployment or supplied through the checked Rust adapter. A Java
+class supplied as bytecode after translation has no executable Native
+write, flush, or close body. The gzip base covers direct compiled owners
+whose linked hierarchy uses the stock stream operations. A subclass that
+overrides `finish()` needs a Native virtual dispatch path from `close()`
+to the compiled override.
+
+Two independent Java 17 runs matched the normal Native output byte for
+byte with empty stderr. The exact observer produced 26 rows
+with SHA-256 `3203d95e7094a0d1fec7ac233b8ea219933f7f5711015047896516938e09badc`.
+The normal CLI and regular library have SHA-256 digests
+`659d45ea9aaae207c6ca902689120af6b883aa59d4c94e75a7dac93718f7c50e` and
+`ec3dc5905cf55b770c8fedce75ef27388bdf0d5ffec77aea068ab15c9c71b4ff`.
+
+The co-translated sink matched 7 rows with SHA-256
+`4fe197a204e08894ef31ef0c8ef6e1c69b6a8c0d75bf4946a7c92f33f7dcdde9`.
+It checks the exact header byte, retained buffer identity across range calls,
+separate trailer writes, original exceptions from early and final finish
+writes, and retry after a failed delegate close. Both gzip executables link
+system libz. The 17-row LittleEndian replay and the 8-row PositionalOutputStream
+compiled-delegate replay also matched, and their executables require no libz.

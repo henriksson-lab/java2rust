@@ -85,6 +85,7 @@ mod native_operation_backend;
 mod native_monitor_call;
 mod native_hash_map_parent_layout;
 mod native_array_list_parent_layout;
+mod native_gzip_base;
 mod native_collection_identity_local;
 mod native_checked_tree_map_field;
 mod native_generic_field_object;
@@ -127,6 +128,7 @@ pub enum RuntimeSupport {
     NativeFileReference,
     NativePath,
     NativePrintWriterCore,
+    NativeGzipOutput,
     NativeProcess,
     NativeUrl,
     NativeReflection,
@@ -149,6 +151,7 @@ impl RuntimeSupport {
             "native-file-reference" => Some(Self::NativeFileReference),
             "native-path" => Some(Self::NativePath),
             "native-print-writer-core" => Some(Self::NativePrintWriterCore),
+            "native-gzip-output" => Some(Self::NativeGzipOutput),
             "native-url" => Some(Self::NativeUrl),
             "native-reflection" => Some(Self::NativeReflection),
             "native-process" => Some(Self::NativeProcess),
@@ -173,6 +176,7 @@ impl RuntimeSupport {
             Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
             Self::NativePrintWriterCore => rust_ir::RustItem::Raw(format!(
                 "mod java_print_writer_core {{\n{}\n}}", include_str!("java_print_writer_core.rs"))),
+            Self::NativeGzipOutput => rust_ir::RustItem::Raw(include_str!("java_gzip_output_stream.rs").into()),
             Self::NativeUrl => stdlib::java_native_url_runtime_support_item(),
             Self::NativeReflection => stdlib::java_native_reflection_support_item(),
             Self::NativeProcess => stdlib::java_process_runtime_support_item(),
@@ -1850,6 +1854,10 @@ fn build_batch_translation_context_with_world(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
     );
+    resolved_context.facts.native_gzip_bases = native_gzip_base::collect(
+        &resolved_context.program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &world,
+    );
     resolved_context.facts.native_checked_tree_map_fields = native_checked_tree_map_field::Catalog::collect(
         &resolved_context.program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &world,
@@ -2513,6 +2521,10 @@ fn translate_parsed_source_with_context(
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );
     semantic_resolved_facts.native_array_list_parent_layouts = native_array_list_parent_layout::collect(
+        &semantic_program, source_symbols.prepared_original_type_replay(),
+        &charset_layout_facts, &execution_world::WorldPlan::default(),
+    );
+    semantic_resolved_facts.native_gzip_bases = native_gzip_base::collect(
         &semantic_program, source_symbols.prepared_original_type_replay(),
         &charset_layout_facts, &execution_world::WorldPlan::default(),
     );

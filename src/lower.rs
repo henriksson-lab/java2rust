@@ -9767,6 +9767,11 @@ fn source_external_supertype_conversion_impls_for_type(
     let source_input_stream = ctx.representations.has_native_source_filter_input_stream(&ty.name)
         || source_type_extends_jdk_input_stream_facade(ty, ctx);
     let source_output_stream = stock_output_stream::compiled_source(ty, ctx);
+    let source_gzip = ctx.facts.native_gzip_bases.contains(ty, ctx.facts)
+        && ctx.source_emission.contains_exact_named_declaration(ty);
+    if source_gzip {
+        impls.extend(stock_gzip_output_stream::source_items(&sub_name));
+    }
     if source_input_stream {
         impls.extend(source_input_stream_dispatch_impls(ty, placement, ctx, runtime_fragments));
     }
@@ -9927,6 +9932,9 @@ fn source_external_supertype_conversion_impls_for_type(
             return Vec::new();
         }
         if source_output_stream && matches!(to_name.as_str(), "OutputStream" | "JavaIoOutputStream") {
+            return Vec::new();
+        }
+        if source_gzip && matches!(to_name.as_str(), "OutputStream" | "GZIPOutputStream") {
             return Vec::new();
         }
         let (impl_generics, target_type) =
@@ -16311,6 +16319,7 @@ fn lower_delegating_constructor(
     }
     if let Some(base) = native_charset_base::lower_super(ty, body, env, ctx)
         .or_else(|| checked_hash_map::lower_linked_super(ty, ctor, body, env, ctx))
+        .or_else(|| stock_gzip_output_stream::lower_super(ty, ctor, body, env, ctx))
     {
         let body_trailing = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(
             &body.statements[1..],
@@ -43362,6 +43371,9 @@ fn lower_expr_with_refinements(
     if let Some(value) = stock_output_stream::lower_virtual(expr, env, ctx, refinements) {
         return value;
     }
+    if let Some(value) = stock_gzip_output_stream::lower_level(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some(value) = stock_filter_input_stream::lower(expr, env, ctx, refinements) {
         return value;
     }
@@ -43528,6 +43540,8 @@ mod retained_iterator_field;
 mod stock_output_stream;
 #[path = "lower_stock_filter_input_stream.rs"]
 mod stock_filter_input_stream;
+#[path = "lower_stock_gzip_output_stream.rs"]
+mod stock_gzip_output_stream;
 
 #[path = "lower_properties.rs"]
 mod properties;

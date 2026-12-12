@@ -24326,7 +24326,7 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
     // Keep generated representation names distinct from source declarations:
     // a non-emitted source boundary may intentionally need an opaque facade,
     // while a generated carrier is always supplied by generated Rust.
-    let local_representation_type_exclusions = representations
+    let mut local_representation_type_exclusions = representations
         .type_representations()
         .filter_map(|representation| match representation.representation() {
             ObjectRepresentation::DynTrait { trait_name } => Some(trait_name),
@@ -24337,6 +24337,12 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
         })
         .cloned()
         .collect::<BTreeSet<_>>();
+    let native_gzip = facts.native_gzip_bases.active(facts) && !representations.world_plan().is_jvm();
+    if native_gzip {
+        local_representation_type_exclusions.extend([
+            "JavaGzipOutputStream", "GZIPOutputStream", "JavaUtilZipGZIPOutputStream",
+        ].into_iter().map(str::to_owned));
+    }
     let source_shadow_candidate_types = if _context_sources_are_emitted {
         source_summary_types.clone()
     } else {
@@ -24802,7 +24808,20 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
         &mut profile_phase_start,
         "final_surfaces",
     );
-    let items = support.into_items(facts);
+    if native_gzip {
+        for owner in ["JavaGzipOutputStream", "GZIPOutputStream", "JavaUtilZipGZIPOutputStream"] {
+            support.impls.remove(owner);
+            support.aliases.remove(owner);
+        }
+        support.from_impls.retain(|(source, target)| {
+            !(matches!(source.as_str(), "GZIPOutputStream" | "JavaUtilZipGZIPOutputStream")
+                && target == "OutputStream")
+        });
+    }
+    let mut items = support.into_items(facts);
+    if native_gzip {
+        items.items.push(crate::rust_ir::RustItem::Raw(include_str!("java_gzip_output_stream.rs").into()));
+    }
     record_external_facade_profile_phase(profile_facade, &mut profile_phase_start, "render_items");
     items
 }
@@ -27830,6 +27849,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         let source_context_types = local_type_keys_for_program(source_context_program);
         let native_filter_owns_method = |declaring_type: &str, method: &str, arity| {
             let declaring = canonical_external_receiver_type_key(declaring_type);
+            if facts.native_gzip_bases.contains(ty, facts)
+                && matches!(method, "write" | "flush" | "finish" | "close")
+                && matches!(declaring.as_str(), "GZIPOutputStream" | "DeflaterOutputStream"
+                    | "FilterOutputStream" | "OutputStream" | "java.util.zip.GZIPOutputStream"
+                    | "java.util.zip.DeflaterOutputStream" | "java.io.FilterOutputStream" | "java.io.OutputStream")
+            {
+                return true;
+            }
             (representations.has_native_source_filter_output_stream(&ty.name)
                 && matches!(declaring.as_str(),
                     "OutputStream" | "FilterOutputStream" | "JavaIoOutputStream" | "JavaIoFilterOutputStream"

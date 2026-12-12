@@ -3285,6 +3285,15 @@ if grep -R -q '^pub struct JavaIoPrintWriter' "$generated_dir" \
   printf '%s\n' java_print_writer_core >> "$shared_support_types_path"
 fi
 
+# Keep the native gzip state and its public reexports in one producer-owned
+# component. Nested codec state and extern declarations stay in the module.
+if grep -R -q -E '^mod java_gzip_runtime[[:space:]]*\{' "$generated_dir"; then
+  gzip_runtime_component="$out_dir/producer-runtime-native-gzip-output.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    native-gzip-output "$gzip_runtime_component" >> "$shared_support_path" || exit 1
+  printf '%s\n' java_gzip_runtime JavaGzipOutputStream GZIPOutputStream JavaUtilZipGZIPOutputStream >> "$shared_support_types_path"
+fi
+
 raw_generated_backup_dir="$out_dir/generated-raw-before-support-strip"
 rm -rf "$raw_generated_backup_dir"
 mkdir -p "$raw_generated_backup_dir"
